@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/koma-hero.png" alt="Koma — 物理光学胶片暗房 · AI 专业调色" width="82%" />
+  <img src="docs/assets/koma-hero.png" alt="Koma — 物理光学胶片暗房 · AI 专业调色" width="84%" />
 </p>
 
 ---
@@ -76,8 +76,8 @@ flowchart LR
 - **安全可靠的本地图库**：原片永不修改，SQLite 非破坏图库支持相册管理、星标筛选、自动备份与损坏恢复、离线原片重定位，以及 Display P3 软打样与 16 位广色域 TIFF 导出。
 
 <p align="center">
-  <img src="docs/assets/koma-studio.png" alt="Koma 原生 macOS 暗房界面" width="80%" /><br />
-  <sub>Koma 原生 macOS 暗房工作台：实时 RGB 直方图、81 波段物理暗房面板与胶片快捷坞</sub>
+  <img src="docs/assets/koma-gallery.png" alt="Koma 经典胶片画册样片（Gold 200 / PRO 400H / 800T）" width="78%" /><br />
+  <sub>Koma 物理暗房实渲样片：Kodak Gold 200（RA-4）· Fujifilm PRO 400H · CineStill 800T</sub>
 </p>
 
 ---
@@ -96,6 +96,11 @@ Koma 原生面向主流 AI Agent（**Claude、Codex、Cursor、Antigravity** 等
 **像这样直接指挥你的 AI：**
 
 > 「帮我参考 `ref_portra.jpg` 调一下当前这张人像：用 Kodak Portra 400 + RA-4 绒面相纸打底，加一个 AI 主体蒙版把人物提亮 0.25 EV，拉出分屏让我看肤色。我确认满意后再把这套风格同步到这组其余照片上，别动其他照片的裁剪。」
+
+<p align="center">
+  <img src="docs/assets/koma-studio.png" alt="Koma 原生 macOS 暗房工作台界面" width="80%" /><br />
+  <sub>你与 AI Agent 共同操控的原生 macOS 暗房工作台：实时 RGB 直方图、81 波段暗房控制与胶片坞</sub>
+</p>
 
 ---
 
@@ -238,8 +243,8 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 - **Safe Local Library**: Non-destructive SQLite catalog with albums, ratings, automatic backups, offline photo relinking, and wide-gamut Display P3 soft-proofing & 16-bit TIFF export. Your original files are never modified.
 
 <p align="center">
-  <img src="docs/assets/koma-studio.png" alt="Koma native macOS studio interface" width="80%" /><br />
-  <sub>Koma native macOS darkroom studio — live RGB histogram, 81-band optical controls &amp; film dock</sub>
+  <img src="docs/assets/koma-gallery.png" alt="Koma analog film gallery plates (Gold 200 / PRO 400H / 800T)" width="78%" /><br />
+  <sub>Developed through Koma's optical darkroom: Kodak Gold 200 (RA-4) · Fujifilm PRO 400H · CineStill 800T</sub>
 </p>
 
 ---
@@ -258,6 +263,11 @@ Unlike generative image-editing models that overwrite and distort your image, yo
 **What talking to your AI looks like:**
 
 > *"Analyze this portrait against `ref_portra.jpg`. Match the warm Kodak Portra 400 RA-4 lustre look, lift the subject +0.25 EV with an AI subject mask, open split-screen so I can inspect skin tones, and once I approve, sync the look across the rest of this shoot without touching anyone's crop."*
+
+<p align="center">
+  <img src="docs/assets/koma-studio.png" alt="Koma native macOS studio interface" width="80%" /><br />
+  <sub>The native macOS darkroom studio shared by you and your AI Agent — live RGB histogram, 81-band controls &amp; film dock</sub>
+</p>
 
 ---
 
