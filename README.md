@@ -1,0 +1,326 @@
+<p align="center">
+  <img src="docs/assets/koma-hero.png" alt="Koma — Optical Film Darkroom · AI-Steered Grading" width="100%" />
+</p>
+
+<h1 align="center">Koma</h1>
+
+<p align="center">
+  <strong>一款真正属于 AI 时代的开源物理胶片暗房与专业调色软件 · An open-source optical film darkroom &amp; color-grading studio built for the AI era.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Code-Apache--2.0-blue.svg" alt="Code: Apache-2.0" /></a>
+  <a href="SPEKTRAFILM_LICENSE.txt"><img src="https://img.shields.io/badge/Film%20Profiles-CC%20BY--SA%204.0-lightgrey.svg" alt="Film Data: CC BY-SA 4.0" /></a>
+  <a href="#快速开始"><img src="https://img.shields.io/badge/macOS-Apple%20Metal-black.svg" alt="macOS: Apple Metal" /></a>
+  <a href="docs/Agent.md"><img src="https://img.shields.io/badge/AI%20Agent-MCP%20%C2%B7%20CLI%20%C2%B7%20Python%20%C2%B7%20Skill-emerald.svg" alt="AI Ready: MCP · CLI · Python" /></a>
+</p>
+
+<p align="center">
+  <a href="#简体中文">简体中文</a> · <a href="#english">English</a>
+</p>
+
+---
+
+## 简体中文
+
+> **一款真正属于 AI 时代的开源专业调色软件。不是套滤镜，也不是一张死板的 LUT。**
+> **Koma** 运行在 macOS（Apple Metal）上：它通过**严格模拟物理光学胶片暗房**来重构照片色彩；把日常胶片后期所需的修图、蒙版、装裱与图库功能完整集成在一个原生应用里；并且**原生面向主流 AI Agent 开放标准化调色工具接口**——让 AI 沿着专业调色流程操作真实暗房工具，而不是涂抹重绘像素，从根源杜绝像素破坏与画面幻觉。
+
+### 为什么做 Koma？—— 物理光学暗房，也是属于 AI 的专业调色台
+
+市面上大多数胶片软件的做法，是在已经裁切过的 sRGB 画面上「盖一层固定 LUT 或调色滤镜」——一旦曝光偏差或光比复杂，高光立刻发死、肤色偏移、暗部断层。
+
+与此同时，越来越多人开始尝试直接让 AI 帮忙仿色修图。但生成式 AI 在直接改图时，往往会造成**像素破坏、纹理失真与图案混乱**，在色彩精准度和动态宽容度上也远难令人满意。AI 修图缺的不是再画一遍像素，而是一套**规范的调色流程**和一款**真正专业、可供操控的调色工具**。
+
+Koma 在 Apple Metal GPU 上完整重走一遍**光线穿过胶片乳剂与暗房光学印相的真实物理过程**，并把这套非破坏专业工具台同时交到你和你的 AI Agent 手中：
+
+```mermaid
+flowchart LR
+    A["RAW / 数码原片<br/>线性 Rec.2020 光场"]
+    B["1. 负片光谱曝光与显影<br/>81 波段（380–780 nm）<br/>染料密度 · 迫冲 · 光晕 · 颗粒"]
+    C1["光学放大机 + RA-4 相纸<br/>二向色放大头 · Endura 相纸<br/>光面 / 绒面 / 哑光 · 预闪"]
+    C2["专业底片扫描仪<br/>原扫描 / 窄带 / 宽带光源<br/>柔顺胶片高光滚降"]
+    D["2. 现代调色与后期<br/>7 类 AI 蒙版 · 修整 · 装裱<br/>Display P3 & 16-bit TIFF"]
+
+    A --> B
+    B --> C1
+    B --> C2
+    C1 --> D
+    C2 --> D
+```
+
+| 维度 | 普通滤镜 / LUT 软件 | Koma 物理光学暗房 |
+| :--- | :--- | :--- |
+| **色彩生成原理** | 静态 RGB 颜色映射 | 81 波段光谱曝光、化学染料密度耦合与真实相纸特性曲线 |
+| **曝光与高光表现** | 提亮/压暗容易死白、偏色 | 自然胶片肩部滚降，曝光与迫冲像真实底片一样可预测 |
+| **印相与扫描质感** | 单一固定风格 | 实时切换 **RA-4 光学相纸**（光面/绒面/哑光）与 **扫描仪光源头** |
+| **修图工作流** | 套完滤镜还要导进其他软件精修 | 胶片暗房 + 调色 + AI 蒙版 + 几何修整 + 装裱 + 图库一站闭环 |
+| **AI 调色方式** | 黑盒「一键美化」，或生成式改图导致像素破坏、细节走样 | 原生开放 **MCP / CLI / Python** 专业工具接口，无像素破坏、无幻觉，滑杆全程可微调 |
+
+---
+
+### 日常胶片修图所需的功能，全部原生集成
+
+不用在 RAW 解码器、胶片插件、修图软件和加边框工具之间来回倒腾，Koma 在一个原生 macOS 应用内完整覆盖从导入到成片的全流程：
+
+- **35 款经典胶片配方**：彩色负片（Kodak Portra 160/400/800、Gold 200、Ektar 100、Ultramax 400、Fujifilm PRO 400H、Superia、Natura 1600）、电影卷（Vision3 250D/500T、CineStill 800T/400D/50D、Eterna）、反转片（Velvia 50、Provia 100F、Ektachrome E100、Kodachrome 64）与黑白胶卷（Tri-X 400、HP5+、ACROS 100 II、T-Max 400、Delta 3200）。
+- **物理暗房控制**：底片曝光、推拉迫冲、35mm / 中画幅颗粒尺度、光学红橙光晕、放大机暖度与印相曝光、RAW 18% 灰卡白平衡，以及光学相纸 / 扫描仪输出切换。
+- **现代非破坏调色**：曝光/反差/高光/阴影/白场/黑场、影调与 RGB 曲线、8 色 OkLCH 感知 HSL、暗/中/亮三分区色轮、**黑柔光学柔焦（Black Mist）**与**直闪光衰**模拟。
+- **7 类局部蒙版（含本机离线 AI）**：画笔、线性渐变、径向渐变、亮度范围、颜色范围，以及完全本机运行的 **Vision 智能主体识别** 与 **CoreML 天空分割**（不上传云端）。
+- **摄影后期修整与装裱**：裁剪、旋转、沿线拉直、双向透视校正、镜头畸变与色差修正、污点修复/仿制、6 种展览级相框装裱与复古日期后背。
+- **安全可靠的本地图库**：原片永不修改，SQLite 非破坏图库支持相册管理、星标筛选、自动备份与损坏恢复、离线原片重定位，以及 Display P3 软打样与 16 位广色域 TIFF 导出。
+
+---
+
+### 原生面向 AI Agent 的专业调色接口 —— 工具驱动，零像素破坏、零幻觉
+
+Koma 原生面向主流 AI Agent（**Claude、Codex、Cursor、Antigravity** 等）开放标准化工具接口（**MCP — Model Context Protocol**、命令行 JSONL 与零依赖 Python SDK），**软件本身无需任何模型密钥**。
+
+与让生成式模型直接重绘图像不同，在 Koma 中，AI 并不是凭空「改画」，而是**严格沿着专业调色软件的标准流程，通过调用真实暗房与调色工具来完成调整**——所有曝光、胶片化学、相纸曲线、HSL、色轮与蒙版都以非破坏数学管线实时运算在你的 RAW / 原片上。因此**绝不会发生像素破坏、图案错乱或 AI 幻觉**：照片的每一处光学细节都原样保留，且 AI 调出的每一步参数都透明可见、随时可手工微调或一键撤销。
+
+- **用真实示波器「看图」，拒绝盲调**：每次预览都会返回量化画面诊断（P02–P98 影调分位、16 档直方图、暗/中/亮 OkLab 色偏、彩度、肤色色相与占比、5 色主色卡），让 AI 基于数据精准收敛。
+- **参考图定量仿色**：把目标照片和参考图交给 `koma_analyze`，引擎自动量化影调与色偏差异，直接产出 3 套符合参数规范、可一键试渲的光学暗房方案。
+- **实时窗口协同（授权开启，共 16 个工具）**：AI 可以先做非破坏试调，再应用到窗口、建立 AI 主体/天空蒙版、帮你拉出分屏对比、保存命名风格预设，最后通过原子批量同步把定稿套用到整组照片——**且严格保留每张照片各自的裁剪、拉直、污点修复与 RAW 灰卡**。
+- **随仓附带标准暗房技能**：直接加载 [`skills/koma-darkroom/SKILL.md`](skills/koma-darkroom/SKILL.md)，你的 Agent 就能按「诊断 → 选胶片与介质 → 全局平衡 → 局部光影蒙版 → 预设与同场同步」的五步法专业修图。
+
+**像这样直接指挥你的 AI：**
+
+> 「帮我参考 `ref_portra.jpg` 调一下当前这张人像：用 Kodak Portra 400 + RA-4 绒面相纸打底，加一个 AI 主体蒙版把人物提亮 0.25 EV，拉出分屏让我看肤色。我确认满意后再把这套风格同步到这组其余照片上，别动其他照片的裁剪。」
+
+---
+
+### 快速开始
+
+#### 方式一：直接下载 macOS 应用
+前往 **GitHub Releases** 下载最新签名包 `Koma-*-macOS-arm64.zip`，解压后打开 `Koma.app` 即可使用（需要 macOS 14.0+ / Apple Silicon）。
+
+#### 方式二：从源码编译
+需要 **macOS 14.0+**、**Xcode Command Line Tools** 与 **Python 3.10+**。
+
+```bash
+git clone https://github.com/Filtain/Koma.git
+cd Koma
+
+# 校验（或在缺失时自动下载）LibRaw 与 CoreML 天空分割模型
+bash app/scripts/fetch_assets.sh
+
+# 编译并签名正式版 Koma.app
+bash app/scripts/build.sh build/release/Koma.app
+
+# 可选：运行离线自检（签名、Metal 渲染、图库备份与重开）
+bash app/tests/Check-Koma.command build/release/Koma.app
+```
+
+#### 接入你的 AI Agent（一句话自动连接 / MCP / Python）
+
+**最省事的方式——直接把下面这段指令复制发给你的 AI Agent**（Claude Code、Codex、Cursor、Antigravity 等），让它自己帮你连上 Koma 并加载暗房技能，完全不用手动改配置文件：
+
+```text
+请帮我把本地的 Koma 接入为 MCP 服务，并加载它的暗房调色技能：
+1. 找到本机的 Koma.app（优先检查 /Applications/Koma.app 或当前仓库的 ./build/release/Koma.app）。
+2. 如目录不存在先创建 ~/Pictures/Koma-Input 和 ~/Pictures/Koma-Output，然后运行 "<Koma.app>/Contents/MacOS/Koma" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --editor 生成标准 mcpServers.koma 配置。
+3. 把 mcpServers.koma 合并写入我的 MCP 配置文件（保留我已有的其他服务），并加载 skills/koma-darkroom/SKILL.md（如果当前客户端支持技能文件）。
+4. 连上后调用一次 koma_describe 验证连通性；如果我需要实时窗口协同调色，提醒我在 Koma 菜单栏开启「文件 → 允许 Agent 控制编辑窗口」。
+```
+
+如果你偏好手动配置，也可以在 Koma 菜单栏点击「**文件 → 复制 Agent 连接配置…**」，或终端运行以下命令生成 MCP 配置：
+
+```bash
+./build/release/Koma.app/Contents/MacOS/Koma --mcp-config \
+  ~/Pictures/Input ~/Pictures/Output --editor
+```
+
+也可以直接用零依赖 Python SDK（[`tools/koma_agent.py`](tools/koma_agent.py)）批量驱动：
+
+```python
+from pathlib import Path
+from tools.koma_agent import Koma
+
+with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
+    report = k.analyze("portrait.arw", reference="ref_portra.jpg")
+    best = report["proposals"][0]["edit"]
+    proof = k.preview("portrait.arw", edit=best, output="proof.jpg")
+    print(proof["diagnostics"]["tones"], proof["diagnostics"]["skin"])
+```
+
+---
+
+### 仓库结构
+
+| 目录 | 说明 |
+| :--- | :--- |
+| `engine/` | C++ / Objective-C++ / Metal 81 波段物理暗房与调色 GPU 引擎 |
+| `app/` | 原生 macOS 应用、WebKit 界面、SQLite 图库、MCP/Agent 宿主与测试套件 |
+| `raw/` | 独立 LibRaw 解码子进程（`koma-raw`）与动态库构建脚本 |
+| `recipes/v1/` | 35 款胶片配方、感光与染料密度参数及预烘焙 33³ 光谱 LUT |
+| `skills/koma-darkroom/` | 面向 AI Agent 的标准暗房调色技能（`SKILL.md`） |
+| `tools/` | 零依赖 Python 客户端（`koma_agent.py`） |
+| `platform/` | 跨平台广色域色彩管理模块（macOS / iOS / Windows / Android） |
+| `docs/` | 详细文档：[使用与升级指南](docs/Release.md) · [Agent / MCP 接入指南](docs/Agent.md) · [色彩架构](docs/ColorGamut-4Platform.md) |
+
+### 开源许可与致谢
+
+Koma 采用清晰的双层开源协议，**用户使用 Koma 导出的照片 100% 归用户所有**：
+
+| 层级 | 协议 | 说明 |
+| :--- | :--- | :--- |
+| **Koma 自研源码**（`engine/`、`app/`、`tools/`、`skills/`、`platform/`、`raw/`） | **Apache-2.0** | 详见 [`LICENSE`](LICENSE) |
+| **衍生胶片配方与光谱 LUT**（`recipes/v1/`） | **CC BY-SA 4.0** | 部分源自 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm)，详见 [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt) 与 [`recipes/v1/CHANGELOG.txt`](recipes/v1/CHANGELOG.txt) |
+| **LibRaw**（RAW 解码助手） | **LGPL-2.1** | 独立动态库与子进程隔离，详见 [`vendor/SOURCE.md`](vendor/SOURCE.md) 与 [`vendor/LICENSE.LGPL`](vendor/LICENSE.LGPL) |
+| **SkySegmentation CoreML 模型** | **MIT** | U²-Net 天空分割权重，详见 [`vendor/skyseg/LICENSE`](vendor/skyseg/LICENSE) |
+
+更多详细说明与完整声明见 [贡献指南](CONTRIBUTING.md) 与 [版权与第三方许可声明](NOTICE.md)。
+
+---
+
+## English
+
+> **An open-source professional color-grading studio built for the AI era — not a filter, and not a baked LUT.**
+> Koma reconstructs your digital photograph from the ground up inside a **physical optical film darkroom** on macOS (Apple Metal), integrates a complete modern grading workflow, and opens a **native professional tool interface for AI Agents** — so AI grades your photos through real darkroom controls with zero pixel damage and zero hallucinations.
+
+### Why Koma? — Real Optical Physics, and Real Tools for AI
+
+Most "film look" apps paste a static 3D LUT or color filter over an already-clipped sRGB image. Highlights turn plastic, skin tones shift unnaturally when exposure changes, and shadows break apart.
+
+At the same time, more and more photographers are turning to AI for reference matching and photo retouching — yet **generative AI models redraw pixels directly**, frequently causing **pixel destruction, warped textures, and hallucinations**, while falling short on color precision and dynamic latitude. AI shouldn't repaint your photograph from scratch; it needs a **disciplined grading workflow** and a **real professional color-grading tool** it can operate.
+
+Koma solves both by rebuilding the true physical journey of light through film and darkroom chemistry on Apple Metal — and letting both you and your AI Agent drive the exact same non-destructive controls:
+
+```mermaid
+flowchart LR
+    A["RAW / Photo<br/>Linear Rec.2020"]
+    B["1. Negative Chemistry<br/>81-band (380–780 nm)<br/>Dyes · Push · Halation · Grain"]
+    C1["Optical RA-4 Enlarger<br/>Dichroic Head · Endura Paper<br/>Glossy / Lustre / Matte · Pre-flash"]
+    C2["Film Scanner<br/>Original / Narrow / Broad<br/>Silky Highlight Roll-off"]
+    D["2. Modern Grading & Export<br/>7 Local/AI Masks · Retouch · Mount<br/>Display P3 & 16-bit TIFF"]
+
+    A --> B
+    B --> C1
+    B --> C2
+    C1 --> D
+    C2 --> D
+```
+
+| | Typical Filter / LUT Apps | Koma Physical Darkroom |
+| :--- | :--- | :--- |
+| **How color is formed** | Static RGB color remapping | 81-band spectral exposure, chemical dye coupling & optical print paper |
+| **Exposure behavior** | Clips highlights & shifts hue harshly | Natural film shoulder roll-off; push/pull behaves like real negative density |
+| **Print vs. Scan look** | One flat preset | Switch live between real **RA-4 optical paper** (glossy/lustre/matte) and **film scanner heads** |
+| **Workflow** | Apply filter, then export to another editor | Complete all-in-one darkroom, retouching, masking, mounting & library |
+| **AI grading** | Black-box auto button, or generative AI that repaints pixels & hallucinates details | Native **MCP / CLI / Python** professional tool interface — zero pixel destruction, zero hallucinations, every slider editable |
+
+---
+
+### Everything You Need for Film Editing, Built In
+
+Instead of round-tripping between a RAW converter, a film plugin, a retouching app, and a border tool, Koma integrates the complete photographic workflow inside one fast native macOS app:
+
+- **35 Authentic Film Stocks**: Color negative (Kodak Portra 160/400/800, Gold 200, Ektar 100, Ultramax 400, Fujifilm PRO 400H, Superia, Natura 1600), cinema stocks (Vision3 250D/500T, CineStill 800T/400D/50D, Eterna), slide reversal (Velvia 50, Provia 100F, Ektachrome E100, Kodachrome 64), and B&W (Tri-X 400, HP5+, ACROS 100 II, T-Max 400, Delta 3200).
+- **Real Darkroom Controls**: Exposure compensation, push/pull stops, medium format / 35mm grain scale, optical halation, enlarger color warmth & print exposure, RAW 18% gray card white balance, and paper/scanner selection.
+- **Modern Color Grading**: Exposure/contrast/highlights/shadows/whites/blacks, tone & RGB curves, 8-band perceptual OkLCH HSL mixer, 3-zone color wheels, **Black Mist** optical highlight diffusion, and **Direct Flash** falloff modeling.
+- **7 Mask Types (with On-Device AI)**: Brush, Linear gradient, Radial gradient, Luminance range, Color range — plus offline **Apple Vision Subject** and local **CoreML Sky Segmentation** (no cloud upload).
+- **Photography Retouch & Framing**: Crop, rotate, straighten-by-line, vertical/horizontal perspective, lens distortion & chromatic aberration correction, spot healing / clone repair, 6 exhibition mounts, and vintage film date backs.
+- **Safe Local Library**: Non-destructive SQLite catalog with albums, ratings, automatic backups, offline photo relinking, and wide-gamut Display P3 soft-proofing & 16-bit TIFF export. Your original files are never modified.
+
+---
+
+### Native AI-Steered Color Grading — Real Tools, Zero Pixel Destruction
+
+Koma is built from day one to expose a **standardized professional tool interface** (**MCP — Model Context Protocol**, CLI, and Python SDK) directly to mainstream AI Agents (**Claude, Codex, Cursor, Antigravity**, etc.) — with **zero API keys required inside Koma**.
+
+Unlike generative image-editing models that overwrite and distort your image, your AI Agent operates Koma strictly through **standard color-grading tools and a disciplined darkroom workflow** — adjusting optical exposure, film stocks, RA-4 paper, curves, OkLCH HSL, and non-destructive masks on your original RAW/photo. That means **no pixel destruction, no texture warping, and no AI hallucinations**: every detail of your photograph remains optically intact, and every adjustment stays inspectable, undoable, and tweakable by hand.
+
+- **Sees with real scopes, not guesswork**: Every preview returns quantitative diagnostics — luminance percentiles (P02–P98), 16-bin histogram, shadow/midtone/highlight color casts in OkLab, chroma saturation, skin-tone hue & coverage, and a 5-color palette.
+- **Reference-photo matching**: Hand Koma a target photo and a reference image (`koma_analyze`), and it quantifies the tonal/color gap and synthesizes 3 directly runnable optical darkroom proposals.
+- **Live window collaboration (16 tools, opt-in)**: With your permission, your Agent can test non-destructive trials, dial film & grading controls, add subject/sky masks, toggle split-screen compare for you to review, save reusable presets, and batch-sync a finished look across an entire shoot — **while automatically preserving every photo's own crop, straighten, spot repairs, and RAW white balance**.
+- **Built-in Darkroom Playbook**: Ships with a ready-to-load Agent Skill ([`skills/koma-darkroom/SKILL.md`](skills/koma-darkroom/SKILL.md)) teaching your AI a disciplined 5-stage darkroom workflow.
+
+**What talking to your AI looks like:**
+
+> *"Analyze this portrait against `ref_portra.jpg`. Match the warm Kodak Portra 400 RA-4 lustre look, lift the subject +0.25 EV with an AI subject mask, open split-screen so I can inspect skin tones, and once I approve, sync the look across the rest of this shoot without touching anyone's crop."*
+
+---
+
+### Quick Start
+
+#### Option 1 — Download Prebuilt macOS App
+Download the latest signed `Koma-*-macOS-arm64.zip` from **GitHub Releases**, unzip, and open `Koma.app` (macOS 14.0+ on Apple Silicon).
+
+#### Option 2 — Build from Source
+Requires **macOS 14.0+**, **Xcode Command Line Tools**, and **Python 3.10+**.
+
+```bash
+git clone https://github.com/Filtain/Koma.git
+cd Koma
+
+# Verify or download pinned LibRaw & CoreML SkySegmentation assets (SHA-256 checked)
+bash app/scripts/fetch_assets.sh
+
+# Build and sign Koma.app
+bash app/scripts/build.sh build/release/Koma.app
+
+# Optional: run offline smoke test (signature, Metal render, SQLite backup & reopen)
+bash app/tests/Check-Koma.command build/release/Koma.app
+```
+
+#### Connect Your AI Agent (One-Prompt Setup, MCP, or Python)
+
+**Easiest way — paste this prompt directly to your AI Agent** (Claude Code, Codex, Cursor, Antigravity, etc.) and let it wire up Koma and load the darkroom skill for you automatically:
+
+```text
+Please connect Koma as an MCP server for me and load its darkroom grading skill:
+1. Locate Koma.app (check /Applications/Koma.app or ./build/release/Koma.app in this repo).
+2. Run "<Koma.app>/Contents/MacOS/Koma" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --editor (create those folders if needed) to generate the exact mcpServers.koma config.
+3. Add mcpServers.koma to my MCP configuration without overwriting my other servers, and load skills/koma-darkroom/SKILL.md if supported.
+4. Once connected, call koma_describe to verify the connection, and remind me to enable "File → Allow Agent to Control Editor Window" in Koma if I want live window grading.
+```
+
+Or copy the MCP config manually inside Koma via **File → Copy Agent Connection Config…** (or from terminal):
+
+```bash
+./build/release/Koma.app/Contents/MacOS/Koma --mcp-config \
+  ~/Pictures/Input ~/Pictures/Output --editor
+```
+
+Or script Koma directly from Python (zero external dependencies via [`tools/koma_agent.py`](tools/koma_agent.py)):
+
+```python
+from pathlib import Path
+from tools.koma_agent import Koma
+
+with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
+    report = k.analyze("portrait.arw", reference="ref_portra.jpg")
+    best = report["proposals"][0]["edit"]
+    proof = k.preview("portrait.arw", edit=best, output="proof.jpg")
+    print(proof["diagnostics"]["tones"], proof["diagnostics"]["skin"])
+```
+
+---
+
+### Repository Structure
+
+| Path | What's Inside |
+| :--- | :--- |
+| `engine/` | C++ / Objective-C++ / Metal 81-band optical darkroom & grading GPU engine |
+| `app/` | Native macOS app, WebKit UI, SQLite library, MCP/Agent host, build & test suites |
+| `raw/` | Isolated LibRaw subprocess helper (`koma-raw`) and dynamic library builder |
+| `recipes/v1/` | 35 film stocks, spectral sensitivity & dye-density recipes, and pre-baked 33³ LUTs |
+| `skills/koma-darkroom/` | Standard Agent Skill (`SKILL.md`) for systematic AI darkroom grading |
+| `tools/` | Zero-dependency Python client (`koma_agent.py`) |
+| `platform/` | Cross-platform wide-gamut color management modules (macOS / iOS / Windows / Android) |
+| `docs/` | Full guides: [User & Upgrade Guide](docs/Release.md) · [Agent & MCP Guide](docs/Agent.md) · [Color Architecture](docs/ColorGamut-4Platform.md) |
+
+---
+
+### Licensing & Attribution
+
+Koma uses a clean dual-layer open-source license model. **Photographs exported with Koma belong 100% to you.**
+
+| Layer | License | Notes |
+| :--- | :--- | :--- |
+| **Koma Source Code** (`engine/`, `app/`, `tools/`, `skills/`, `platform/`, `raw/`) | **Apache-2.0** | See [`LICENSE`](LICENSE). |
+| **Derived Film Profiles & Spectral LUTs** (`recipes/v1/`) | **CC BY-SA 4.0** | Portions derived from [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato. See [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt) & [`recipes/v1/CHANGELOG.txt`](recipes/v1/CHANGELOG.txt). |
+| **LibRaw** (RAW decoding helper) | **LGPL-2.1** | Isolated dynamic library & subprocess. See [`vendor/SOURCE.md`](vendor/SOURCE.md) & [`vendor/LICENSE.LGPL`](vendor/LICENSE.LGPL). |
+| **SkySegmentation CoreML Model** | **MIT** | U²-Net sky segmentation weights. See [`vendor/skyseg/LICENSE`](vendor/skyseg/LICENSE). |
+
+Full attribution details are collected in [`NOTICE.md`](NOTICE.md).

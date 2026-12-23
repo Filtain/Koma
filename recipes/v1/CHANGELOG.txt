@@ -1,0 +1,37 @@
+================================================================================
+         Koma Film Profiles & Spectral LUT Derivatives — CHANGELOG
+================================================================================
+
+Derived from spektrafilm by Andrea Volpato
+Canonical source: https://github.com/andreavolpato/spektrafilm
+License: CC BY-SA 4.0 (see ../../SPEKTRAFILM_LICENSE.txt, kept unmodified)
+Modified by: Koma Contributors
+
+This file tracks the modifications made by Koma to sensitometry profiles, paper
+curves, and derived 3D spectral LUTs stored under recipes/v1/, in accordance
+with SPEKTRAFILM_LICENSE.txt and CC BY-SA 4.0.
+
+Summary of Modifications
+------------------------
+
+1. Schema & Normalized Exposure Conversion (v1 / calibration_revision 1-4)
+   - Selected and resampled 81-band spectral sensitivity and dye-density arrays
+     (380-780 nm, 5 nm intervals) into Koma's JSON recipe schema.
+   - Normalized log10 exposure grids to Koma's 18% middle-gray metering origin
+     and pre-baked 33x33x33 tetrahedral spectral LUTs (recipes/v1/spectral_luts/*.lut3d)
+     for real-time Apple Metal GPU evaluation.
+
+2. Darkroom Enlarger & Scanner Extensions (v3-v8)
+   - Added optical RA-4 paper (Kodak Endura) and cinema print (2383) curve
+     couplings, plus narrowband / broadband LED scanner spectral response heads.
+   - Added optional RMS granularity calibrations (M1/M2 variants for PRO 400H
+     and ACROS 100 II) and Status M / nocturnal calibration variants for
+     selected stocks (Portra 400, Gold 200, Ektar 100, CineStill 800T).
+   - Preserved bit-exact historical replay paths (render versions v1-v7)
+     alongside the v8 Rec.2020 wide-gamut optical darkroom pipeline.
+
+3. Attribution & Redistribution
+   - All modified profiles and derived .lut3d files under recipes/v1/ remain
+     licensed under CC BY-SA 4.0.
+   - Original SPEKTRAFILM_LICENSE.txt is redistributed unchanged alongside
+     these files in both the repository root and Koma.app/Contents/Resources/Licenses/.

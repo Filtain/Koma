@@ -1,0 +1,50 @@
+name: macOS Build & Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python build & test venv
+        run: |
+          python3 -m venv .ci-venv
+          .ci-venv/bin/python -m pip install --quiet numpy pillow 'mcp>=1.12,<2'
+
+      - name: Verify or fetch pinned external assets
+        run: bash app/scripts/fetch_assets.sh
+
+      - name: Build & codesign Koma.app
+        run: |
+          export PATH="$PWD/.ci-venv/bin:$PATH"
+          PYTHON="$PWD/.ci-venv/bin/python" bash app/scripts/build.sh build/release/Koma.app
+
+      - name: Verify bundle metadata & headless CLI
+        run: |
+          APP="$PWD/build/release/Koma.app"
+          codesign --verify --strict --deep "$APP"
+          .ci-venv/bin/python -B app/tests/p7.py "$APP"
+          .ci-venv/bin/python -B app/tests/agent.py "$APP"
+
+      - name: Verify MCP & headless systematic diagnostics
+        run: |
+          APP="$PWD/build/release/Koma.app"
+          .ci-venv/bin/python -B app/tests/agent_mcp.py "$APP"
+          .ci-venv/bin/python -B - "$APP" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "app/tests")
+          import agent_systematic
+          agent_systematic.verify_headless(Path(sys.argv[1]).resolve())
+          PY
+
+      - name: Package release archive & verify signature inside ZIP
+        run: |
+          bash app/scripts/pack_test_mac.sh build/release/Koma.app build/release/Koma-ci.zip

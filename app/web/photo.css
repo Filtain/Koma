@@ -1,0 +1,71 @@
+/* The canvas stays inside the unframed picture, below the comparison handle. */
+#photo-tools-canvas {position:absolute;inset:0;z-index:4;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#photo-tools-canvas[hidden],#pane-photo [hidden]{display:none!important}
+#tabs-inspector-mode {grid-template-columns:repeat(4,minmax(0,1fr));flex-shrink:0}
+#tabs-inspector-mode .glass-tab-item {padding:0 2px}
+body.photo-active {--panel-width:324px}
+body.photo-active #inspector {width:var(--panel-width);background:rgba(31,32,36,.95);border-radius:18px}
+body.crop-open .gallery-mat-shell.mat-enabled {padding:0;background:transparent}
+body.crop-open .mat-footer {display:none}
+body.crop-open .gallery-mat-shell.mat-enabled .photo-img {max-height:calc(100vh - 266px)}
+#pane-photo {
+  --edit-accent:color-mix(in srgb,var(--accent-active) 67%,white);
+  --soft:#b2b4bb; --line:#ffffff15;
+  font-size:12px;color:#e5e6ea;gap:12px;font-variant-numeric:tabular-nums;
+}
+#pane-photo button,#pane-photo input,#pane-photo select {font:inherit;color:inherit}
+#pane-photo button,#pane-photo select,#pane-photo input[type=number] {
+  border:1px solid #ffffff15;border-radius:7px;background:#ffffff0b;min-height:27px;min-width:0;
+}
+#pane-photo button,#pane-photo select {cursor:pointer}
+#pane-photo button {padding:4px 8px;white-space:nowrap}
+#pane-photo button:hover:not(:disabled),#pane-photo select:hover {background-color:#ffffff1c}
+#pane-photo :is(button,select,input):focus-visible {outline:2px solid var(--edit-accent);outline-offset:-1px}
+#pane-photo :disabled {opacity:.42;cursor:default}
+#pane-photo select {
+  appearance:none; flex:1; height:28px; padding:0 23px 0 9px;
+  background-image:linear-gradient(45deg,transparent 50%,#c6c8cf 50%),linear-gradient(135deg,#c6c8cf 50%,transparent 50%);
+  background-position:calc(100% - 13px) 52%,calc(100% - 9px) 52%;
+  background-size:4px 4px;background-repeat:no-repeat;
+}
+#pane-photo select option {background:#25262a}
+#pane-photo input[type=number] {width:55px;min-height:23px;font-size:11px;padding:2px 4px;text-align:right}
+#pane-photo input::-webkit-inner-spin-button {appearance:none}
+#pane-photo input[type=range] {width:100%;min-width:0;margin:0;accent-color:var(--edit-accent);height:18px;cursor:ew-resize}
+#pane-photo .photo-subtabs {display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+#pane-photo .photo-subtabs button {display:flex;align-items:center;justify-content:center;gap:5px;border:0;background:transparent;color:var(--soft);font-weight:500}
+#pane-photo .photo-subtabs svg,#pane-photo .photo-icon svg {fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;width:16px;height:16px}
+#pane-photo button[aria-pressed=true],#pane-photo .photo-subtabs button[aria-pressed=true] {color:var(--edit-accent);background:color-mix(in srgb,var(--edit-accent) 12%,transparent)}
+.photo-block {display:flex;flex-direction:column;gap:11px}
+.photo-row,.photo-title {display:flex;align-items:center;gap:7px}
+.photo-title {font-size:12px;font-weight:600;justify-content:space-between;min-height:23px}
+.photo-title small,.photo-row small,#pane-photo output {font-size:11px;color:var(--soft);font-weight:400}
+#pane-photo .photo-title button,#pane-photo .photo-text {font-size:11px;color:var(--soft);background:none;padding:2px 5px;min-height:22px}
+#pane-photo .photo-icon {display:flex;align-items:center;justify-content:center;gap:5px;flex:1}
+#pane-photo .photo-axes {display:grid;grid-template-columns:repeat(2,1fr);align-items:center;gap:6px}
+#pane-photo .photo-rule {height:1px;background:var(--line);margin:1px 0}
+#pane-photo .photo-slide {display:grid;grid-template-columns:64px minmax(40px,1fr) 55px;gap:7px;align-items:center}
+.photo-slide label {color:#d1d2d7;font-size:11.5px}
+#pane-photo .photo-help {margin:0;line-height:1.6;font-size:11px;color:var(--soft);letter-spacing:.02em}
+#pane-photo .photo-controls {margin-top:auto;display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+#pane-photo .photo-controls .photo-done {background:var(--edit-accent);border-color:transparent;color:#151519;font-weight:600;min-width:84px}
+#pane-photo .photo-controls .photo-done:hover {background:#fcf3de}
+#photo-readout {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:155px}
+#pane-photo .photo-number-row {display:flex;align-items:center;gap:6px}
+#pane-photo .photo-number-row label {color:var(--soft);flex:1}
+#pane-photo .photo-mode {width:100%;display:flex;gap:5px}
+#pane-photo .photo-mode button {flex:1}
+#pane-photo #crop-flip {height:28px;flex:0 0 31px}
+#pane-photo #repair-selector {max-width:155px}
+#pane-photo #photo-reset {margin-left:auto}
+#pane-photo .photo-empty {padding:12px 0;line-height:1.65;color:var(--soft)}
+#pane-photo .spot-key {border:1.5px solid currentColor;width:10px;height:10px;border-radius:50%;display:inline-block;vertical-align:-1px;margin-right:4px}
+#pane-photo .spot-key.source {border-color:#71ddeb}
+@media(max-height:820px) {
+  body.photo-active .hist-canvas-wrap {height:clamp(46px,7vh,64px)}
+  body.photo-active .hist-panel {gap:3px;padding:6px 9px}
+  body.photo-active #inspector {gap:8px}
+  #pane-photo,.photo-block {gap:8px}
+  #pane-photo .photo-controls {padding-top:7px}
+  #pane-photo .photo-subtabs {padding-bottom:6px}
+}

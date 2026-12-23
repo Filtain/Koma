@@ -1,0 +1,3 @@
+5e052e2066110f56df5ba9bad1994bd70a29f9ba8e5f5be9139dd37092a1e6a0  SkySegmentation.mlpackage/Manifest.json
+e7bdf3db8311bcbf234cb5f8588ca35eb56960ceb74b3800f992d548df23e459  SkySegmentation.mlpackage/Data/com.apple.CoreML/model.mlmodel
+432cc9d7de9c19b9c9ba8309af3f120cfa9df5d273263a6269233cc61f60c869  SkySegmentation.mlpackage/Data/com.apple.CoreML/weights/weight.bin

@@ -1,0 +1,282 @@
+#pragma once
+#import "KomaAgentProtocol.hpp"
+#import "KomaExport.hpp"
+#import "CFLibraryStore.hpp"
+
+namespace KomaAgent {
+// Only emit the JSON Schema subset validated below. Discovery and rendering
+// share this contract, including for clients that skip tools/list.
+static NSDictionary* object(NSDictionary* properties, NSArray* required=@[]) {
+    return @{@"type":@"object", @"properties":properties, @"required":required, @"additionalProperties":@NO};
+}
+static NSDictionary* range(double lo, double hi) {
+    return @{@"type":@"number", @"minimum":@(lo), @"maximum":@(hi)};
+}
+static NSDictionary* array(NSDictionary* items, int lo, int hi, NSString* description) {
+    return @{@"type":@"array", @"items":items, @"minItems":@(lo), @"maxItems":@(hi), @"description":description};
+}
+static NSDictionary* choices(NSArray* values, NSString* description) {
+    return @{@"type":[values.firstObject isKindOfClass:NSString.class] ? @"string" : @"number",
+             @"enum":values, @"description":description};
+}
+
+} // namespace KomaAgent
+#import "KomaAgentMasks.hpp"
+
+namespace KomaAgent {
+constexpr int maxColorSamples=8;
+static NSArray* makeTools(bool images, bool editor=false) {
+    NSDictionary* unit=range(-1,1);
+    NSMutableDictionary* grading=[@{@"exposureEv":range(-1.5,1.5), @"vignetteFeather":range(.15,1)} mutableCopy];
+    for (NSString* key in @[@"contrast",@"highlights",@"shadows",@"whites",@"blacks",@"temp",@"tint",
+         @"vibrance",@"saturation",@"texture",@"clarity",@"dehaze",@"balance",@"blending",
+         @"vignetteAmount",@"vignetteMid",@"vignetteRound",@"mistWarmth"]) grading[key]=unit;
+    for (NSString* key in @[@"sharpen",@"lumaNR",@"chromaNR",@"vignetteProtect",
+         @"mistAmount",@"mistRadius",@"mistThreshold",@"flashAmount",@"flashFalloff"]) grading[key]=range(0,1);
+    for (NSString* key in @[@"wheelShadows",@"wheelMidtones",@"wheelHighlights",@"wheelGlobal"])
+        grading[key]=array(unit,3,3,@"[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.");
+    for (NSString* key in @[@"hslHue",@"hslSat",@"hslLum"])
+        grading[key]=array(unit,8,8,@"Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.");
+    for (NSString* key in @[@"curveLuma",@"curveLight",@"curveR",@"curveG",@"curveB"])
+        grading[key]=array(array(range(0,1),2,2,@"[x,y]"),2,32,
+            @"Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.");
+    NSDictionary* boolean=@{@"type":@"boolean"};
+    grading[@"enabled"]=boolean;
+    grading[@"muted"]=array(choices(@[@"light",@"color",@"presence",@"curves",@"mixer",@"wheels",@"detail",@"vignette",@"atmosphere"],@"Muted group"),0,9,@"Disabled grading groups.");
+    grading[@"masks"]=array(object(maskFields(),@[@"kind"]),0,12,@"Complete local layer stack. 16000 total points. Subject and sky computed locally.");
+    grading[@"pointHue"]=range(-1,360);
+    grading[@"pointSat"]=grading[@"pointLum"]=range(0,1);
+    grading[@"pointRange"]=range(1,180);
+    grading[@"pointSatRange"]=grading[@"pointLumRange"]=range(.01,1);
+    grading[@"pointShift"]=grading[@"pointSaturation"]=grading[@"pointLight"]=unit;
+    NSDictionary* normalized=range(0,1);
+    NSDictionary* spot=object(@{@"x":normalized,@"y":normalized,@"sx":normalized,@"sy":normalized,
+        @"radius":range(.001,.15),@"feather":normalized,@"opacity":normalized,
+        @"mode":choices(@[@"heal",@"clone"],@"Heal matches local light. Clone samples the source unchanged.")},
+        @[@"x",@"y",@"sx",@"sy",@"radius"]);
+    NSDictionary* corrections=object(@{
+        @"turns":choices(@[@0,@1,@2,@3],@"Clockwise quarter turns. angle adds clockwise degrees."),
+        @"angle":range(-45,45),@"vertical":range(-100,100),@"horizontal":range(-100,100),
+        @"distortion":range(-100,100),
+        @"caRed":@{@"type":@"number",@"minimum":@-10,@"maximum":@10,@"description":@"Red radial sampling offset in parts per thousand relative to green."},
+        @"caBlue":@{@"type":@"number",@"minimum":@-10,@"maximum":@10,@"description":@"Blue radial sampling offset in parts per thousand relative to green."},
+        @"crop":array(normalized,4,4,@"[left,top,width,height] after rotation and correction. Min size 0.01. Use [0,0,1,1] with aspect=0 to reset."),
+        @"aspect":@{@"type":@"number",@"minimum":@0,@"maximum":@20,@"description":@"Width divided by height, 0.05 to 20. Zero unlocks the ratio."},
+        @"spots":array(spot,0,100,@"Replace all patches. Destination x,y and sample sx,sy in original image coordinates, top left origin. Radius is a fraction of the shorter side.")
+    });
+    NSDictionary* px=@{@"type":@"integer",@"minimum":@1,@"maximum":@32768};
+    NSDictionary* options=object(@{
+        @"colorSpace":choices(KomaOutput::spaces(),@"Render directly from v8 Rec.2020 wide gamut into the target color space and embed its ICC profile."),
+        @"jpegQuality":@{@"type":@"integer",@"minimum":@1,@"maximum":@100},
+        @"longEdge":px,@"shortEdge":px,@"width":px,@"height":px,@"allowUpscale":boolean,
+        @"percent":@{@"type":@"integer",@"minimum":@1,@"maximum":@400}
+    });
+    NSDictionary* edit=object(@{
+        @"corrections":corrections,
+        @"recipeId":@{@"type":@"string",@"description":@"Omit for original. Use an exact profile ID from koma_describe for film."},
+        @"rawGray":array(range(.012,.95),0,3,@"Optional 18% card in linear RGB before metering. Use 3 values, or [] for auto. RAW film only."),
+        @"userExposureEv":range(-2,2), @"pushStops":choices(@[@-1,@0,@1,@2],@"Film push/pull"),
+        @"formatMm":choices(@[@18,@36,@56,@120],@"Film width in mm. Default 36."),
+        @"enableGrain":boolean, @"jpegDisabled":boolean, @"userWarmth":unit, @"printExposureEv":unit,
+        @"outputMode":choices(@[@0,@1,@2,@3],@"0 scan (default), 1 glossy, 2 pearl, 3 matte"),
+        @"scannerHead":choices(@[@"stock",@"narrow",@"broad",@"portraScan1"],@"Only for color negative scan. portraScan1 requires portra400_documentary."),
+        @"grading":object(grading)
+    });
+    NSDictionary* input=@{@"type":@"string",@"description":@"One image filename in the configured input folder."};
+    NSDictionary* output=@{@"type":@"string",@"description":@"New filename in the output folder. Collisions are numbered."};
+    NSDictionary* fields=@{@"input":input, @"output":output, @"edit":edit};
+    NSMutableDictionary* exportFields=[fields mutableCopy];
+    exportFields[@"exportOptions"]=options;
+    // Only the renderer consumes sample positions. Treat them like image data:
+    // clients without image permission cannot use repeated calls as a pixel reader.
+    NSDictionary* samples=array(object(@{@"x":normalized,@"y":normalized,@"radius":range(.001,.1)},@[@"x",@"y"]),1,maxColorSamples,
+        @"Circles on the final preview, top-left origin, x/y 0..1. Radius is a fraction of the short side (default .02). Returns medianSRGB (0..255 before JPEG) and sourceXY for masks, in request order.");
+    NSMutableDictionary* previewFields=[fields mutableCopy];
+    if (images) previewFields[@"samples"]=samples;
+    NSDictionary* analyzeFields=@{
+        @"input":input,
+        @"reference":@{@"type":@"string",@"description":@"Optional reference photo filename in the input folder. When given, returns quantitative tonal/color deltas and 3 editable Koma v8 starting proposals."},
+        @"edit":edit
+    };
+    NSString* preview=images ? @"Return JPEG, clipping statistics and quantitative diagnostics." : @"Return clipping statistics and quantitative diagnostics. Inline images disabled.";
+    NSArray* tools=@[
+        @{@"name":@"koma_describe", @"description":@"List film profiles, API version, preview capabilities and permissions.",
+          @"inputSchema":object(@{})},
+        @{@"name":@"koma_list_photos", @"description":@"List up to 100 input image filenames. Continue with nextOffset if present.",
+          @"inputSchema":object(@{@"offset":@{@"type":@"integer",@"minimum":@0,@"maximum":@2147483647}})},
+        @{@"name":@"koma_analyze", @"description":@"Analyze a photo's quantitative tonal percentiles, 16-bin histogram, OkLab shadow/midtone/highlight casts, chroma and skin stats. Provide optional reference filename to also compute deltas and 3 editable v8 look proposals.",
+          @"inputSchema":object(analyzeFields,@[@"input"])},
+        @{@"name":@"koma_preview", @"description":[preview stringByAppendingString:
+          @" Start from the original each call. Omit edit to inspect a reference in the input folder. Optional output saves a JPEG up to 1600 px."],
+          @"inputSchema":object(previewFields,@[@"input"])},
+        @{@"name":@"koma_export", @"description":@"Export from the original with the complete edit. JPEG/PNG or 16-bit TIFF. Omit sizing for full resolution. Choose at most one of longEdge, shortEdge, percent or width/height (fit). Returns final dimensions, bit depth and color space.",
+          @"inputSchema":object(exportFields,@[@"input",@"output"])}
+    ];
+    if (!editor) return tools;
+    NSMutableDictionary* patch=[edit[@"properties"] mutableCopy];
+    patch[@"recipeId"]=@{@"type":@"string",@"description":@"Exact profile ID. Enables film. Omit to keep current film."};
+    patch[@"filmDisabled"]=boolean;
+    // Preview and Apply share the same patch, except for post-render framing.
+    NSDictionary* trial=object([patch copy]);
+    patch[@"dateBack"]=boolean;
+    patch[@"dateStyle"]=choices(@[@0,@1,@2],@"Date layout.");
+    patch[@"dateText"]=@{@"type":@"string",@"maxLength":@32};
+    NSArray* labels=@[@"camera",@"lens",@"focal",@"aperture",@"shutter",@"iso",@"date",@"recipe",@"signature"];
+    NSMutableDictionary* values=[NSMutableDictionary dictionary];
+    for (NSString* key in labels) values[key]=@{@"type":@"string",@"maxLength":@80};
+    patch[@"mount"]=object(@{
+        @"style":choices(@[@"none",@"gallery",@"blur",@"gear",@"palette",@"instant",@"film"],@"Frame style"),
+        @"mode":choices(@[@"off",@"compact",@"full",@"custom"],@"Metadata mode"),
+        @"font":choices(@[@"auto",@"sans",@"serif",@"mono",@"script"],@"Typeface"),
+        @"align":choices(@[@"auto",@"left",@"center",@"right"],@"Alignment"),
+        @"ratio":choices(@[@"auto",@"original",@"1:1",@"3:4",@"4:5",@"9:16"],@"Canvas aspect"),
+        @"width":range(0,30),@"radius":range(0,12),@"shadow":range(0,90),@"blur":range(1,12),@"size":range(65,155),
+        @"color":@{@"type":@"string",@"maxLength":@7,@"description":@"#RRGGBB"},
+        @"fields":array(choices(labels,@"Metadata field"),0,9,@"Visible fields"), @"values":object(values)
+    });
+    NSDictionary* rev=@{@"type":@"string",@"description":@"Latest revision from koma_editor_state. Read again after conflicts."};
+    NSMutableDictionary* livePreview=[@{@"revision":rev,@"output":output,@"edit":trial,@"resetGrading":boolean} mutableCopy];
+    if (images) livePreview[@"samples"]=samples;
+    NSDictionary* index=@{@"type":@"integer",@"minimum":@0,@"maximum":@11};
+    NSMutableDictionary* changes=[maskFields() mutableCopy];
+    [changes removeObjectForKey:@"kind"];
+    return [tools arrayByAddingObjectsFromArray:@[
+        @{@"name":@"koma_editor_state",@"description":@"Read active photo, edit, masks, revision and undo/redo status.",
+          @"inputSchema":object(@{})},
+        @{@"name":@"koma_editor_photos",@"description":@"List up to 100 photos in the current editor filter.",
+          @"inputSchema":tools[1][@"inputSchema"]},
+        @{@"name":@"koma_editor_select",@"description":@"Open a listed photo by ID. Poll state until loaded.",
+          @"inputSchema":object(@{@"photoId":@{@"type":@"string"},@"revision":rev},@[@"photoId",@"revision"])},
+        @{@"name":@"koma_editor_apply",@"description":@"Save a patch in one undo step. Reuse the chosen preview edit and revision. Omitted controls stay unchanged. masks replaces all layers. resetGrading resets grading including masks before patching.",
+          @"inputSchema":object(@{@"revision":rev,@"edit":object(patch),@"resetGrading":boolean},@[@"revision",@"edit"])},
+        @{@"name":@"koma_editor_mask",@"description":@"Add one mask (mask), update (index + changes), remove (index), or reorder (index + to). Zero-based. Updating preserves AI segmentation.",
+          @"inputSchema":object(@{@"revision":rev,@"action":choices(@[@"add",@"update",@"remove",@"move"],@"Layer operation"),
+            @"mask":object(maskFields(),@[@"kind"]),@"changes":object(changes),@"index":index,@"to":index},@[@"revision",@"action"])},
+        @{@"name":@"koma_editor_view",@"description":@"Show a panel, mask overlay or split comparison in the current window without editing pixels. Use panel=local with a layer index to inspect a mask.",
+          @"inputSchema":object(@{@"revision":rev,@"panel":choices(@[@"film",@"global",@"local",@"presets",@"mount",@"crop",@"optics",@"repair"],@"Inspector"),
+            @"index":index,@"overlay":boolean,@"compare":boolean,@"split":range(.02,.98)},@[@"revision"])},
+        @{@"name":@"koma_editor_history",@"description":@"Undo or redo one edit in the current window.",
+          @"inputSchema":object(@{@"revision":rev,@"action":choices(@[@"undo",@"redo"],@"Direction")},@[@"revision",@"action"])},
+        @{@"name":@"koma_editor_preview",@"description":[preview stringByAppendingString:@" Render the current photo before framing. Optional edit tries a patch without saving or changing history. Each trial starts from the same revision. Omit masks to keep existing layers. Optional output saves a JPEG."],
+          @"inputSchema":object(livePreview,@[@"revision"])},
+        @{@"name":@"koma_editor_export",@"description":@"Export the saved edit including frame, never a preview trial. JPEG/PNG or 16-bit TIFF. Omit sizing for full resolution. Returns final dimensions, bit depth and color space.",
+          @"inputSchema":object(@{@"revision":rev,@"output":output,@"exportOptions":options},@[@"revision",@"output"])},
+        @{@"name":@"koma_editor_presets",@"description":@"List built-in curated looks & user presets, apply one (with optional strength 0.2..1.0) in one undo step, save the active photo's look as a named user preset, or delete a user preset.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"action":choices(@[@"list",@"apply",@"save",@"delete"],@"Preset library operation"),
+            @"name":@{@"type":@"string",@"maxLength":@40,@"description":@"Preset name (or curated look id/name for apply)."},
+            @"strength":range(.2,1),
+            @"includeFilm":boolean,@"includeMasks":boolean,@"includeMount":boolean,
+            @"includeArchived":boolean,@"overwrite":boolean
+          },@[@"revision",@"action"])},
+        @{@"name":@"koma_editor_sync",@"description":@"Batch-sync the active photo's film, grading, and/or mount recipe onto up to 100 online library photos in one atomic save while preserving each target photo's crop, straightening, repairs and RAW 18% gray card.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"photoIds":array(@{@"type":@"string"},1,100,@"Target online photo IDs from koma_editor_photos."),
+            @"includeFilm":boolean,@"includeGrading":boolean,@"includeMasks":boolean,@"includeMount":boolean
+          },@[@"revision",@"photoIds"])}
+    ]];
+}
+
+static NSString* validate(id value, NSDictionary* schema, NSString* path) {
+    NSString* type=schema[@"type"];
+    NSString* mismatch=[NSString stringWithFormat:@"%@ must be %@",path,type];
+    if ([type isEqual:@"object"]) {
+        if (![value isKindOfClass:NSDictionary.class]) return mismatch;
+        for (NSString* key in schema[@"required"])
+            if (!value[key]) return [NSString stringWithFormat:@"%@.%@ is required",path,key];
+        for (NSString* key in value) {
+            NSDictionary* field=schema[@"properties"][key];
+            NSString* sub=[path stringByAppendingFormat:@".%@",key];
+            if (!field) return [sub stringByAppendingString:@" is not supported"];
+            NSString* error=validate(value[key],field,sub);
+            if (error) return error;
+        }
+    } else if ([type isEqual:@"array"]) {
+        if (![value isKindOfClass:NSArray.class] || [value count]<[schema[@"minItems"] unsignedIntegerValue] ||
+            [value count]>[schema[@"maxItems"] unsignedIntegerValue])
+            return [NSString stringWithFormat:@"%@ needs %@ to %@ entries",path,schema[@"minItems"],schema[@"maxItems"]];
+        for (NSUInteger i=0;i<[value count];i++) {
+            NSString* error=validate(value[i],schema[@"items"],[path stringByAppendingFormat:@"[%lu]",(unsigned long)i]);
+            if (error) return error;
+        }
+    } else if ([type isEqual:@"string"]) {
+        if (![value isKindOfClass:NSString.class]) return mismatch;
+        if (schema[@"maxLength"] && [value length]>[schema[@"maxLength"] unsignedIntegerValue])
+            return [path stringByAppendingString:@" is too long"];
+    } else if ([type isEqual:@"boolean"]) {
+        if (CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID()) return mismatch;
+    } else {
+        if (!number(value)) return mismatch;
+        double v=[value doubleValue];
+        if ([type isEqual:@"integer"] && std::floor(v)!=v) return mismatch;
+        if (schema[@"minimum"] && (v<[schema[@"minimum"] doubleValue] || v>[schema[@"maximum"] doubleValue]))
+            return [NSString stringWithFormat:@"%@ must be in [%@, %@]",path,schema[@"minimum"],schema[@"maximum"]];
+    }
+    if (schema[@"enum"] && ![schema[@"enum"] containsObject:value])
+        return [path stringByAppendingString:@" is not an allowed value"];
+    return nil;
+}
+
+static NSString* validateEdit(NSDictionary* edit, NSDictionary* profile, bool patch=false) {
+    if (edit[@"recipeId"] && !profile) return @"Unknown recipeId. See koma_describe.";
+    if (!KomaPhoto::valid(edit[@"corrections"])) return @"Invalid crop, aspect ratio or repair spot.";
+    if (!patch && !profile && edit.count>(edit[@"grading"] ? 1u : 0u)+(edit[@"corrections"] ? 1u : 0u)) return @"Film settings require recipeId.";
+    if ([edit[@"rawGray"] count] && [edit[@"rawGray"] count]!=3) return @"Expected three linear RAW card values or [].";
+    NSString* head=edit[@"scannerHead"];
+    if (!patch && head && ![head isEqual:@"stock"]) {
+        if ([edit[@"outputMode"] intValue] || ![profile[@"colorScan"] boolValue])
+            return @"Choose a color negative scan for scannerHead.";
+        if ([head isEqual:@"portraScan1"] && ![profile[@"baseRecipeId"] isEqual:@"portra400_documentary"])
+            return @"portraScan1 requires portra400_documentary.";
+    }
+    NSString* color=edit[@"mount"][@"color"];
+    if (color && (color.length!=7 || ![color hasPrefix:@"#"] ||
+        [[color substringFromIndex:1] rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"].invertedSet].location!=NSNotFound))
+        return @"Expected mount.color in #RRGGBB format.";
+    for (NSString* key in edit[@"grading"]) {
+        NSArray* values=edit[@"grading"][key];
+        if ([key hasPrefix:@"curve"]) {
+            if ([values.firstObject[0] doubleValue]!=0 || [values.lastObject[0] doubleValue]!=1)
+                return [key stringByAppendingString:@" must start at x=0 and end at x=1"];
+            double last=-1;
+            for (NSArray* point in values) {
+                double x=[point[0] doubleValue];
+                if (x-last<0.0001) return [key stringByAppendingString:@" needs increasing x coordinates"];
+                last=x;
+            }
+        }
+        if ([key hasPrefix:@"wheel"] && std::hypot([values[0] doubleValue],[values[1] doubleValue])>1.000001)
+            return [key stringByAppendingString:@" saturation exceeds 1"];
+    }
+    return nil;
+}
+
+static bool filename(NSString* name) {
+    return name.length && ![name hasPrefix:@"."] && ![name containsString:@"/"] &&
+        ![name containsString:@":"] && ![name containsString:@"\\"] &&
+        [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound &&
+        [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<=255;
+}
+
+static bool photo(NSURL* folder, NSString* name) {
+    if (!filename(name) || ![cf_supported_extensions() containsObject:name.pathExtension.lowercaseString]) return false;
+    struct stat file{};
+    NSURL* url=[folder URLByAppendingPathComponent:name isDirectory:NO];
+    return !lstat(url.fileSystemRepresentation,&file) && S_ISREG(file.st_mode);
+}
+
+static NSDictionary* photos(NSURL* folder, NSUInteger offset) {
+    NSArray* files=[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil];
+    if (!files) return failure(@"input_unavailable",@"Cannot read input folder.");
+    NSMutableArray* names=[NSMutableArray array];
+    NSUInteger seen=0;
+    for (NSString* name in [files sortedArrayUsingSelector:@selector(compare:)]) {
+        if (!photo(folder,name) || seen++<offset) continue;
+        if (names.count==100) return @{@"ok":@YES,@"photos":names,@"nextOffset":@(offset+100)};
+        [names addObject:name];
+    }
+    return @{@"ok":@YES,@"photos":names};
+}
+} // namespace KomaAgent

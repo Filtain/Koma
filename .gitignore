@@ -1,0 +1,16 @@
+._*
+.DS_Store
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.ci-venv/
+.venv*/
+build/
+*.app/
+*.log
+outputs/
+*.ARW
+*.arw
+*.jpg
+*.JPG
+*.sqlite*
