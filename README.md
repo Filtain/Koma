@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/assets/koma-hero.png" alt="Koma — Optical Film Darkroom · AI-Steered Grading" width="100%" />
-</p>
-
 <h1 align="center">Koma</h1>
 
 <p align="center">
@@ -17,6 +13,10 @@
 
 <p align="center">
   <a href="#简体中文">简体中文</a> · <a href="#english">English</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/koma-hero.png" alt="Koma — 物理光学胶片暗房 · AI 专业调色" width="82%" />
 </p>
 
 ---
@@ -57,6 +57,11 @@ flowchart LR
 | **修图工作流** | 套完滤镜还要导进其他软件精修 | 胶片暗房 + 调色 + AI 蒙版 + 几何修整 + 装裱 + 图库一站闭环 |
 | **AI 调色方式** | 黑盒「一键美化」，或生成式改图导致像素破坏、细节走样 | 原生开放 **MCP / CLI / Python** 专业工具接口，无像素破坏、无幻觉，滑杆全程可微调 |
 
+<p align="center">
+  <img src="docs/assets/koma-compare.png" alt="数码原片与 Koma 物理光学暗房对比" width="76%" /><br />
+  <sub>左：数码直出原片 · 右：Koma 81 波段物理暗房（Kodak Gold 200 · RA-4 绒面）实渲对比</sub>
+</p>
+
 ---
 
 ### 日常胶片修图所需的功能，全部原生集成
@@ -69,6 +74,11 @@ flowchart LR
 - **7 类局部蒙版（含本机离线 AI）**：画笔、线性渐变、径向渐变、亮度范围、颜色范围，以及完全本机运行的 **Vision 智能主体识别** 与 **CoreML 天空分割**（不上传云端）。
 - **摄影后期修整与装裱**：裁剪、旋转、沿线拉直、双向透视校正、镜头畸变与色差修正、污点修复/仿制、6 种展览级相框装裱与复古日期后背。
 - **安全可靠的本地图库**：原片永不修改，SQLite 非破坏图库支持相册管理、星标筛选、自动备份与损坏恢复、离线原片重定位，以及 Display P3 软打样与 16 位广色域 TIFF 导出。
+
+<p align="center">
+  <img src="docs/assets/koma-studio.png" alt="Koma 原生 macOS 暗房界面" width="80%" /><br />
+  <sub>Koma 原生 macOS 暗房工作台：实时 RGB 直方图、81 波段物理暗房面板与胶片快捷坞</sub>
+</p>
 
 ---
 
@@ -209,6 +219,11 @@ flowchart LR
 | **Workflow** | Apply filter, then export to another editor | Complete all-in-one darkroom, retouching, masking, mounting & library |
 | **AI grading** | Black-box auto button, or generative AI that repaints pixels & hallucinates details | Native **MCP / CLI / Python** professional tool interface — zero pixel destruction, zero hallucinations, every slider editable |
 
+<p align="center">
+  <img src="docs/assets/koma-compare.png" alt="Digital original vs Koma optical darkroom" width="76%" /><br />
+  <sub>Left: digital original · Right: live Koma 81-band optical darkroom render (Kodak Gold 200 · RA-4 Lustre)</sub>
+</p>
+
 ---
 
 ### Everything You Need for Film Editing, Built In
@@ -221,6 +236,11 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 - **7 Mask Types (with On-Device AI)**: Brush, Linear gradient, Radial gradient, Luminance range, Color range — plus offline **Apple Vision Subject** and local **CoreML Sky Segmentation** (no cloud upload).
 - **Photography Retouch & Framing**: Crop, rotate, straighten-by-line, vertical/horizontal perspective, lens distortion & chromatic aberration correction, spot healing / clone repair, 6 exhibition mounts, and vintage film date backs.
 - **Safe Local Library**: Non-destructive SQLite catalog with albums, ratings, automatic backups, offline photo relinking, and wide-gamut Display P3 soft-proofing & 16-bit TIFF export. Your original files are never modified.
+
+<p align="center">
+  <img src="docs/assets/koma-studio.png" alt="Koma native macOS studio interface" width="80%" /><br />
+  <sub>Koma native macOS darkroom studio — live RGB histogram, 81-band optical controls &amp; film dock</sub>
+</p>
 
 ---
 
