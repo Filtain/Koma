@@ -17,7 +17,7 @@
 
 ## 核心功能速览
 
-- **物理胶片暗房（显影 v8）**：35 款精选胶片（Portra 400 / Gold 200 / PRO 400H / CineStill 800T / Velvia 50 / Tri-X 400 等），支持胶卷扫描仪（原扫描/窄带/宽带）与 Kodak Endura RA-4 光学相纸（光面/绒面/哑光），以及历史 v1–v7 逐位重放。
+- **物理胶片暗房（显影 v8）**：桌面端精选 6 款招牌胶卷（Gold 200 / Portra 400 / PRO 400H / CineStill 800T / Velvia 50 / Tri-X 400），底层引擎与 AI Agent 接口完整开放全部 35 款胶片配方；支持胶卷扫描仪（原扫描/窄带/宽带）与 Kodak Endura RA-4 光学相纸（光面/绒面/哑光），以及历史 v1–v7 逐位重放。
 - **手工调色与局部蒙版**：曝光/反差/高光/阴影、曲线、8 色 OkLCH HSL、三分区色轮、黑柔光学柔焦、直闪光衰，以及画笔/线性/径向/亮度/颜色/AI 主体/AI 天空 7 类蒙版。
 - **AI Agent 系统化调色**：支持定量示波器诊断（`diagnostics`）、参考图仿色（`koma_analyze`）、预设库读写（`koma_editor_presets`）与同场原子批同步（`koma_editor_sync`），详见 [Agent.md](Agent.md) 与 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
 

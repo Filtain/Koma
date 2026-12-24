@@ -68,7 +68,9 @@ flowchart LR
 
 不用在 RAW 解码器、胶片插件、修图软件和加边框工具之间来回倒腾，Koma 在一个原生 macOS 应用内完整覆盖从导入到成片的全流程：
 
-- **35 款经典胶片配方**：彩色负片（Kodak Portra 160/400/800、Gold 200、Ektar 100、Ultramax 400、Fujifilm PRO 400H、Superia、Natura 1600）、电影卷（Vision3 250D/500T、CineStill 800T/400D/50D、Eterna）、反转片（Velvia 50、Provia 100F、Ektachrome E100、Kodachrome 64）与黑白胶卷（Tri-X 400、HP5+、ACROS 100 II、T-Max 400、Delta 3200）。
+- **精选 6 款桌面招牌胶卷 · 引擎与 AI Agent 完整支持 35 款经典胶片**：
+  - **桌面端界面（精选 6 款）**：Kodak Gold 200、Kodak Portra 400、Fujicolor PRO 400H、CineStill 800T、Fujichrome Velvia 50、Kodak Tri-X 400，聚焦最经典常用的日常风格。
+  - **底层引擎与 AI Agent（全部 35 款）**：通过 MCP / CLI / Python SDK 可调用完整 35 款胶片配方——涵盖彩色负片（Kodak Portra 160/400/800、Gold 200、Ektar 100、Ultramax 400、Fujifilm PRO 400H、Superia、Natura 1600 等）、电影卷（Vision3 250D/500T/50D、CineStill 800T/400D/50D、Eterna）、反转片（Velvia 50、Provia 100F、Ektachrome E100、Kodachrome 64）与黑白胶卷（Tri-X 400、HP5+、ACROS 100 II、T-Max 400、Delta 3200 等）；经 AI 调出或历史图库保存的其余 29 款胶片在桌面端同样完整无损显示。
 - **物理暗房控制**：底片曝光、推拉迫冲、35mm / 中画幅颗粒尺度、光学红橙光晕、放大机暖度与印相曝光、RAW 18% 灰卡白平衡，以及光学相纸 / 扫描仪输出切换。
 - **现代非破坏调色**：曝光/反差/高光/阴影/白场/黑场、影调与 RGB 曲线、8 色 OkLCH 感知 HSL、暗/中/亮三分区色轮、**黑柔光学柔焦（Black Mist）**与**直闪光衰**模拟。
 - **7 类局部蒙版（含本机离线 AI）**：画笔、线性渐变、径向渐变、亮度范围、颜色范围，以及完全本机运行的 **Vision 智能主体识别** 与 **CoreML 天空分割**（不上传云端）。
@@ -167,7 +169,7 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `engine/` | C++ / Objective-C++ / Metal 81 波段物理暗房与调色 GPU 引擎 |
 | `app/` | 原生 macOS 应用、WebKit 界面、SQLite 图库、MCP/Agent 宿主与测试套件 |
 | `raw/` | 独立 LibRaw 解码子进程（`koma-raw`）与动态库构建脚本 |
-| `recipes/v1/` | 35 款胶片配方、感光与染料密度参数及预烘焙 33³ 光谱 LUT |
+| `recipes/v1/` | 全部 35 款胶片配方（桌面端精选 6 款，引擎与 AI Agent 开放全部 35 款）及预烘焙 33³ 光谱 LUT |
 | `skills/koma-darkroom/` | 面向 AI Agent 的标准暗房调色技能（`SKILL.md`） |
 | `tools/` | 零依赖 Python 客户端（`koma_agent.py`） |
 | `platform/` | 跨平台广色域色彩管理模块（macOS / iOS / Windows / Android） |
@@ -235,7 +237,9 @@ flowchart LR
 
 Instead of round-tripping between a RAW converter, a film plugin, a retouching app, and a border tool, Koma integrates the complete photographic workflow inside one fast native macOS app:
 
-- **35 Authentic Film Stocks**: Color negative (Kodak Portra 160/400/800, Gold 200, Ektar 100, Ultramax 400, Fujifilm PRO 400H, Superia, Natura 1600), cinema stocks (Vision3 250D/500T, CineStill 800T/400D/50D, Eterna), slide reversal (Velvia 50, Provia 100F, Ektachrome E100, Kodachrome 64), and B&W (Tri-X 400, HP5+, ACROS 100 II, T-Max 400, Delta 3200).
+- **6 Curated Desktop Stocks · All 35 Authentic Film Stocks via Engine & AI Agent**:
+  - **Desktop UI (6 Curated Flagship Stocks)**: Kodak Gold 200, Kodak Portra 400, Fujicolor PRO 400H, CineStill 800T, Fujichrome Velvia 50, and Kodak Tri-X 400 — streamlined for fast everyday grading.
+  - **Engine & AI Agent (Full 35-Stock Catalog)**: All 35 stocks are callable via MCP / CLI / Python SDK — color negative (Kodak Portra 160/400/800, Gold 200, Ektar 100, Ultramax 400, Fujifilm PRO 400H, Superia, Natura 1600, etc.), cinema stocks (Vision3 250D/500T/50D, CineStill 800T/400D/50D, Eterna), slide reversal (Velvia 50, Provia 100F, Ektachrome E100, Kodachrome 64), and B&W (Tri-X 400, HP5+, ACROS 100 II, T-Max 400, Delta 3200, etc.). Any of the 35 stocks applied by an AI Agent or loaded from historical edits renders identically in the desktop app.
 - **Real Darkroom Controls**: Exposure compensation, push/pull stops, medium format / 35mm grain scale, optical halation, enlarger color warmth & print exposure, RAW 18% gray card white balance, and paper/scanner selection.
 - **Modern Color Grading**: Exposure/contrast/highlights/shadows/whites/blacks, tone & RGB curves, 8-band perceptual OkLCH HSL mixer, 3-zone color wheels, **Black Mist** optical highlight diffusion, and **Direct Flash** falloff modeling.
 - **7 Mask Types (with On-Device AI)**: Brush, Linear gradient, Radial gradient, Luminance range, Color range — plus offline **Apple Vision Subject** and local **CoreML Sky Segmentation** (no cloud upload).
@@ -334,7 +338,7 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `engine/` | C++ / Objective-C++ / Metal 81-band optical darkroom & grading GPU engine |
 | `app/` | Native macOS app, WebKit UI, SQLite library, MCP/Agent host, build & test suites |
 | `raw/` | Isolated LibRaw subprocess helper (`koma-raw`) and dynamic library builder |
-| `recipes/v1/` | 35 film stocks, spectral sensitivity & dye-density recipes, and pre-baked 33³ LUTs |
+| `recipes/v1/` | Full 35 film stocks (6 curated in desktop UI; all 35 available to engine & AI Agent) and pre-baked 33³ LUTs |
 | `skills/koma-darkroom/` | Standard Agent Skill (`SKILL.md`) for systematic AI darkroom grading |
 | `tools/` | Zero-dependency Python client (`koma_agent.py`) |
 | `platform/` | Cross-platform wide-gamut color management modules (macOS / iOS / Windows / Android) |
