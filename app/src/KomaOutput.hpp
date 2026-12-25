@@ -55,7 +55,7 @@ static bool valid(NSDictionary* settings) {
         id v=settings[key];
         if ([key isEqual:@"colorSpace"]) {
             if (![spaces() containsObject:v]) return false;
-        } else if ([key isEqual:@"allowUpscale"]) {
+        } else if ([key isEqual:@"allowUpscale"] || [key isEqual:@"keepMetadata"] || [key isEqual:@"stripGPS"]) {
             if (CFGetTypeID((__bridge CFTypeRef)v)!=CFBooleanGetTypeID()) return false;
         } else {
             if (![@[@"width",@"height",@"longEdge",@"shortEdge",@"percent",@"jpegQuality"] containsObject:key]) return false;
@@ -120,6 +120,12 @@ static CGImageRef convert(CGImageRef image,NSDictionary* settings,bool bits16,in
     if (!result) error=ENOMEM;
     return result;
 }
+static bool isEnglishUI() {
+    const char* env = getenv("KOMA_LANG");
+    if (env && *env) return strncasecmp(env, "en", 2) == 0;
+    NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:@"koma.lang"];
+    return [saved isEqualToString:@"en"];
+}
 } // namespace KomaOutput
 
 // One accessory for both macOS pickers. File preferences are session-local,
@@ -130,7 +136,7 @@ static CGImageRef convert(CGImageRef image,NSDictionary* settings,bool bits16,in
 @property(nonatomic,strong) NSPopUpButton *format,*space,*sizeMode;
 @property(nonatomic,strong) NSSlider* quality;
 @property(nonatomic,strong) NSTextField *percent,*dimension,*second,*separator,*unit,*notice;
-@property(nonatomic,strong) NSButton* enlarge;
+@property(nonatomic,strong) NSButton *enlarge, *keepMetadata, *stripGPS;
 - (instancetype)initWithPanel:(NSSavePanel*)panel;
 - (NSDictionary*)settings;
 - (NSString*)tagName;
@@ -149,7 +155,7 @@ static NSDictionary* lastOutputChoice=nil;
     [p addItemsWithTitles:names];p.target=self;p.action=@selector(changed:);[self addSubview:p];return p;
 }
 - (NSTextField*)field:(NSInteger)value x:(CGFloat)x {
-    NSTextField* field=[[NSTextField alloc] initWithFrame:NSMakeRect(x,66,64,23)];
+    NSTextField* field=[[NSTextField alloc] initWithFrame:NSMakeRect(x,96,64,23)];
     // AppKit formats integerValue with grouping separators in some locales.
     // Keep pixel fields as plain digits when filling or restoring them.
     field.alignment=NSTextAlignmentRight;field.stringValue=@(value).stringValue;
@@ -157,39 +163,48 @@ static NSDictionary* lastOutputChoice=nil;
     [self addSubview:field];return field;
 }
 - (instancetype)initWithPanel:(NSSavePanel*)panel {
-    if (!(self=[super initWithFrame:NSMakeRect(0,0,440,204)])) return nil;
+    if (!(self=[super initWithFrame:NSMakeRect(0,0,440,234)])) return nil;
     _panel=panel;
     panel.delegate=self;
-    [self label:@"文件格式" x:18 y:172 width:76];
-    _format=[self popup:@[@"JPEG · 8 位",@"PNG · 8 位无损",@"TIFF · 16 位"] y:172 width:318];
-    [self label:@"色彩空间" x:18 y:137 width:76];
-    _space=[self popup:@[@"sRGB",@"Display P3",@"Adobe RGB (1998)",@"ProPhoto RGB (ROMM)"] y:137 width:318];
-    [self label:@"JPEG 质量" x:18 y:102 width:76];
+    const bool en = KomaOutput::isEnglishUI();
+    [self label:(en ? @"Format" : @"文件格式") x:18 y:202 width:76];
+    _format=[self popup:(en ? @[@"JPEG · 8-bit",@"PNG · 8-bit Lossless",@"TIFF · 16-bit",@"HEIC · 10-bit Wide Gamut"]
+                            : @[@"JPEG · 8 位",@"PNG · 8 位无损",@"TIFF · 16 位",@"HEIC · 10 位广色域"]) y:202 width:318];
+    [self label:(en ? @"Color Space" : @"色彩空间") x:18 y:167 width:76];
+    _space=[self popup:@[@"sRGB",@"Display P3",@"Adobe RGB (1998)",@"ProPhoto RGB (ROMM)"] y:167 width:318];
+    [self label:(en ? @"Quality" : @"压缩质量") x:18 y:132 width:76];
     _quality=[NSSlider sliderWithValue:95 minValue:1 maxValue:100 target:self action:@selector(changed:)];
-    _quality.frame=NSMakeRect(98,101,257,21);_quality.continuous=YES;[self addSubview:_quality];
-    _percent=[self label:@"" x:357 y:102 width:52];_percent.alignment=NSTextAlignmentRight;
-    [self label:@"输出尺寸" x:18 y:67 width:76];
-    _sizeMode=[self popup:@[@"原始尺寸",@"长边",@"短边",@"宽度",@"高度",@"适合方框",@"百分比"] y:67 width:126];
+    _quality.frame=NSMakeRect(98,131,257,21);_quality.continuous=YES;[self addSubview:_quality];
+    _percent=[self label:@"" x:357 y:132 width:52];_percent.alignment=NSTextAlignmentRight;
+    [self label:(en ? @"Size" : @"输出尺寸") x:18 y:97 width:76];
+    _sizeMode=[self popup:(en ? @[@"Original",@"Long Edge",@"Short Edge",@"Width",@"Height",@"Fit Box",@"Percent"]
+                              : @[@"原始尺寸",@"长边",@"短边",@"宽度",@"高度",@"适合方框",@"百分比"]) y:97 width:126];
     _dimension=[self field:2048 x:228];_second=[self field:2048 x:316];
-    _separator=[self label:@"×" x:299 y:67 width:16];_unit=[self label:@"px" x:386 y:67 width:32];
-    _enlarge=[NSButton checkboxWithTitle:@"允许放大小图" target:self action:@selector(changed:)];
-    _enlarge.frame=NSMakeRect(97,35,300,22);[self addSubview:_enlarge];
+    _separator=[self label:@"×" x:299 y:97 width:16];_unit=[self label:@"px" x:386 y:97 width:32];
+    _enlarge=[NSButton checkboxWithTitle:(en ? @"Allow upscaling" : @"允许放大小图") target:self action:@selector(changed:)];
+    _enlarge.frame=NSMakeRect(97,65,300,22);[self addSubview:_enlarge];
+    _keepMetadata=[NSButton checkboxWithTitle:(en ? @"Keep Metadata (EXIF)" : @"保留拍摄元数据 (EXIF)") target:self action:@selector(changed:)];
+    _keepMetadata.frame=NSMakeRect(97,37,172,22);_keepMetadata.state=NSControlStateValueOn;[self addSubview:_keepMetadata];
+    _stripGPS=[NSButton checkboxWithTitle:(en ? @"Strip GPS Location" : @"移除 GPS 位置") target:self action:@selector(changed:)];
+    _stripGPS.frame=NSMakeRect(274,37,140,22);_stripGPS.state=NSControlStateValueOn;[self addSubview:_stripGPS];
     _notice=[self label:@"" x:18 y:7 width:416];_notice.font=[NSFont systemFontOfSize:11];
     _notice.textColor=NSColor.secondaryLabelColor;
     if (lastOutputChoice) {
-        [_format selectItemAtIndex:[lastOutputChoice[@"format"] integerValue]];
+        [_format selectItemAtIndex:std::clamp<NSInteger>([lastOutputChoice[@"format"] integerValue], 0, 3)];
         [_space selectItemAtIndex:[lastOutputChoice[@"space"] integerValue]];
         [_sizeMode selectItemAtIndex:[lastOutputChoice[@"mode"] integerValue]];
         _dimension.stringValue=[lastOutputChoice[@"a"] stringValue];
         _second.stringValue=[lastOutputChoice[@"b"] stringValue];
         _quality.integerValue=[lastOutputChoice[@"quality"] integerValue];
         _enlarge.state=[lastOutputChoice[@"enlarge"] integerValue];
+        if (lastOutputChoice[@"keepMetadata"]) _keepMetadata.state=[lastOutputChoice[@"keepMetadata"] integerValue];
+        if (lastOutputChoice[@"stripGPS"]) _stripGPS.state=[lastOutputChoice[@"stripGPS"] integerValue];
     }
     [self changed:nil];
     return self;
 }
-- (NSString*)tagName { return @[@"jpg",@"png",@"tiff16"][_format.indexOfSelectedItem]; }
-- (NSString*)fileExtension { return @[@"jpg",@"png",@"tif"][_format.indexOfSelectedItem]; }
+- (NSString*)tagName { return @[@"jpg",@"png",@"tiff16",@"heic"][_format.indexOfSelectedItem]; }
+- (NSString*)fileExtension { return @[@"jpg",@"png",@"tif",@"heic"][_format.indexOfSelectedItem]; }
 - (void)setExtent:(CGSize)size {
     _extent=size;
     [self validateDimensions];
@@ -197,7 +212,10 @@ static NSDictionary* lastOutputChoice=nil;
 - (NSDictionary*)currentOptions {
     NSInteger mode=_sizeMode.indexOfSelectedItem;
     NSMutableDictionary* s=[@{@"colorSpace":KomaOutput::spaces()[_space.indexOfSelectedItem],
-        @"jpegQuality":@(lround(_quality.doubleValue)),@"allowUpscale":@(_enlarge.state==NSControlStateValueOn)} mutableCopy];
+        @"jpegQuality":@(lround(_quality.doubleValue)),
+        @"allowUpscale":@(_enlarge.state==NSControlStateValueOn),
+        @"keepMetadata":@(_keepMetadata.state==NSControlStateValueOn),
+        @"stripGPS":@(_stripGPS.state==NSControlStateValueOn)} mutableCopy];
     if (mode) s[@[@"",@"longEdge",@"shortEdge",@"width",@"height",@"width",@"percent"][mode]]=@(_dimension.integerValue);
     if (mode==5) s[@"height"]=@(_second.integerValue);
     return s;
@@ -210,15 +228,16 @@ static NSDictionary* lastOutputChoice=nil;
     }
     if ((!sender || sender==_format) && _panel && ![_panel isKindOfClass:NSOpenPanel.class]) {
         NSString* base=_panel.nameFieldStringValue.stringByDeletingPathExtension;
-        _panel.allowedContentTypes=@[@[UTTypeJPEG,UTTypePNG,UTTypeTIFF][_format.indexOfSelectedItem]];
+        _panel.allowedContentTypes=@[@[UTTypeJPEG,UTTypePNG,UTTypeTIFF,UTTypeHEIC][_format.indexOfSelectedItem]];
         if (base.length) _panel.nameFieldStringValue=[base stringByAppendingPathExtension:self.fileExtension];
     }
-    _quality.enabled=_format.indexOfSelectedItem==0;
-    _percent.stringValue=_quality.enabled ? [NSString stringWithFormat:@"%ld%%",(long)lround(_quality.doubleValue)] : @"无损";
+    _quality.enabled=(_format.indexOfSelectedItem==0 || _format.indexOfSelectedItem==3);
+    _percent.stringValue=_quality.enabled ? [NSString stringWithFormat:@"%ld%%",(long)lround(_quality.doubleValue)] : (KomaOutput::isEnglishUI() ? @"Lossless" : @"无损");
     _dimension.hidden=_unit.hidden=mode==0;_enlarge.enabled=mode!=0;
+    _stripGPS.enabled=(_keepMetadata.state==NSControlStateValueOn);
     _separator.hidden=_second.hidden=mode!=5;
     _unit.stringValue=mode==6?@"%":@"px";
-    _unit.frameOrigin=NSMakePoint(mode==5?386:299,67);
+    _unit.frameOrigin=NSMakePoint(mode==5?386:299,97);
     [self validateDimensions];
 }
 - (BOOL)validateDimensions {
@@ -260,7 +279,8 @@ static NSDictionary* lastOutputChoice=nil;
     NSInteger mode=_sizeMode.indexOfSelectedItem;
     NSInteger quality=lround(_quality.doubleValue);
     lastOutputChoice=@{@"format":@(_format.indexOfSelectedItem),@"space":@(_space.indexOfSelectedItem),
-        @"mode":@(mode),@"quality":@(quality),@"a":@(_dimension.integerValue),@"b":@(_second.integerValue),@"enlarge":@(_enlarge.state)};
+        @"mode":@(mode),@"quality":@(quality),@"a":@(_dimension.integerValue),@"b":@(_second.integerValue),
+        @"enlarge":@(_enlarge.state),@"keepMetadata":@(_keepMetadata.state),@"stripGPS":@(_stripGPS.state)};
     return [self currentOptions];
 }
 @end

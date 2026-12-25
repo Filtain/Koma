@@ -37,7 +37,7 @@ $(ENGINE_DYLIB):
 $(APP_ICNS): scripts/make_icon.py | $(BUILD_DIR)
 	$(PYTHON) scripts/make_icon.py "$(APP_ICNS)" --icon-bundle "$(APP_ICON)"
 
-$(BUILD_DIR)/Koma: src/ChromaFilmApp.mm src/KomaAgentSession.inc src/KomaEditorIPC.hpp src/KomaAgentMasks.hpp src/KomaAgent.hpp src/KomaAgentProtocol.hpp src/KomaRaw.hpp src/KomaCatalog.hpp src/KomaPhoto.hpp src/KomaOutput.hpp src/KomaReferenceMatch.hpp src/KomaPresets.hpp src/KomaMasks.hpp src/KomaSelection.hpp src/KomaRaster.hpp src/KomaExport.hpp src/CFLibraryStore.mm src/CFLibraryStore.hpp src/CFFilmFrame.mm src/CFMount.mm src/CFFilmFrame.hpp $(PLATFORM_DIR)/KomaMetalCanvas.h $(PLATFORM_DIR)/KomaMetalCanvas.mm $(ENGINE_INC)/chromafilm_metal.h $(ENGINE_DYLIB) | $(BUILD_DIR)
+$(BUILD_DIR)/Koma: src/ChromaFilmApp.mm src/KomaAgentSession.inc src/KomaEditorIPC.hpp src/KomaAgentMasks.hpp src/KomaAgent.hpp src/KomaAgentProtocol.hpp src/KomaRaw.hpp src/KomaLensDB.hpp src/KomaExternalCatalog.hpp src/KomaCatalog.hpp src/KomaPhoto.hpp src/KomaOutput.hpp src/KomaReferenceMatch.hpp src/KomaPresets.hpp src/KomaMasks.hpp src/KomaSelection.hpp src/KomaRaster.hpp src/KomaExport.hpp src/CFLibraryStore.mm src/CFLibraryStore.hpp src/CFFilmFrame.mm src/CFMount.mm src/CFFilmFrame.hpp $(PLATFORM_DIR)/KomaMetalCanvas.h $(PLATFORM_DIR)/KomaMetalCanvas.mm $(ENGINE_INC)/chromafilm_metal.h $(ENGINE_DYLIB) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -DKOMA_USE_METAL_CANVAS -I"$(ENGINE_INC)" -I"$(PLATFORM_DIR)" -Isrc \
 		src/ChromaFilmApp.mm \
 		src/CFLibraryStore.mm \

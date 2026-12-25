@@ -22,7 +22,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f6c453 0%, #c97d28 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Warm Golden Nostalgia · Sunlit amber & everyday retro warmth"
     },
     {
       "recipe_id": "pro400h_airy",
@@ -41,7 +42,8 @@
       "swatch_gradient": "linear-gradient(135deg, #7be6db 0%, #3ca09a 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Airy Pastel Greens · Luminous cyan shadows & crisp Japanese clarity"
     },
     {
       "recipe_id": "portra400_documentary",
@@ -61,7 +63,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f09c84 0%, #b5614d 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Editorial Documentary · Creamy skin tones & restrained latitude"
     },
     {
       "recipe_id": "cinestill800t_cinema",
@@ -80,7 +83,8 @@
       "swatch_gradient": "linear-gradient(135deg, #79a7ff 0%, #3d529e 58%, #d14f45 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Neon Cinema Night · 3200K cool tungsten shadows & red halation"
     },
     {
       "recipe_id": "portra160_portrait",
@@ -99,7 +103,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f5ceb6 0%, #c48e6f 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Silky Studio Portrait · Ultra-fine grain & creamy highlight roll-off"
     },
     {
       "recipe_id": "portra800_warm",
@@ -118,7 +123,8 @@
       "swatch_gradient": "linear-gradient(135deg, #eba46d 0%, #9c5830 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Rich Low-Light Portrait · Golden dusk skin tones & supple grain"
     },
     {
       "recipe_id": "ektar100_vivid",
@@ -138,7 +144,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f26b54 0%, #a82e25 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Vivid Landscape Punch · Ultra-fine grain with bold red/blue tension"
     },
     {
       "recipe_id": "ultramax400_street",
@@ -157,7 +164,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f2b05a 0%, #4b6c9e 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Lively Street Color · Punchy warmth with subtle cool shadows"
     },
     {
       "recipe_id": "colorplus200_retro",
@@ -176,7 +184,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f7d26a 0%, #b37a24 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Nostalgic Amber Daily · Vintage golden cast & gentle contrast"
     },
     {
       "recipe_id": "proimage100_sunny",
@@ -195,7 +204,8 @@
       "swatch_gradient": "linear-gradient(135deg, #e8b57d 0%, #6f9468 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Sunny Travel Portrait · Clean greens & balanced warm skin"
     },
     {
       "recipe_id": "superia_xtra400",
@@ -214,7 +224,8 @@
       "swatch_gradient": "linear-gradient(135deg, #6bd498 0%, #2f7d58 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Iconic Green-Shadow Street · 4th cyan layer classic film character"
     },
     {
       "recipe_id": "fujicolor_c200",
@@ -233,7 +244,8 @@
       "swatch_gradient": "linear-gradient(135deg, #88dea0 0%, #428f61 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Fresh Summer Everyday · Light cool greens & bright clear skies"
     },
     {
       "recipe_id": "superia_premium400",
@@ -252,7 +264,8 @@
       "swatch_gradient": "linear-gradient(135deg, #7be0c1 0%, #3d877a 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Luminous Japanese Portrait · Delicate cyan-green & soft cherry skin"
     },
     {
       "recipe_id": "harman_phoenix200",
@@ -271,7 +284,8 @@
       "swatch_gradient": "linear-gradient(135deg, #ff7947 0%, #c43623 62%, #3a5d73 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Experimental High-Contrast · Maskless punchy reds & gritty halation"
     },
     {
       "recipe_id": "natura1600_night",
@@ -290,7 +304,8 @@
       "swatch_gradient": "linear-gradient(135deg, #88cfc0 0%, #446e78 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "High-ISO Soft Night · Atmospheric cool-gray shadows & moody grain"
     },
     {
       "recipe_id": "agfa_vista200",
@@ -309,7 +324,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f56c6c 0%, #a62b38 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Vintage Red-Rich Retro · Classic golden-era crimson & green pop"
     },
     {
       "recipe_id": "lomo_metropolis",
@@ -328,7 +344,8 @@
       "swatch_gradient": "linear-gradient(135deg, #b5bf8c 0%, #4c594b 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Muted Urban Bleach · Low-saturation cool olive & gritty contrast"
     },
     {
       "recipe_id": "vision3_500t",
@@ -347,7 +364,8 @@
       "swatch_gradient": "linear-gradient(135deg, #6c9cc7 0%, #2d4c6e 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": true
+      "cinema_print": true,
+      "mood_tagline_en": "Hollywood Tungsten Negative · Remjet-intact cinema night latitude"
     },
     {
       "recipe_id": "vision3_250d",
@@ -366,7 +384,8 @@
       "swatch_gradient": "linear-gradient(135deg, #84bab5 0%, #426d70 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": true
+      "cinema_print": true,
+      "mood_tagline_en": "Daylight Motion Picture · Supple dynamic range & classic screen skin"
     },
     {
       "recipe_id": "vision3_50d",
@@ -385,7 +404,8 @@
       "swatch_gradient": "linear-gradient(135deg, #98c9de 0%, #4a788f 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": true
+      "cinema_print": true,
+      "mood_tagline_en": "Ultra-Fine Cinema Daylight · Maximum resolution & crystal highlight clarity"
     },
     {
       "recipe_id": "cinestill400d_cinema",
@@ -404,7 +424,8 @@
       "swatch_gradient": "linear-gradient(135deg, #f2aa72 0%, #b8563c 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Daylight Halation Cinema · Warm daylight palette & glowing highlights"
     },
     {
       "recipe_id": "cinestill50d_cinema",
@@ -423,7 +444,8 @@
       "swatch_gradient": "linear-gradient(135deg, #e8b58b 0%, #9c5840 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Fine-Grain Daylight Halation · Ultra-fine structure & dreamy bloom"
     },
     {
       "recipe_id": "eterna250d_cinema",
@@ -442,7 +464,8 @@
       "swatch_gradient": "linear-gradient(135deg, #7dbdb5 0%, #3a6966 100%)",
       "is_positive": false,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Poetic Low-Contrast Cinema · Classic Fuji muted cyan-gray subtlety"
     },
     {
       "recipe_id": "velvia50_slide",
@@ -461,7 +484,8 @@
       "swatch_gradient": "linear-gradient(135deg, #df6fab 0%, #489e6a 100%)",
       "is_positive": true,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Hyper-Vivid Landscape Slide · Deep emerald greens & saturated cobalt blues"
     },
     {
       "recipe_id": "provia100f_slide",
@@ -480,7 +504,8 @@
       "swatch_gradient": "linear-gradient(135deg, #7ab5ff 0%, #3567ad 100%)",
       "is_positive": true,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Balanced Neutral Chrome · Accurate color & crisp cool-blue highlights"
     },
     {
       "recipe_id": "ektachrome_e100",
@@ -499,7 +524,8 @@
       "swatch_gradient": "linear-gradient(135deg, #74aaf0 0%, #2f5b99 100%)",
       "is_positive": true,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Modern Crisp Reversal · Clean neutrality & razor-sharp cool detail"
     },
     {
       "recipe_id": "kodachrome64_slide",
@@ -518,7 +544,8 @@
       "swatch_gradient": "linear-gradient(135deg, #edc15c 0%, #a3432b 100%)",
       "is_positive": true,
       "is_bw": false,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "National Geographic Legend · Timeless warm gold, deep reds & rich blacks"
     },
     {
       "recipe_id": "trix400_bw",
@@ -537,7 +564,8 @@
       "swatch_gradient": "linear-gradient(135deg, #d6d4ce 0%, #3b3a38 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Classic Documentary Silver · Gritty punchy contrast & deep rich blacks"
     },
     {
       "recipe_id": "hp5plus400_bw",
@@ -556,7 +584,8 @@
       "swatch_gradient": "linear-gradient(135deg, #c9c7c3 0%, #4d4c4a 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Versatile Street Monochrome · Wide midtone latitude & push-friendly grain"
     },
     {
       "recipe_id": "fp4plus125_bw",
@@ -575,7 +604,8 @@
       "swatch_gradient": "linear-gradient(135deg, #e2e0dc 0%, #6b6966 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Fine-Grain Medium Speed · Elegant tonal scale for architecture & still life"
     },
     {
       "recipe_id": "acros100ii_bw",
@@ -595,7 +625,8 @@
       "swatch_gradient": "linear-gradient(135deg, #e8edf2 0%, #5a626b 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Orthopanchromatic Ultra-Fine · Deep dramatic skies & porcelain grays"
     },
     {
       "recipe_id": "doublex5222_bw",
@@ -614,7 +645,8 @@
       "swatch_gradient": "linear-gradient(135deg, #bdbbb7 0%, #242322 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Dramatic Silver-Screen B&W · Iconic Hollywood contrast & cinema grain"
     },
     {
       "recipe_id": "tmax400_bw",
@@ -633,7 +665,8 @@
       "swatch_gradient": "linear-gradient(135deg, #cfd4da 0%, #464a4f 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Modern Tabular-Grain Sharp · Crisp micro-contrast & clean tonal clarity"
     },
     {
       "recipe_id": "delta3200_bw",
@@ -652,7 +685,8 @@
       "swatch_gradient": "linear-gradient(135deg, #a6a4a1 0%, #1c1b1a 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Low-Light Expressive Grain · High-ISO nocturnal texture & raw mood"
     },
     {
       "recipe_id": "xp2super400_bw",
@@ -671,7 +705,8 @@
       "swatch_gradient": "linear-gradient(135deg, #d4cac4 0%, #59504c 100%)",
       "is_positive": false,
       "is_bw": true,
-      "cinema_print": false
+      "cinema_print": false,
+      "mood_tagline_en": "Silky Chromogenic B&W · C-41 highlight latitude & smooth portrait grays"
     }
   ]
 }

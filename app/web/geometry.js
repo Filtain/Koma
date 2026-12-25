@@ -2,7 +2,7 @@
 // The native renderer owns sampling, both at preview and export resolution.
 window.KomaGeometry = (() => {
   const clamp = (v,lo=0,hi=1) => Math.max(lo,Math.min(hi,v));
-  const defaults = () => ({turns:0,angle:0,horizontal:0,vertical:0,distortion:0,
+  const defaults = () => ({turns:0,angle:0,horizontal:0,vertical:0,distortion:0,lensVignette:0,
     caRed:0,caBlue:0,crop:[0,0,1,1],aspect:0,spots:[]});
   const normalize = raw => ({...defaults(),...JSON.parse(JSON.stringify(raw || {}))});
   const serialized = c => {

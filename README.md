@@ -68,14 +68,11 @@ flowchart LR
 
 不用在 RAW 解码器、胶片插件、修图软件和加边框工具之间来回倒腾，Koma 在一个原生 macOS 应用内完整覆盖从导入到成片的全流程：
 
-- **精选 6 款桌面招牌胶卷 · 引擎与 AI Agent 完整支持 35 款经典胶片**：
-  - **桌面端界面（精选 6 款）**：Kodak Gold 200、Kodak Portra 400、Fujicolor PRO 400H、CineStill 800T、Fujichrome Velvia 50、Kodak Tri-X 400，聚焦最经典常用的日常风格。
-  - **底层引擎与 AI Agent（全部 35 款）**：通过 MCP / CLI / Python SDK 可调用完整 35 款胶片配方——涵盖彩色负片（Kodak Portra 160/400/800、Gold 200、Ektar 100、Ultramax 400、Fujifilm PRO 400H、Superia、Natura 1600 等）、电影卷（Vision3 250D/500T/50D、CineStill 800T/400D/50D、Eterna）、反转片（Velvia 50、Provia 100F、Ektachrome E100、Kodachrome 64）与黑白胶卷（Tri-X 400、HP5+、ACROS 100 II、T-Max 400、Delta 3200 等）；经 AI 调出或历史图库保存的其余 29 款胶片在桌面端同样完整无损显示。
-- **物理暗房控制**：底片曝光、推拉迫冲、35mm / 中画幅颗粒尺度、光学红橙光晕、放大机暖度与印相曝光、RAW 18% 灰卡白平衡，以及光学相纸 / 扫描仪输出切换。
-- **现代非破坏调色**：曝光/反差/高光/阴影/白场/黑场、影调与 RGB 曲线、8 色 OkLCH 感知 HSL、暗/中/亮三分区色轮、**黑柔光学柔焦（Black Mist）**与**直闪光衰**模拟。
-- **7 类局部蒙版（含本机离线 AI）**：画笔、线性渐变、径向渐变、亮度范围、颜色范围，以及完全本机运行的 **Vision 智能主体识别** 与 **CoreML 天空分割**（不上传云端）。
-- **摄影后期修整与装裱**：裁剪、旋转、沿线拉直、双向透视校正、镜头畸变与色差修正、污点修复/仿制、6 种展览级相框装裱与复古日期后背。
-- **安全可靠的本地图库**：原片永不修改，SQLite 非破坏图库支持相册管理、星标筛选、自动备份与损坏恢复、离线原片重定位，以及 Display P3 软打样与 16 位广色域 TIFF 导出。
+- **全部 35 款实测物理胶片（桌面端 + 引擎 + AI 全面开放）**：底部胶片坞常驻 6 款招牌卷直达（Gold 200 / Portra 400 / PRO 400H / CineStill 800T / Velvia 50 / Tri-X 400），一键打开**物理胶片库（快捷键 `F`）**即刻选用全部 35 款胶片——涵盖彩色负片（16）、电影卷（7）、反转片（4）与黑白胶片（8）。
+- **物理暗房与多核 RAW 管线**：多核并发 LibRaw 解码、显影前线性色温/色调（Kelvin/Tint）与 4 档高光重建、内置光学镜头库与线性暗角校正、底片曝光、推拉迫冲、18/36/56/120mm 画幅颗粒尺度、光学红橙光晕、放大机暖度与印相曝光、RAW 18% 灰卡白平衡，以及光学相纸 / 扫描仪输出切换。
+- **专业修图体验与暗房创作**：画布 100%–400% 缩放平移（裁图后保持原生 16-bit Display P3 Metal 视口）、非破坏**虚拟副本与实时 A/B 分屏对比**、**35 款全胶片 GPU 闭环迭代仿色**、**半格双联拼图**、**物理毫米比例灯箱看片台与接触印相表导出**，以及 **Lightroom Classic / Capture One 只读挂载**。
+- **现代非破坏调色与 7 类局部蒙版（含本机离线 AI）**：曝光/曲线/8 色 OkLCH HSL/点颜色/四分区色轮/黑柔与直闪，以及画笔、线性、径向、亮度、颜色与离线 **Vision 智能主体 / CoreML 天空分割**。
+- **中英双语、极速启动与完整元数据交付**：顶部一键切换 `EN / 中文`（同步原生菜单与导出面板）；Metal 二进制管线持久化缓存显著缩短冷启动；SQLite 非破坏图库支持自动备份恢复、完整保留 EXIF（含 GPS 隐私开关），支持 Display P3 / Adobe RGB / ProPhoto 软打样与 **JPG / PNG / 10-bit HEIC / 16-bit TIFF** 导出。
 
 <p align="center">
   <img src="docs/assets/koma-gallery.png" alt="Koma 经典胶片画册样片（Gold 200 / PRO 400H / 800T）" width="78%" /><br />
@@ -90,9 +87,9 @@ Koma 原生面向主流 AI Agent（**Claude、Codex、Cursor、Antigravity** 等
 
 与让生成式模型直接重绘图像不同，在 Koma 中，AI 并不是凭空「改画」，而是**严格沿着专业调色软件的标准流程，通过调用真实暗房与调色工具来完成调整**——所有曝光、胶片化学、相纸曲线、HSL、色轮与蒙版都以非破坏数学管线实时运算在你的 RAW / 原片上。因此**绝不会发生像素破坏、图案错乱或 AI 幻觉**：照片的每一处光学细节都原样保留，且 AI 调出的每一步参数都透明可见、随时可手工微调或一键撤销。
 
-- **用真实示波器「看图」，拒绝盲调**：每次预览都会返回量化画面诊断（P02–P98 影调分位、16 档直方图、暗/中/亮 OkLab 色偏、彩度、肤色色相与占比、5 色主色卡），让 AI 基于数据精准收敛。
-- **参考图定量仿色**：把目标照片和参考图交给 `koma_analyze`，引擎自动量化影调与色偏差异，直接产出 3 套符合参数规范、可一键试渲的光学暗房方案。
-- **实时窗口协同（授权开启，共 16 个工具）**：AI 可以先做非破坏试调，再应用到窗口、建立 AI 主体/天空蒙版、帮你拉出分屏对比、保存命名风格预设，最后通过原子批量同步把定稿套用到整组照片——**且严格保留每张照片各自的裁剪、拉直、污点修复与 RAW 灰卡**。
+- **双路并行检验（数据路 + 实时视觉路）**：AI 每次检验同时核对两套信息——**数据路**读取 13 点影调曲线、分通道 RGB 曲线与直方图、真 Display P3/Rec.2020 广色域与分通道裁切、OkLab 三分区色偏、锐度评分与异常标签；**实图路**实时查看渲染成片、前后并排对比（`compare`）、1:1 局部细节裁剪（`crop`）或内嵌曲线/直方图 HUD（`scopes`）。
+- **35 款全胶片闭环参考图仿色**：把目标照片和参考图交给 `koma_analyze`，同时返回 `TARGET | REFERENCE` 并排对比实图、定量差值，并在真实 Metal 81 波段引擎上迭代收敛出 3 套可一键试渲的暗房方案。
+- **全流程窗口协同（6 无头 / 22 窗口工具）**：除试调、应用、AI 蒙版、预设库与原子批同步外，还完整支持**智能初筛选片（`koma_cull` / `koma_editor_cull`）**、**星标/色标/相册管理（`koma_editor_meta`）**、**EXIF 与镜头光学读取（`koma_editor_exif`）**、**虚拟副本与 A/B 对比（`koma_editor_variant`）**，以及**全分辨率批量导出（`koma_editor_batch_export`）**。
 - **随仓附带标准暗房技能**：直接加载 [`skills/koma-darkroom/SKILL.md`](skills/koma-darkroom/SKILL.md)，你的 Agent 就能按「诊断 → 选胶片与介质 → 全局平衡 → 局部光影蒙版 → 预设与同场同步」的五步法专业修图。
 
 **像这样直接指挥你的 AI：**
@@ -169,7 +166,7 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `engine/` | C++ / Objective-C++ / Metal 81 波段物理暗房与调色 GPU 引擎 |
 | `app/` | 原生 macOS 应用、WebKit 界面、SQLite 图库、MCP/Agent 宿主与测试套件 |
 | `raw/` | 独立 LibRaw 解码子进程（`koma-raw`）与动态库构建脚本 |
-| `recipes/v1/` | 全部 35 款胶片配方（桌面端精选 6 款，引擎与 AI Agent 开放全部 35 款）及预烘焙 33³ 光谱 LUT |
+| `recipes/v1/` | 全部 35 款物理胶片配方（桌面端、引擎与 AI Agent 全面开放）及预烘焙 33³ 光谱 LUT |
 | `skills/koma-darkroom/` | 面向 AI Agent 的标准暗房调色技能（`SKILL.md`） |
 | `tools/` | 零依赖 Python 客户端（`koma_agent.py`） |
 | `platform/` | 跨平台广色域色彩管理模块（macOS / iOS / Windows / Android） |
@@ -237,14 +234,11 @@ flowchart LR
 
 Instead of round-tripping between a RAW converter, a film plugin, a retouching app, and a border tool, Koma integrates the complete photographic workflow inside one fast native macOS app:
 
-- **6 Curated Desktop Stocks · All 35 Authentic Film Stocks via Engine & AI Agent**:
-  - **Desktop UI (6 Curated Flagship Stocks)**: Kodak Gold 200, Kodak Portra 400, Fujicolor PRO 400H, CineStill 800T, Fujichrome Velvia 50, and Kodak Tri-X 400 — streamlined for fast everyday grading.
-  - **Engine & AI Agent (Full 35-Stock Catalog)**: All 35 stocks are callable via MCP / CLI / Python SDK — color negative (Kodak Portra 160/400/800, Gold 200, Ektar 100, Ultramax 400, Fujifilm PRO 400H, Superia, Natura 1600, etc.), cinema stocks (Vision3 250D/500T/50D, CineStill 800T/400D/50D, Eterna), slide reversal (Velvia 50, Provia 100F, Ektachrome E100, Kodachrome 64), and B&W (Tri-X 400, HP5+, ACROS 100 II, T-Max 400, Delta 3200, etc.). Any of the 35 stocks applied by an AI Agent or loaded from historical edits renders identically in the desktop app.
-- **Real Darkroom Controls**: Exposure compensation, push/pull stops, medium format / 35mm grain scale, optical halation, enlarger color warmth & print exposure, RAW 18% gray card white balance, and paper/scanner selection.
-- **Modern Color Grading**: Exposure/contrast/highlights/shadows/whites/blacks, tone & RGB curves, 8-band perceptual OkLCH HSL mixer, 3-zone color wheels, **Black Mist** optical highlight diffusion, and **Direct Flash** falloff modeling.
-- **7 Mask Types (with On-Device AI)**: Brush, Linear gradient, Radial gradient, Luminance range, Color range — plus offline **Apple Vision Subject** and local **CoreML Sky Segmentation** (no cloud upload).
-- **Photography Retouch & Framing**: Crop, rotate, straighten-by-line, vertical/horizontal perspective, lens distortion & chromatic aberration correction, spot healing / clone repair, 6 exhibition mounts, and vintage film date backs.
-- **Safe Local Library**: Non-destructive SQLite catalog with albums, ratings, automatic backups, offline photo relinking, and wide-gamut Display P3 soft-proofing & 16-bit TIFF export. Your original files are never modified.
+- **All 35 Authentic Physical Film Stocks (Desktop, Engine & AI)**: 6 flagship stocks pinned on the dock plus instant access to the full **35-Stock Film Vault (`F`)** — Color Negative (16), Cinema (7), Slide Reversal (4), and B&W (8).
+- **Physical Darkroom & Multi-Core RAW Pipeline**: Concurrent LibRaw decoding, linear pre-development RAW Kelvin/Tint & 4-mode highlight reconstruction, built-in optical LensDB & linear vignette correction, exposure, push/pull, 18/36/56/120mm grain scale, optical halation, dichroic enlarger warmth, and scanner / Endura RA-4 paper printing.
+- **Pro Editing & Analog Studio Workflows**: 100%–400% canvas zoom & pan (preserving native 16-bit Display P3 `KomaMetalCanvas` even after cropping), non-destructive **Virtual Copies with live A/B split compare**, **closed-loop 35-stock GPU reference matching**, **Half-Frame Diptych studio**, **physical mm-scale Light Table & contact sheets**, and **read-only Lightroom Classic / Capture One catalog mounting**.
+- **Modern Grading & 7 Local Mask Types (On-Device AI)**: Curves, 8-color OkLCH HSL, Point Color, 3-zone color wheels, Black Mist & Direct Flash, plus Brush/Linear/Radial/Luma/Color and offline **Apple Vision Subject** & **CoreML Sky Segmentation**.
+- **Bilingual zh/EN UI, Instant Startup & Full Metadata Delivery**: Live `EN / 中文` switcher across WebView, native menus, and export dialog; persistent `MTLBinaryArchive` pipeline caching (~10× faster cold starts); safe SQLite library with EXIF preservation (GPS strip toggle), Display P3 soft-proofing, and **JPG / PNG / 10-bit HEIC / 16-bit TIFF** export.
 
 <p align="center">
   <img src="docs/assets/koma-gallery.png" alt="Koma analog film gallery plates (Gold 200 / PRO 400H / 800T)" width="78%" /><br />
@@ -259,9 +253,9 @@ Koma is built from day one to expose a **standardized professional tool interfac
 
 Unlike generative image-editing models that overwrite and distort your image, your AI Agent operates Koma strictly through **standard color-grading tools and a disciplined darkroom workflow** — adjusting optical exposure, film stocks, RA-4 paper, curves, OkLCH HSL, and non-destructive masks on your original RAW/photo. That means **no pixel destruction, no texture warping, and no AI hallucinations**: every detail of your photograph remains optically intact, and every adjustment stays inspectable, undoable, and tweakable by hand.
 
-- **Sees with real scopes, not guesswork**: Every preview returns quantitative diagnostics — luminance percentiles (P02–P98), 16-bin histogram, shadow/midtone/highlight color casts in OkLab, chroma saturation, skin-tone hue & coverage, and a 5-color palette.
-- **Reference-photo matching**: Hand Koma a target photo and a reference image (`koma_analyze`), and it quantifies the tonal/color gap and synthesizes 3 directly runnable optical darkroom proposals.
-- **Live window collaboration (16 tools, opt-in)**: With your permission, your Agent can test non-destructive trials, dial film & grading controls, add subject/sky masks, toggle split-screen compare for you to review, save reusable presets, and batch-sync a finished look across an entire shoot — **while automatically preserving every photo's own crop, straighten, spot repairs, and RAW white balance**.
+- **Dual-Track Inspection (Quantitative Telemetry + Live Visual Proof)**: Every inspection cross-checks **Track A** (13-point tone curve, per-channel RGB curves & histograms, true Display P3/Rec.2020 gamut & per-channel clipping, OkLab zone casts, sharpness/focus score, anomalies) with **Track B** (real-time rendered image, side-by-side `compare`, 1:1 `crop`, or live curve/parade `scopes` HUD).
+- **Closed-loop 35-stock reference matching**: Pass a target and reference to `koma_analyze` to get a side-by-side `TARGET | REFERENCE` visual proof, exact tonal/color deltas, and 3 iteratively refined darkroom proposals across all 35 stocks.
+- **Full-workflow live collaboration (6 headless / 22 total tools)**: Trial & commit edits, build AI subject/sky masks, manage presets & atomic batch sync — plus **AI photo culling (`koma_cull` / `koma_editor_cull`)**, **ratings/color tags/albums (`koma_editor_meta`)**, **EXIF & LensDB readout (`koma_editor_exif`)**, **non-destructive Virtual Copies with A/B compare (`koma_editor_variant`)**, and **full-res batch export (`koma_editor_batch_export`)**.
 - **Built-in Darkroom Playbook**: Ships with a ready-to-load Agent Skill ([`skills/koma-darkroom/SKILL.md`](skills/koma-darkroom/SKILL.md)) teaching your AI a disciplined 5-stage darkroom workflow.
 
 **What talking to your AI looks like:**
@@ -338,7 +332,7 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `engine/` | C++ / Objective-C++ / Metal 81-band optical darkroom & grading GPU engine |
 | `app/` | Native macOS app, WebKit UI, SQLite library, MCP/Agent host, build & test suites |
 | `raw/` | Isolated LibRaw subprocess helper (`koma-raw`) and dynamic library builder |
-| `recipes/v1/` | Full 35 film stocks (6 curated in desktop UI; all 35 available to engine & AI Agent) and pre-baked 33³ LUTs |
+| `recipes/v1/` | Full 35 physical film stocks (available across Desktop UI, engine & AI Agent) and pre-baked 33³ LUTs |
 | `skills/koma-darkroom/` | Standard Agent Skill (`SKILL.md`) for systematic AI darkroom grading |
 | `tools/` | Zero-dependency Python client (`koma_agent.py`) |
 | `platform/` | Cross-platform wide-gamut color management modules (macOS / iOS / Windows / Android) |

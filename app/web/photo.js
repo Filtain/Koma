@@ -43,11 +43,22 @@ function BuildPhotoInspector(pane){
       <p class="photo-help" id="crop-hint"></p>
     </div>
     <div id="pt-optics" class="photo-block" hidden>
+      <div class="lens-profile-card" id="lens-profile-card">
+        <div class="lens-profile-head">
+          <span class="lens-profile-badge">光学配置</span>
+          <span class="lens-profile-name" id="lens-profile-name">自动识别镜头 EXIF</span>
+        </div>
+        <div class="lens-profile-meta" id="lens-profile-meta"></div>
+        <div class="lens-profile-actions">
+          <button type="button" id="lens-auto-apply" class="photo-icon">一键匹配镜头校正</button>
+        </div>
+      </div>
       ${section("透视与畸变","perspective")}
       ${control("vertical","垂直透视",-100,100)}
       ${control("horizontal","水平透视",-100,100)}
       ${control("distortion","镜头畸变",-100,100)}
-      <div class="photo-row"><button id="optics-grid">参考网格</button><small>自动收边，避免黑角</small></div>
+      ${control("lensVignette","光学暗角",-100,100)}
+      <div class="photo-row"><button id="optics-grid">参考网格</button><small>自动收边，避免黑角 · 线性光补光</small></div>
       <div class="photo-rule"></div>
       ${section("横向色差","chromatic")}
       ${control("caRed","红通道 ‰",-10,10,.1)}
@@ -171,6 +182,20 @@ window.KomaPhotoUI = function KomaPhotoUI({state,toast,render,develop,selectTab}
       "拖动边角调整画幅，拖动框内移动选区。在框外拖动可重画，回车查看成片。";
     $("optics-help").textContent=pin?"已固定放大镜。调节红蓝通道，观察边缘色差。再次点击或按 Esc 解除。":
       "以绿色为基准，对齐红蓝色边。移动指针可放大检查，点击照片固定放大镜。";
+    const lp = state.metadata?.lensProfile;
+    const lpName = $("lens-profile-name"), lpMeta = $("lens-profile-meta"), lpBtn = $("lens-auto-apply");
+    if (lpName && lpMeta && lpBtn) {
+      if (lp && lp.matched) {
+        lpName.textContent = lp.name || "已匹配镜头";
+        const srcTag = lp.source === "database" ? "内置光学库" : "焦段估算";
+        lpMeta.textContent = `${srcTag} · 畸变 ${lp.distortion > 0 ? "+" : ""}${lp.distortion} · 暗角 +${lp.lensVignette} · 色差 ${lp.caRed}/${lp.caBlue}‰`;
+        lpBtn.disabled = false;
+      } else {
+        lpName.textContent = lp?.name || "未检测到镜头 EXIF";
+        lpMeta.textContent = "可手动调节下方畸变、光学暗角与横向色差";
+        lpBtn.disabled = true;
+      }
+    }
     const s=selected()?{...spotDefaults,...selected()}:brush;
     const picker=$("repair-selector");
     if(picker.options.length!==spots().length+1) {
@@ -201,7 +226,7 @@ window.KomaPhotoUI = function KomaPhotoUI({state,toast,render,develop,selectTab}
       if(selected()){selected()[key]=brush[key];save(true)}else sync();
     }else{
       c()[key]=stepRound(key,value);
-      save(key==="caRed"||key==="caBlue");
+      save(key==="caRed"||key==="caBlue"||key==="lensVignette");
     }
   }
   for (const el of pane.querySelectorAll("[data-correction]")){
@@ -263,15 +288,25 @@ window.KomaPhotoUI = function KomaPhotoUI({state,toast,render,develop,selectTab}
   $("optics-grid").onclick=()=>{grid=!grid;sync()};
   $("repair-guides").onclick=()=>{marks=!marks;sync()};
   $("pt-reset-crop").onclick=()=>{c().crop=[0,0,1,1];c().aspect=0;custom=false;save()};
-  $("pt-reset-perspective").onclick=()=>{c().vertical=c().horizontal=c().distortion=0;save()};
+  $("pt-reset-perspective").onclick=()=>{c().vertical=c().horizontal=c().distortion=c().lensVignette=0;save(true)};
   $("pt-reset-chromatic").onclick=()=>{c().caRed=c().caBlue=0;save(true)};
+  $("lens-auto-apply")?.addEventListener("click",()=>{
+    const lp = state.metadata?.lensProfile;
+    if (!lp || !lp.matched) return toast("当前照片未检测到可用镜头 EXIF");
+    c().distortion = Number(lp.distortion || 0);
+    c().lensVignette = Number(lp.lensVignette || 0);
+    c().caRed = Number(lp.caRed || 0);
+    c().caBlue = Number(lp.caBlue || 0);
+    save(true);
+    toast(`已应用镜头配置：${lp.name}`);
+  });
   $("photo-reset").onclick=()=>{
     if(mode==="crop"){
       if(c().turns%2){const a=c().horizontal,b=c().vertical;c().horizontal=c().turns===1?b:-b;c().vertical=c().turns===1?-a:a}
       else if(c().turns===2){c().horizontal=-c().horizontal;c().vertical=-c().vertical}
       c().angle=c().turns=0;line=false;$("pt-reset-crop").click();
     }else if(mode==="optics"){
-      c().vertical=c().horizontal=c().distortion=c().caRed=c().caBlue=0;save(true);
+      c().vertical=c().horizontal=c().distortion=c().lensVignette=c().caRed=c().caBlue=0;save(true);
     }else {c().spots=[];index=-1;save(true)}
   };
   $("photo-done").onclick=()=>selectTab(returnTab);

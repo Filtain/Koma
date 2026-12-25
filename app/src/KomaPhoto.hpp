@@ -33,7 +33,7 @@ static bool valid(NSDictionary* c) {
             if (!number(v,-45,45)) return false;
         } else if ([key isEqual:@"aspect"]) {
             if (!number(v,0,20) || ([v doubleValue]>0 && [v doubleValue]<.05)) return false;
-        } else if ([key isEqual:@"horizontal"] || [key isEqual:@"vertical"] || [key isEqual:@"distortion"]) {
+        } else if ([key isEqual:@"horizontal"] || [key isEqual:@"vertical"] || [key isEqual:@"distortion"] || [key isEqual:@"lensVignette"]) {
             if (!number(v,-100,100)) return false;
         } else if ([key isEqual:@"caRed"] || [key isEqual:@"caBlue"]) {
             if (!number(v,-10,10)) return false;
@@ -170,8 +170,69 @@ template<typename T> static T* project(const T* src,const Plane& g) {
     });
     return dst;
 }
+// Extended-range projection for linear Display P3 Metal canvas buffers (preserves wide-gamut values).
+static inline float* project_extended(const float* src,const Plane& g) {
+    float* dst=static_cast<float*>(malloc(size_t(g.width)*g.height*4*sizeof(float)));
+    if (!dst) return nullptr;
+    dispatch_apply(g.height,DISPATCH_APPLY_AUTO,^(size_t row){
+        float* out=dst+row*g.width*4;
+        if (!g.warp) {
+            const int rw=g.turns%2?g.h:g.w,rh=g.turns%2?g.w:g.h;
+            const int x0=std::clamp(int(lround(g.left*rw)),0,rw-g.width);
+            const int y0=std::clamp(int(lround(g.top*rh)),0,rh-g.height);
+            for(int i=0;i<g.width;++i) {
+                int x=x0+i,y=y0+int(row);
+                if(g.turns&1) {std::swap(x,y);y=g.h-1-y;}
+                if(g.turns&2) {x=g.w-1-x;y=g.h-1-y;}
+                memcpy(out+4*i,src+(size_t(std::clamp(y,0,g.h-1))*g.w+std::clamp(x,0,g.w-1))*4,4*sizeof(float));
+            }
+        } else for(int i=0;i<g.width;++i) {
+            auto p=g.sample(i,int(row));
+            auto v=bicubic(src,g.w,g.h,p.x,p.y);
+            v=simd_clamp(v,-2.f,8.f);
+            v.w=1.f;
+            memcpy(out+4*i,&v,sizeof(v));
+        }
+    });
+    return dst;
+}
 static inline bool hasCorrections(NSDictionary* c) {
-    return [c[@"caRed"] doubleValue] || [c[@"caBlue"] doubleValue] || [c[@"spots"] count];
+    return [c[@"caRed"] doubleValue] || [c[@"caBlue"] doubleValue] || [c[@"lensVignette"] doubleValue] || [c[@"spots"] count];
+}
+
+// Physically-based radial optical illumination correction in linear light (before film development).
+// Positive values compensate optical cos^4 / mechanical corner falloff; negative values attenuate corners.
+static bool vignette_linear(float* data, int w, int h, double amount) {
+    if (!amount || !data || w <= 0 || h <= 0) return true;
+    // Scale -100..+100 into smooth polynomial coefficients k1, k2 (up to ~+2.2 EV corner lift at +100)
+    const double s = std::clamp(amount, -100.0, 100.0) / 100.0;
+    const double cx = (w - 1) * 0.5;
+    const double cy = (h - 1) * 0.5;
+    const double invR2 = 1.0 / std::max(1.0, cx * cx + cy * cy);
+    dispatch_apply(h, DISPATCH_APPLY_AUTO, ^(size_t y) {
+        const double dy = double(y) - cy;
+        const double dy2 = dy * dy;
+        float* row = data + y * size_t(w) * 4;
+        for (int x = 0; x < w; ++x) {
+            const double dx = double(x) - cx;
+            const double r2 = (dx * dx + dy2) * invR2; // 0 at center, 1 at corners
+            const double r4 = r2 * r2;
+            float gain = 1.0f;
+            if (s > 0.0) {
+                // Inverse PA vignetting model: 1 / (1 - k1*r^2 - k2*r^4)
+                const double falloff = std::min(0.78, s * (0.48 * r2 + 0.24 * r4));
+                gain = static_cast<float>(1.0 / std::max(0.22, 1.0 - falloff));
+            } else {
+                const double atten = std::clamp(1.0 + s * (0.58 * r2 + 0.26 * r4), 0.15, 1.0);
+                gain = static_cast<float>(atten);
+            }
+            float* p = row + x * 4;
+            p[0] *= gain;
+            p[1] *= gain;
+            p[2] *= gain;
+        }
+    });
+    return true;
 }
 
 // Resize R and B about the optical center relative to green in linear light.
@@ -239,6 +300,7 @@ static bool patch(float* data,int w,int h,NSDictionary* spot) {
     return true;
 }
 static inline bool correct(float* pixels,int w,int h,NSDictionary* c) {
+    if (!vignette_linear(pixels,w,h,[c[@"lensVignette"] doubleValue])) return false;
     if (!chromatic(pixels,w,h,0,[c[@"caRed"] doubleValue]) || !chromatic(pixels,w,h,2,[c[@"caBlue"] doubleValue])) return false;
     for (NSDictionary* s in c[@"spots"]) if (!patch(pixels,w,h,s)) return false;
     return true;

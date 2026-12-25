@@ -1,14 +1,14 @@
 # 用自己的 Agent 调用 Koma
 
-使用 [Koma 1.0.0](../build/release/Koma.app)。后台模式提供 **5 个工具**，可在不打开窗口、不访问图库的情况下分析画质、参考图仿色、试调并导出文件。启用窗口控制后另有 **11 个工具**（共 **16 个工具**），支持窗口实时调色、AI 蒙版、风格预设库读写与跨照片批量同步。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
+使用 [Koma 1.1.0](../build/release/Koma.app)。后台模式提供 **6 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、批量智能选片、试调并导出文件（含 10-bit HEIC 与 EXIF 保留）。启用窗口控制后另有 **16 个工具**（共 **22 个工具**），完整覆盖窗口实时调色、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
 
-已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.0.0`、`build = 114`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
+已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.1.0`、`build = 115`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
 ## 连接自己的 Agent
 
 1. 在新包内打开照片，选择「文件 → 复制 Agent 连接配置…」。选择输入目录和输出目录。只用窗口工具时，输入目录可为空文件夹。
 2. 勾选「允许 Agent 控制编辑窗口并记住授权」并复制配置。已有带 `--editor` 的连接配置时，可直接选择「文件 → 允许 Agent 控制编辑窗口 → 允许并记住」。如果希望视觉模型直接看图和取色，另勾选「允许向 Agent 返回 JPEG 预览图和局部取色」。两个权限独立。
-3. 在客户端合并生成的 `mcpServers.koma` 条目，保留其他服务和逐次调用审批。如果客户端要求分栏填写，将 `command` 作为程序路径，`args` 数组逐项作为参数。重新连接后，可通过 `tools/list` 检查是否有 16 个工具（后台模式为 5 个）。MCP `initialize` 响应内建系统化暗房调色指令，也可直接加载 [skills/koma-darkroom/SKILL.md](../skills/koma-darkroom/SKILL.md)。
+3. 在客户端合并生成的 `mcpServers.koma` 条目，保留其他服务和逐次调用审批。如果客户端要求分栏填写，将 `command` 作为程序路径，`args` 数组逐项作为参数。重新连接后，可通过 `tools/list` 检查是否有 22 个工具（后台模式为 6 个）。MCP `initialize` 响应内建**双路并行（定量数据 + 实时实图）暗房诊断指令**，也可直接加载 [skills/koma-darkroom/SKILL.md](../skills/koma-darkroom/SKILL.md)。
 4. 首次安装默认关闭。确认一次后，切换图库时保持连接，退出后断开，下次启动自动恢复。再次点击「文件 → 允许 Agent 控制编辑窗口」即可立即断开并撤销以后的自动开启。菜单显示短横线表示已授权但未能监听，可点击撤销。移动应用、更换测试包或修改目录后需更新客户端配置。客户端必须指向当前打开的同一个应用包。
 
 > 帮我给 Koma 当前这张照片提亮主体 0.3 EV，压暗天空 0.4 EV，保留现有蒙版。打开分屏让我看效果，等我确认后再导出 16 位 TIFF。
@@ -49,10 +49,15 @@
 | `koma_editor_mask` | `action` 可用 `add` 加 `mask`，`update` 加 `index` 和 `changes`，`remove` 加 `index`，或 `move` 加 `index` 和 `to`。索引从 0 开始。调整已有 AI 蒙版保留原选区。传 `strokes` 会替换该层全部笔触 |
 | `koma_editor_view` | 可指定 `panel` 为 film、global、local、presets、mount、crop、optics、repair。后三项打开修整面板，响应中的 `photoTool` 表示子工具。局部面板下用 `index` 和 `overlay` 选中并显示蒙版。`compare` 控制分屏，`split` 取 0.02 至 0.98。只改界面 |
 | `koma_editor_history` | `action` 为 `undo` 或 `redo`，与窗口共用历史。切换照片后历史重建 |
-| `koma_editor_preview` | 默认查看当前照片。可带 `edit` 试调胶片、修整和调色，可选 `resetGrading`。试调返回 `previewOnly: true`、原 `revision` 以及完整定量诊断 `diagnostics`（影调分位 P02–P98、16 档直方图、暗/中/亮 OkLab 色偏、彩度与肤色统计）。可用 `output` 保存 JPEG。预览不含装裱、日期、分屏和选区叠加 |
-| `koma_editor_export` | 必填 `output`，可选 `exportOptions`。使用当前编辑快照导出，含装裱和日期 |
+| `koma_editor_preview` | **双路并行检验**：默认查看当前照片，可带 `edit` 试调胶片、RAW 线性解码、修整和调色（可选 `resetGrading`）。**数据路**返回 13 点 `toneCurve`、分通道 `rgbCurves`/`rgbHistogram16`、真 Display P3/Rec.2020 `gamut`（`outOfSrgbPct`/`outOfP3Pct`/`channelClipPct`/`hueSectors`）、OkLab 三分区色偏、锐度 `quality`、异常标签 `anomalies` 及可选 `deltaFromOriginal`；**实图路**支持 `visualMode`（`current` / `compare` 前后并排 / `crop` 1:1 细节 `roi` / `scopes` 实图+曲线直方图 HUD）与 `maxEdge`（最高 2400px） |
+| `koma_editor_export` | 必填 `output`，可选 `exportOptions`（支持 JPG / PNG / 10-bit HEIC / 16-bit TIFF、Display P3 等色彩空间，默认保留 EXIF 并移除 GPS）。使用当前编辑快照导出，含装裱和日期 |
 | `koma_editor_presets` | `action` 支持 `list`（列出内置精选风格、基础预设和用户预设）、`apply`（按 `name` 或 `id` 套用，可选 `strength` 0.2–1.0 和 `includeMount`，单步可撤销）、`save`（将当前照片存为命名用户预设，可选 `includeFilm`/`includeMasks`/`includeMount`/`overwrite`）与 `delete`（删除用户预设） |
 | `koma_editor_sync` | 将当前照片的胶片/暗房、调色和/或装裱配方一次性原子同步到 `photoIds`（1–100 张在线图库照片），默认不覆盖各目标照片的局部蒙版，并严格保留每张照片自身的裁剪、拉直、污点修复与 RAW 18% 灰卡 |
+| `koma_editor_meta` | 资产管理与选片标记：`action` 支持 `update`（批量写 `rating` 0–5、`colorTag` 0–7、`favorite`）、`listAlbums`、`createAlbum`、`addToAlbum`、`removeFromAlbum`（网格视图下亦可直接调用） |
+| `koma_editor_exif` | 读取当前照片或指定 `photoId` 的完整 EXIF/TIFF 拍摄信息（机身/镜头/焦距/光圈/快门/ISO/拍摄日期/RAW/分辨率）与 `KomaLensDB` 自动匹配的镜头光学配置 |
+| `koma_editor_variant` | 非破坏虚拟副本管理：`action` 支持 `list`、`create`（首次自动保留原编辑为主方案，可附带新 `edit`）、`select`、`rename`、`delete`、`compare`（拉起画布实时 A/B 分屏对比）与 `clearCompare` |
+| `koma_editor_batch_export` | 批量全分辨率导出 1–100 张在线图库照片，支持 `format`（`jpg`/`png`/`tiff16`/`heic`）、文件名前缀/后缀 `prefix`/`suffix` 与 `exportOptions`（含 EXIF/GPS 开关） |
+| `koma_editor_cull` | 对 1–50 张在线图库照片进行 AI 技术选片打分（锐度/对焦、曝光、裁切与动态范围），支持 `applyRatings: true` 与 `minStarToFavorite` 自动写回星标与收藏 |
 
 ## 显影版本与 RAW 灰卡
 

@@ -48,7 +48,7 @@ async def mcp_check(config, k, revision):
     async with stdio_client(StdioServerParameters(**config)) as streams, ClientSession(*streams) as client:
         await client.initialize()
         tools = await client.list_tools()
-        assert len(tools.tools) == 16
+        assert len(tools.tools) == 22
 
         async def call(tool, **args):
             result = await client.call_tool("koma_editor_" + tool, args)

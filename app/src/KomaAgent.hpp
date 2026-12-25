@@ -58,6 +58,7 @@ static NSArray* makeTools(bool images, bool editor=false) {
         @"turns":choices(@[@0,@1,@2,@3],@"Clockwise quarter turns. angle adds clockwise degrees."),
         @"angle":range(-45,45),@"vertical":range(-100,100),@"horizontal":range(-100,100),
         @"distortion":range(-100,100),
+        @"lensVignette":@{@"type":@"number",@"minimum":@-100,@"maximum":@100,@"description":@"Optical lens illumination falloff correction in linear light before film development (+ brightens corners, - darkens corners)."},
         @"caRed":@{@"type":@"number",@"minimum":@-10,@"maximum":@10,@"description":@"Red radial sampling offset in parts per thousand relative to green."},
         @"caBlue":@{@"type":@"number",@"minimum":@-10,@"maximum":@10,@"description":@"Blue radial sampling offset in parts per thousand relative to green."},
         @"crop":array(normalized,4,4,@"[left,top,width,height] after rotation and correction. Min size 0.01. Use [0,0,1,1] with aspect=0 to reset."),
@@ -69,12 +70,16 @@ static NSArray* makeTools(bool images, bool editor=false) {
         @"colorSpace":choices(KomaOutput::spaces(),@"Render directly from v8 Rec.2020 wide gamut into the target color space and embed its ICC profile."),
         @"jpegQuality":@{@"type":@"integer",@"minimum":@1,@"maximum":@100},
         @"longEdge":px,@"shortEdge":px,@"width":px,@"height":px,@"allowUpscale":boolean,
+        @"keepMetadata":boolean,@"stripGPS":boolean,
         @"percent":@{@"type":@"integer",@"minimum":@1,@"maximum":@400}
     });
     NSDictionary* edit=object(@{
         @"corrections":corrections,
         @"recipeId":@{@"type":@"string",@"description":@"Omit for original. Use an exact profile ID from koma_describe for film."},
         @"rawGray":array(range(.012,.95),0,3,@"Optional 18% card in linear RGB before metering. Use 3 values, or [] for auto. RAW film only."),
+        @"rawTemp":@{@"type":@"number",@"minimum":@0,@"maximum":@12000,@"description":@"Linear RAW white balance temperature in Kelvin (2000..12000, or 0 for camera As-Shot WB). Applied before film development."},
+        @"rawTint":@{@"type":@"number",@"minimum":@-100,@"maximum":@100,@"description":@"Linear RAW green-magenta tint (-100..+100, 0 = camera WB). Applied before film development."},
+        @"rawHighlightMode":choices(@[@0,@1,@2,@3],@"Linear RAW highlight recovery mode: 0 physical protect (default), 1 soft roll-off, 2 deep channel reconstruction, 3 raw clip."),
         @"userExposureEv":range(-2,2), @"pushStops":choices(@[@-1,@0,@1,@2],@"Film push/pull"),
         @"formatMm":choices(@[@18,@36,@56,@120],@"Film width in mm. Default 36."),
         @"enableGrain":boolean, @"jpegDisabled":boolean, @"userWarmth":unit, @"printExposureEv":unit,
@@ -91,26 +96,42 @@ static NSArray* makeTools(bool images, bool editor=false) {
     // clients without image permission cannot use repeated calls as a pixel reader.
     NSDictionary* samples=array(object(@{@"x":normalized,@"y":normalized,@"radius":range(.001,.1)},@[@"x",@"y"]),1,maxColorSamples,
         @"Circles on the final preview, top-left origin, x/y 0..1. Radius is a fraction of the short side (default .02). Returns medianSRGB (0..255 before JPEG) and sourceXY for masks, in request order.");
+    NSDictionary* visualMode=choices(@[@"current",@"compare",@"crop",@"scopes"],
+        @"Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.");
+    NSDictionary* roi=array(normalized,4,4,@"[x,y,w,h] top-left normalized crop box for visualMode='crop'. Default center [0.25,0.25,0.5,0.5].");
+    NSDictionary* maxEdge=@{@"type":@"integer",@"minimum":@320,@"maximum":@2400,@"description":@"Optional visual proof max edge in pixels (320..2400)."};
     NSMutableDictionary* previewFields=[fields mutableCopy];
+    previewFields[@"visualMode"]=visualMode;
+    previewFields[@"roi"]=roi;
+    previewFields[@"maxEdge"]=maxEdge;
+    previewFields[@"includeDelta"]=boolean;
     if (images) previewFields[@"samples"]=samples;
     NSDictionary* analyzeFields=@{
         @"input":input,
-        @"reference":@{@"type":@"string",@"description":@"Optional reference photo filename in the input folder. When given, returns quantitative tonal/color deltas and 3 editable Koma v8 starting proposals."},
-        @"edit":edit
+        @"reference":@{@"type":@"string",@"description":@"Optional reference photo filename in the input folder. Returns quantitative tonal/color deltas, 3 closed-loop v8 proposals, and (when images/output enabled) a side-by-side TARGET|REFERENCE visual proof."},
+        @"edit":edit,
+        @"output":output,
+        @"visualMode":visualMode,
+        @"roi":roi,
+        @"maxEdge":maxEdge
     };
-    NSString* preview=images ? @"Return JPEG, clipping statistics and quantitative diagnostics." : @"Return clipping statistics and quantitative diagnostics. Inline images disabled.";
+    NSString* preview=images ? @"Dual-Track inspection: return BOTH real-time visual proof JPEG (current/compare/crop/scopes) AND quantitative telemetry (toneCurve, rgbCurves, wide-gamut P3/sRGB, channelClipPct, sharpness, OkLab casts, anomalies)." : @"Return quantitative telemetry (toneCurve, rgbCurves, wide-gamut P3/sRGB, channelClipPct, sharpness, OkLab casts, anomalies). Inline images disabled.";
     NSArray* tools=@[
-        @{@"name":@"koma_describe", @"description":@"List film profiles, API version, preview capabilities and permissions.",
+        @{@"name":@"koma_describe", @"description":@"List film profiles, API version, dual-track preview capabilities and permissions.",
           @"inputSchema":object(@{})},
         @{@"name":@"koma_list_photos", @"description":@"List up to 100 input image filenames. Continue with nextOffset if present.",
           @"inputSchema":object(@{@"offset":@{@"type":@"integer",@"minimum":@0,@"maximum":@2147483647}})},
-        @{@"name":@"koma_analyze", @"description":@"Analyze a photo's quantitative tonal percentiles, 16-bin histogram, OkLab shadow/midtone/highlight casts, chroma and skin stats. Provide optional reference filename to also compute deltas and 3 editable v8 look proposals.",
+        @{@"name":@"koma_analyze", @"description":@"Dual-Track photo diagnosis: returns Track A quantitative scopes (toneCurve, rgbCurves, rgbHistogram16, Display P3/sRGB gamut, per-channel clipping, OkLab zone casts, 8-sector OkLCH, skin & sharpness, anomalies) AND Track B live visual proof (TARGET|REFERENCE side-by-side when reference is provided, if images/output enabled). Provide optional reference to also get 3 closed-loop v8 look proposals.",
           @"inputSchema":object(analyzeFields,@[@"input"])},
         @{@"name":@"koma_preview", @"description":[preview stringByAppendingString:
-          @" Start from the original each call. Omit edit to inspect a reference in the input folder. Optional output saves a JPEG up to 1600 px."],
+          @" Start from the original each call. Omit edit to inspect a reference in the input folder. Optional output saves a JPEG."],
           @"inputSchema":object(previewFields,@[@"input"])},
-        @{@"name":@"koma_export", @"description":@"Export from the original with the complete edit. JPEG/PNG or 16-bit TIFF. Omit sizing for full resolution. Choose at most one of longEdge, shortEdge, percent or width/height (fit). Returns final dimensions, bit depth and color space.",
-          @"inputSchema":object(exportFields,@[@"input",@"output"])}
+        @{@"name":@"koma_export", @"description":@"Export from the original with the complete edit. JPEG/PNG, 10-bit HEIC, or 16-bit TIFF. Preserves EXIF by default (GPS stripped). Omit sizing for full resolution. Choose at most one of longEdge, shortEdge, percent or width/height (fit). Returns final dimensions, bit depth and color space.",
+          @"inputSchema":object(exportFields,@[@"input",@"output"])},
+        @{@"name":@"koma_cull", @"description":@"Batch technical culling & ranking over up to 50 input photos: evaluates sharpness/focus, exposure balance, highlight/shadow/channel clipping, dynamic range and portrait skin, returning sorted overallScore (0-100), recommendedRating (1-5) and anomaly flags.",
+          @"inputSchema":object(@{
+              @"inputs":array(input,1,50,@"Optional list of up to 50 input filenames. Omit to cull the first 50 photos in the input folder.")
+          })}
     ];
     if (!editor) return tools;
     NSMutableDictionary* patch=[edit[@"properties"] mutableCopy];
@@ -135,7 +156,8 @@ static NSArray* makeTools(bool images, bool editor=false) {
         @"fields":array(choices(labels,@"Metadata field"),0,9,@"Visible fields"), @"values":object(values)
     });
     NSDictionary* rev=@{@"type":@"string",@"description":@"Latest revision from koma_editor_state. Read again after conflicts."};
-    NSMutableDictionary* livePreview=[@{@"revision":rev,@"output":output,@"edit":trial,@"resetGrading":boolean} mutableCopy];
+    NSMutableDictionary* livePreview=[@{@"revision":rev,@"output":output,@"edit":trial,@"resetGrading":boolean,
+        @"visualMode":visualMode,@"roi":roi,@"maxEdge":maxEdge,@"includeDelta":boolean} mutableCopy];
     if (images) livePreview[@"samples"]=samples;
     NSDictionary* index=@{@"type":@"integer",@"minimum":@0,@"maximum":@11};
     NSMutableDictionary* changes=[maskFields() mutableCopy];
@@ -159,7 +181,7 @@ static NSArray* makeTools(bool images, bool editor=false) {
           @"inputSchema":object(@{@"revision":rev,@"action":choices(@[@"undo",@"redo"],@"Direction")},@[@"revision",@"action"])},
         @{@"name":@"koma_editor_preview",@"description":[preview stringByAppendingString:@" Render the current photo before framing. Optional edit tries a patch without saving or changing history. Each trial starts from the same revision. Omit masks to keep existing layers. Optional output saves a JPEG."],
           @"inputSchema":object(livePreview,@[@"revision"])},
-        @{@"name":@"koma_editor_export",@"description":@"Export the saved edit including frame, never a preview trial. JPEG/PNG or 16-bit TIFF. Omit sizing for full resolution. Returns final dimensions, bit depth and color space.",
+        @{@"name":@"koma_editor_export",@"description":@"Export the saved edit including frame, never a preview trial. JPEG/PNG, 10-bit HEIC, or 16-bit TIFF. Preserves EXIF by default (GPS stripped). Omit sizing for full resolution. Returns final dimensions, bit depth and color space.",
           @"inputSchema":object(@{@"revision":rev,@"output":output,@"exportOptions":options},@[@"revision",@"output"])},
         @{@"name":@"koma_editor_presets",@"description":@"List built-in curated looks & user presets, apply one (with optional strength 0.2..1.0) in one undo step, save the active photo's look as a named user preset, or delete a user preset.",
           @"inputSchema":object(@{
@@ -175,6 +197,46 @@ static NSArray* makeTools(bool images, bool editor=false) {
             @"revision":rev,
             @"photoIds":array(@{@"type":@"string"},1,100,@"Target online photo IDs from koma_editor_photos."),
             @"includeFilm":boolean,@"includeGrading":boolean,@"includeMasks":boolean,@"includeMount":boolean
+          },@[@"revision",@"photoIds"])},
+        @{@"name":@"koma_editor_meta",@"description":@"Manage library metadata and albums: update star ratings (0-5), color tags (0-7), favorites on up to 100 photos, or list/create/add/remove albums.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"action":choices(@[@"update",@"listAlbums",@"createAlbum",@"addToAlbum",@"removeFromAlbum"],@"Catalog metadata or album operation."),
+            @"photoIds":array(@{@"type":@"string"},1,100,@"Target photo IDs from koma_editor_photos."),
+            @"rating":@{@"type":@"integer",@"minimum":@0,@"maximum":@5},
+            @"colorTag":@{@"type":@"integer",@"minimum":@0,@"maximum":@7},
+            @"favorite":boolean,
+            @"albumName":@{@"type":@"string",@"maxLength":@64},
+            @"albumId":@{@"type":@"string",@"maxLength":@64}
+          },@[@"revision",@"action"])},
+        @{@"name":@"koma_editor_exif",@"description":@"Read full shooting metadata (EXIF/TIFF camera, lens, focal length, aperture, shutter, ISO, capture date, RAW flag, dimensions) plus KomaLensDB auto-matched optical profile & recommended distortion/vignette corrections.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"photoId":@{@"type":@"string",@"description":@"Optional photo ID from koma_editor_photos; defaults to the active photo."}
+          },@[@"revision"])},
+        @{@"name":@"koma_editor_variant",@"description":@"Manage non-destructive Virtual Copies (Variants) on the active photo: list, create (with optional edit patch), select, rename, delete, or trigger live A/B split compare between two looks.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"action":choices(@[@"list",@"create",@"select",@"rename",@"delete",@"compare",@"clearCompare"],@"Virtual copy operation."),
+            @"variantId":@{@"type":@"string",@"maxLength":@64},
+            @"name":@{@"type":@"string",@"maxLength":@48},
+            @"edit":object(patch)
+          },@[@"revision",@"action"])},
+        @{@"name":@"koma_editor_batch_export",@"description":@"Batch-export up to 100 online library photos in full resolution (JPG, PNG, 10-bit HEIC, or 16-bit TIFF with EXIF preservation) using each photo's saved edit and mount.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"photoIds":array(@{@"type":@"string"},1,100,@"Target online photo IDs from koma_editor_photos."),
+            @"format":choices(@[@"jpg",@"png",@"tiff16",@"heic"],@"Output file format. Defaults to jpg."),
+            @"prefix":@{@"type":@"string",@"maxLength":@32},
+            @"suffix":@{@"type":@"string",@"maxLength":@32},
+            @"exportOptions":options
+          },@[@"revision",@"photoIds"])},
+        @{@"name":@"koma_editor_cull",@"description":@"AI culling & quality ranking over up to 50 online library photos: scores sharpness/focus, exposure, clipping and dynamic range, optionally auto-applying recommended star ratings/favorites to the library.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"photoIds":array(@{@"type":@"string"},1,50,@"Target online photo IDs from koma_editor_photos."),
+            @"applyRatings":boolean,
+            @"minStarToFavorite":@{@"type":@"integer",@"minimum":@1,@"maximum":@5}
           },@[@"revision",@"photoIds"])}
     ]];
 }

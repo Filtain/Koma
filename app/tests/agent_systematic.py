@@ -43,10 +43,13 @@ def verify_headless(app: Path):
         with Koma(app, src, dst) as k:
             desc = k.call("koma_describe")
             assert desc["renderVersion"] == 8
-            assert desc["capabilities"] == {
-                "diagnostics": True, "referenceMatch": True, "presets": False, "batchSync": False
-            }
-            assert len(desc["tools"]) == 5
+            caps = desc["capabilities"]
+            assert caps["diagnostics"] is True and caps["referenceMatch"] is True
+            assert caps["dualTrack"] is True and caps["culling"] is True
+            assert caps["presets"] is False and caps["batchSync"] is False
+            assert caps["metadata"] is False and caps["exif"] is False
+            assert caps["variants"] is False and caps["batchExport"] is False
+            assert len(desc["tools"]) == 6
 
             # 1. Single-photo diagnostics in koma_preview & koma_analyze
             prev = k.preview("hero.png")
@@ -93,7 +96,7 @@ def verify_editor(app: Path):
         try:
             with Koma(app, src, dst, editor=True) as k:
                 desc = k.call("koma_describe")
-                assert len(desc["tools"]) == 16
+                assert len(desc["tools"]) == 22
                 assert desc["capabilities"]["presets"] and desc["capabilities"]["batchSync"]
 
                 # Wait for editor socket & photo load

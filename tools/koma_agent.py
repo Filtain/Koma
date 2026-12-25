@@ -43,15 +43,31 @@ class Koma:
     def state(self):
         return self.call("koma_editor_state")
 
-    def analyze(self, input, *, reference=None, edit=None):
+    def analyze(self, input, *, reference=None, edit=None, output=None,
+                visual_mode=None, roi=None, max_edge=None):
         args = {"input": input}
         if reference is not None:
             args["reference"] = reference
         if edit is not None:
             args["edit"] = edit
+        if output is not None:
+            args["output"] = output
+        if visual_mode is not None:
+            args["visualMode"] = visual_mode
+        if roi is not None:
+            args["roi"] = list(roi)
+        if max_edge is not None:
+            args["maxEdge"] = max_edge
         return self.call("koma_analyze", **args)
 
-    def preview(self, input=None, *, revision=None, edit=None, output=None, samples=None, reset_grading=False):
+    def cull(self, inputs=None):
+        args = {}
+        if inputs is not None:
+            args["inputs"] = list(inputs)
+        return self.call("koma_cull", **args)
+
+    def preview(self, input=None, *, revision=None, edit=None, output=None, samples=None,
+                reset_grading=False, visual_mode=None, roi=None, max_edge=None, include_delta=False):
         if revision is not None:
             args = {"revision": revision}
             if edit is not None:
@@ -62,6 +78,14 @@ class Koma:
                 args["samples"] = samples
             if reset_grading:
                 args["resetGrading"] = True
+            if visual_mode is not None:
+                args["visualMode"] = visual_mode
+            if roi is not None:
+                args["roi"] = list(roi)
+            if max_edge is not None:
+                args["maxEdge"] = max_edge
+            if include_delta:
+                args["includeDelta"] = True
             return self.call("koma_editor_preview", **args)
         args = {"input": input}
         if edit is not None:
@@ -70,6 +94,14 @@ class Koma:
             args["output"] = output
         if samples is not None:
             args["samples"] = samples
+        if visual_mode is not None:
+            args["visualMode"] = visual_mode
+        if roi is not None:
+            args["roi"] = list(roi)
+        if max_edge is not None:
+            args["maxEdge"] = max_edge
+        if include_delta:
+            args["includeDelta"] = True
         return self.call("koma_preview", **args)
 
     def apply(self, revision, **edit):
@@ -86,6 +118,34 @@ class Koma:
         return self.call("koma_editor_sync", revision=revision, photoIds=list(photo_ids),
                          includeFilm=include_film, includeGrading=include_grading,
                          includeMasks=include_masks, includeMount=include_mount)
+
+    def meta(self, revision, action, **arguments):
+        return self.call("koma_editor_meta", revision=revision, action=action, **arguments)
+
+    def exif(self, revision, *, photo_id=None):
+        args = {"revision": revision}
+        if photo_id is not None:
+            args["photoId"] = photo_id
+        return self.call("koma_editor_exif", **args)
+
+    def variant(self, revision, action, **arguments):
+        return self.call("koma_editor_variant", revision=revision, action=action, **arguments)
+
+    def batch_export(self, revision, photo_ids, *, format="jpg", prefix="", suffix="", export_options=None):
+        args = {"revision": revision, "photoIds": list(photo_ids), "format": format}
+        if prefix:
+            args["prefix"] = prefix
+        if suffix:
+            args["suffix"] = suffix
+        if export_options is not None:
+            args["exportOptions"] = export_options
+        return self.call("koma_editor_batch_export", **args)
+
+    def editor_cull(self, revision, photo_ids, *, apply_ratings=False, min_star_to_favorite=None):
+        args = {"revision": revision, "photoIds": list(photo_ids), "applyRatings": bool(apply_ratings)}
+        if min_star_to_favorite is not None:
+            args["minStarToFavorite"] = min_star_to_favorite
+        return self.call("koma_editor_cull", **args)
 
     def close(self):
         with self._lock:

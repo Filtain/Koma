@@ -27,7 +27,7 @@ static bool valid_catalog_edit(id obj,bool preset=false) {
     NSDictionary* edit=obj;
     for (NSString* key in @[@"renderVersion",@"userExposureEv",@"pushStops",@"formatMm",@"enableGrain",
         @"outputMode",@"printExposureEv",@"userWarmth",@"jpegDisabled",@"filmDisabled",@"withMat",@"filmBorder",
-        @"dateBack",@"dateStyle",@"frameNumber"]) {
+        @"dateBack",@"dateStyle",@"frameNumber",@"rawTemp",@"rawTint",@"rawHighlightMode"]) {
         id value=edit[key];
         if (!value || [value isKindOfClass:NSNumber.class]) continue;
         // v1 could serialize the output tab as a string.
@@ -84,11 +84,31 @@ static NSDictionary* inspect_catalog_copy(NSString* dest, bool checkFiles) {
     sqlite3_exec(db,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",nullptr,nullptr,nullptr);
     bool ok=scalar("SELECT count(*) FROM pragma_integrity_check WHERE integrity_check!='ok'")==0 &&
         scalar("SELECT count(*) FROM pragma_foreign_key_check")==0 &&
-        scalar("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('photos','albums','album_photos'))")==0 &&
+        scalar("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('photos','albums','album_photos','variants'))")==0 &&
         scalar("SELECT count(*) FROM pragma_table_info('photos')")==17 &&
         scalar("SELECT count(*) FROM albums WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR name IS NULL OR created_at IS NULL")==0 &&
         scalar("SELECT count(*) FROM album_photos WHERE added_at IS NULL OR album_id NOT IN (SELECT id FROM albums) OR photo_id NOT IN (SELECT id FROM photos)")==0 &&
         scalar("SELECT count(*) FROM photos WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR path IS NULL OR path NOT LIKE '/%' OR rating NOT BETWEEN 0 AND 5")==0;
+    if (ok && scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='variants'")==1) {
+        ok=scalar("SELECT count(*) FROM pragma_table_info('variants')")==6 &&
+            scalar("SELECT count(*) FROM variants WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR photo_id IS NULL OR photo_id NOT IN (SELECT id FROM photos) OR name IS NULL OR created_at IS NULL OR updated_at IS NULL")==0;
+        sqlite3_stmt* vst=nullptr;
+        if (ok && sqlite3_prepare_v2(db,"SELECT edit_json FROM variants",-1,&vst,nullptr)==SQLITE_OK) {
+            while (ok) @autoreleasepool {
+                int rc=sqlite3_step(vst);
+                if (rc==SQLITE_DONE) break;
+                if (rc!=SQLITE_ROW) { ok=false; break; }
+                if (sqlite3_column_bytes(vst,0)) {
+                    NSData* data=[NSData dataWithBytes:sqlite3_column_blob(vst,0) length:sqlite3_column_bytes(vst,0)];
+                    id edit=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                    if (!valid_catalog_edit(edit)) { ok=false; break; }
+                }
+            }
+            sqlite3_finalize(vst);
+        } else if (ok) {
+            ok=false;
+        }
+    }
     int64_t albums=scalar("SELECT count(*) FROM albums");
     sqlite3_stmt* st=nullptr;
     const char* sql="SELECT path,edited,edit_json,folder,filename,ext,is_raw,width,height,captured_at,camera,imported_at,import_batch,color_tag,favorite FROM photos";

@@ -8,9 +8,15 @@
 #include <vector>
 
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc < 3 || argc > 4) return 2;
     const int edge = atoi(argv[2]);
     if (edge < 0 || edge > 8192) return 2;
+    int hlMode = 2; // default: LibRaw blend
+    if (argc == 4) {
+        int m = atoi(argv[3]);
+        if (m < 0 || m > 9) return 2;
+        hlMode = m;
+    }
     LibRaw raw;
     if (raw.open_file(argv[1])) return 3;
     auto sizes = raw.imgdata.sizes;
@@ -21,7 +27,7 @@ int main(int argc, char** argv) {
     p.use_camera_wb = 1;
     p.output_color = 8; // Rec.2020 D65 linear (wide gamut, avoids clipping out-of-sRGB colors)
     p.user_flip = 0; // crop on sensor axes, rotate afterwards
-    p.highlight = 2;
+    p.highlight = hlMode;
     if (raw.unpack() || raw.dcraw_process()) return 4;
     auto* img = raw.dcraw_make_mem_image();
     if (!img || img->type != LIBRAW_IMAGE_BITMAP || img->bits != 16 || img->colors != 3) return 5;

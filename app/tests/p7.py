@@ -42,7 +42,7 @@ def check(app, root, raw=None, previous=None):
     assert meta["KomaLibraryName"] == repo_plist["KomaLibraryName"]
     assert (meta["CFBundleShortVersionString"], meta["CFBundleVersion"]) == (
         repo_plist["CFBundleShortVersionString"], repo_plist["CFBundleVersion"])
-    for editor, count in ((False, 5), (True, 16)):
+    for editor, count in ((False, 6), (True, 22)):
         desc, = run(app, root, root, [("describe", {})], editor)
         assert desc["appVersion"] == meta["CFBundleShortVersionString"]
         assert desc["build"] == meta["CFBundleVersion"] and desc["appName"] == meta["CFBundleName"]
@@ -51,9 +51,10 @@ def check(app, root, raw=None, previous=None):
         assert not desc["includeImages"] and desc["editor"] == editor
         assert desc["previewEdit"] == editor and desc["maxColorSamples"] == 0
         assert desc["capabilities"]["diagnostics"] and desc["capabilities"]["referenceMatch"]
+        assert desc["capabilities"]["dualTrack"] and desc["capabilities"]["culling"]
         assert desc["capabilities"]["presets"] == editor and desc["capabilities"]["batchSync"] == editor
     print("PASS signed", desc["appName"], desc["appVersion"], desc["build"],
-          f"5/16 tools, 35 profiles, API 1, render {desc['renderVersion']}")
+          f"6/22 tools, 35 profiles, API 1, render {desc['renderVersion']}")
     if not raw:
         return
     initial = digest(raw)

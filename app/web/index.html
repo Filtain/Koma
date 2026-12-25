@@ -33,6 +33,11 @@
           <span>网格</span>
         </button>
 
+        <button class="glass-btn" id="btn-lighttable" data-glass-host data-glass-gl="true" title="真实物理毫米尺寸灯箱看片台 (T)">
+          <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="5" y="7" width="6" height="4.5" rx="0.8"/><rect x="13" y="7" width="6" height="10" rx="0.8"/><rect x="5" y="13.5" width="6" height="3.5" rx="0.8"/></svg>
+          <span>灯箱</span>
+        </button>
+
         <button class="glass-btn" id="btn-open" data-glass-host data-glass-gl="true" title="批量导入照片或整个文件夹 (⌘I)">
           <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
           <span>批量导入</span>
@@ -50,6 +55,12 @@
       </div>
 
       <div class="titlebar-group">
+        <div class="glass-zoom-pill" id="zoom-pill" data-glass-host data-glass-gl="true" hidden title="画布缩放 (Z 切换 100% / 适应 · ⌘+/- · 双指捏合)">
+          <button type="button" class="zoom-step-btn" id="btn-zoom-out" aria-label="缩小" title="缩小 (⌘-)">−</button>
+          <button type="button" class="zoom-readout-btn" id="btn-zoom-fit" title="点击切换 适应 / 100% (Z · ⌘0 复位)">适应</button>
+          <button type="button" class="zoom-step-btn" id="btn-zoom-in" aria-label="放大" title="放大 (⌘+)">+</button>
+        </div>
+
         <div class="glass-select-pill" id="soft-proof-wrap" data-glass-host data-glass-gl="true" hidden title="广色域软打样预览 (仅影响预览，不改变保存参数)">
           <span class="soft-proof-dot" aria-hidden="true"></span>
           <select id="soft-proof-select" class="soft-proof-select" aria-label="色彩软打样">
@@ -64,6 +75,8 @@
           <span class="pulse-dot"></span>
           <span id="gpu-badge-text">Apple M3 Metal 3 就绪</span>
         </div>
+
+        <button class="glass-btn lang-btn" id="btn-lang" type="button" data-glass-host data-glass-gl="true" title="Switch to English">EN</button>
 
         <button class="glass-action-btn" id="btn-export" data-glass-host data-glass-gl="true" data-state="idle">
           <span class="droplet-icon" id="export-icon">
@@ -86,6 +99,7 @@
         <div class="lib-section-title" id="catalog-title">主图库</div>
         <div class="catalog-tools">
           <button class="mini-action-btn" id="catalog-migrate" title="从旧版 library.sqlite 创建独立副本">导入旧图库</button>
+          <button class="mini-action-btn" id="catalog-mount-ext" title="只读挂载 Lightroom Classic (.lrcat) 或 Capture One 目录">挂载 LR/C1</button>
           <button class="mini-action-btn" id="catalog-switch">切换图库</button>
         </div>
         <button class="lib-nav-item active" data-scope="all">
@@ -187,8 +201,10 @@
         <div class="gallery-mat-shell" id="mat-shell">
           <div class="image-compare-box" id="compare-box">
             <img id="film-photo" class="photo-img" alt="Film Output" />
-            <img id="orig-photo" class="photo-img orig-overlay" alt="Original Digital" />
-            <div class="split-tag left">数码原图</div>
+            <div class="orig-clip-wrap" id="orig-clip-wrap">
+              <img id="orig-photo" class="photo-img orig-overlay" alt="Original Digital" />
+            </div>
+            <div class="split-tag left" id="split-left-tag">数码原图</div>
             <div class="split-tag right" id="split-right-tag">KODAK PORTRA 400</div>
             <div class="split-handle" id="split-handle">
               <div class="split-knob">◂▸</div>
@@ -216,6 +232,7 @@
               <option value="rating">按星级</option>
             </select>
             <button class="mini-action-btn" id="btn-grid-select-all">全选</button>
+            <button class="mini-action-btn" id="btn-grid-diptych" title="选中 2 张照片拼合为半格双联胶片">半格双联</button>
             <button class="mini-action-btn" id="btn-grid-add-album">加入相册</button>
             <button class="mini-action-btn" id="btn-grid-mount" hidden>粘贴装裱</button>
             <button class="mini-action-btn" id="btn-grid-paste">粘贴配方</button>
@@ -223,6 +240,34 @@
           </div>
         </div>
         <div class="lib-grid-scroll" id="lib-grid-container"></div>
+      </section>
+
+      <!-- Physical-Scale Darkroom Light Table View (toggled via Light Table button or T key) -->
+      <section class="light-table-view" id="light-table-view" data-theme="0">
+        <div class="light-table-toolbar" data-glass-host>
+          <div class="lib-grid-info">
+            <span class="lib-grid-title">暗房灯箱 · 物理毫米比例</span>
+            <span class="lib-grid-sub" id="lt-meta-info">18mm 半格 / 135 / 120 / 4×5 真实画幅比例 · 拖拽自由排片</span>
+          </div>
+          <div class="lib-grid-controls">
+            <div class="lt-theme-pills" id="lt-theme-pills" role="group" aria-label="灯箱背光色温">
+              <button type="button" class="mini-pill active" data-lttheme="0">5000K 标准灯</button>
+              <button type="button" class="mini-pill" data-lttheme="1">3200K 暖灯</button>
+              <button type="button" class="mini-pill" data-lttheme="2">暗房印相纸</button>
+            </div>
+            <label class="lt-zoom-wrap" title="灯箱放大倍率">
+              <span>比例</span>
+              <input type="range" id="lt-scale" min="0.55" max="2.1" step="0.05" value="1.0" />
+            </label>
+            <button class="mini-action-btn" id="btn-lt-auto" title="按物理毫米比例自动整齐排片">自动排片</button>
+            <button class="mini-action-btn" id="btn-lt-diptych" title="将选中的 2 张照片制作半格双联">半格双联</button>
+            <button class="mini-action-btn accent" id="btn-lt-export" title="导出高清物理比例接触印相表">导出印相表</button>
+          </div>
+        </div>
+        <div class="light-table-surface" id="light-table-surface">
+          <div class="light-table-ruler" id="light-table-ruler" aria-hidden="true"></div>
+          <div class="light-table-canvas" id="light-table-canvas"></div>
+        </div>
       </section>
     </main>
 
@@ -251,6 +296,18 @@
         </div>
       </div>
 
+      <!-- Virtual Copies (Variants) & A/B Compare Bar -->
+      <div class="variant-bar" id="variant-bar" hidden>
+        <div class="variant-bar-head">
+          <span class="variant-bar-title">方案副本</span>
+          <div class="variant-bar-actions">
+            <button type="button" class="mini-pill variant-ab-btn" id="btn-variant-ab" hidden title="与另一方案进行 A/B 分屏对比">A/B 对比</button>
+            <button type="button" class="mini-pill variant-add-btn" id="btn-variant-add" title="基于当前参数创建独立虚拟副本（不复制原片）">+ 新建副本</button>
+          </div>
+        </div>
+        <div class="variant-pills" id="variant-pills"></div>
+      </div>
+
       <button type="button" id="sw-film" role="switch" aria-checked="true" aria-label="胶片模拟" title="关闭胶片模拟，直接在原片上调色">
         <span>胶片模拟</span><span id="film-source-label"></span><span class="glass-switch on" aria-hidden="true"></span>
       </button>
@@ -266,6 +323,46 @@
 
       <!-- ==================== TAB 1: FILM DARKROOM (LAYER 1) ==================== -->
       <div class="inspector-pane active" id="pane-film">
+        <!-- Linear RAW Physical Input Panel (visible only for RAW files) -->
+        <div class="raw-entry-panel" id="raw-entry-panel" hidden>
+          <div class="section-header">
+            <span class="section-label">RAW 线性解码 · 显影前</span>
+            <button type="button" class="mini-pill" id="btn-raw-reset" title="恢复相机原机白平衡与默认高光保护">恢复原机</button>
+          </div>
+          <div class="slider-block">
+            <div class="slider-top">
+              <span class="slider-name">线性色温 · Kelvin</span>
+              <span class="slider-val" id="val-raw-temp">原机 WB</span>
+            </div>
+            <div class="glass-slider-wrap">
+              <input type="range" class="glass-slider" id="sl-raw-temp" min="2000" max="12000" step="50" value="5500" />
+            </div>
+          </div>
+          <div class="slider-block">
+            <div class="slider-top">
+              <span class="slider-name">线性色调 · Tint</span>
+              <span class="slider-val" id="val-raw-tint">0</span>
+            </div>
+            <div class="glass-slider-wrap">
+              <input type="range" class="glass-slider" id="sl-raw-tint" min="-100" max="100" step="1" value="0" />
+            </div>
+          </div>
+          <div>
+            <div class="section-header">
+              <span class="section-label">高光重建 · Highlight</span>
+              <span class="section-value" id="val-raw-hl">物理保护</span>
+            </div>
+            <div class="glass-tabs" id="tabs-raw-hl" data-tabs="raw-hl">
+              <div class="travel-lens"></div>
+              <button class="glass-tab-item active" data-val="0" title="默认物理日光高光保护">保护</button>
+              <button class="glass-tab-item" data-val="1" title="柔和肩部压缩与高光去溢色">柔和</button>
+              <button class="glass-tab-item" data-val="2" title="多通道比例高光深度重建">重建</button>
+              <button class="glass-tab-item" data-val="3" title="关闭高光压缩保留原始反差">原光</button>
+            </div>
+          </div>
+          <div class="divider-line"></div>
+        </div>
+
         <div id="direct-note">
           <strong>原片调色</strong>
           <p>已跳过胶片、颗粒和相纸。打开胶片模拟即可恢复之前的暗房设置。</p>
@@ -394,6 +491,7 @@
 
         <div id="film-reset-row" style="display:flex; gap:8px; padding-top:2px;">
           <button class="glass-btn" id="btn-auto-meter" data-glass-host style="flex:1;">智能测光</button>
+          <button class="glass-btn" id="btn-open-diptych" data-glass-host style="flex:1;" title="将当前照片与另一张拼合为半格双联胶片">半格双联</button>
           <button class="glass-btn" id="btn-reset" data-glass-host style="flex:1;">复位暗房</button>
         </div>
       </div>
@@ -505,9 +603,9 @@
           </span>
         </button>
 
-        <div class="dock-divider" id="dock-legacy-divider" aria-hidden="true" hidden></div>
+        <div class="dock-divider" id="dock-legacy-divider" aria-hidden="true"></div>
 
-        <button class="film-card-btn catalog-trigger" id="btn-more-films" type="button" hidden title="查看当前照片的历史胶片配方">
+        <button class="film-card-btn catalog-trigger" id="btn-more-films" type="button" title="打开全部 35 款物理胶片库 (F)">
           <span class="film-swatch catalog-icon-swatch" id="more-films-swatch">
             <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="3" width="7" height="7" rx="1.6"/>
@@ -517,20 +615,21 @@
             </svg>
           </span>
           <span class="film-meta">
-            <span class="film-name" id="more-films-name">精选胶片</span>
-            <span class="film-mood" id="more-films-mood">6 款经典胶卷</span>
+            <span class="film-name" id="more-films-name">全部胶片</span>
+            <span class="film-mood" id="more-films-mood">35 款胶卷</span>
           </span>
         </button>
       </nav>
     </div>
 
-    <!-- Expanded Liquid Glass Film Vault Sheet (6 Curated Flagship Stocks) -->
+    <!-- Expanded Liquid Glass Film Vault Sheet (All 35 Physical Film Stocks) -->
     <div class="catalog-backdrop" id="catalog-backdrop" aria-hidden="true">
       <section class="catalog-sheet" id="catalog-sheet" role="dialog" aria-modal="true" aria-label="物理胶片库">
         <header class="catalog-header">
           <div class="catalog-title-group">
             <span class="catalog-title">物理胶片库</span>
-            <span class="catalog-count-pill" id="catalog-count-pill">6 款</span>
+            <span class="catalog-count-pill" id="catalog-count-pill">35 款</span>
+            <button type="button" class="mini-pill catalog-curated-btn" id="btn-catalog-curated" aria-pressed="false" title="在全部 35 款与招牌 6 款间切换">仅看招牌 6 款</button>
           </div>
           <div class="catalog-controls">
             <div class="catalog-search-wrap">
@@ -548,16 +647,66 @@
         <div class="catalog-filter-row">
           <div class="glass-tabs catalog-cat-tabs" id="tabs-catalog-cat">
             <div class="travel-lens"></div>
-            <button class="glass-tab-item active" data-val="all" type="button">全部 <span class="cat-num" data-cat-count="all">6</span></button>
-            <button class="glass-tab-item" data-val="color_neg" type="button">彩色负片 <span class="cat-num" data-cat-count="color_neg">3</span></button>
-            <button class="glass-tab-item" data-val="cinema" type="button">电影卷 <span class="cat-num" data-cat-count="cinema">1</span></button>
-            <button class="glass-tab-item" data-val="slide" type="button">反转片 <span class="cat-num" data-cat-count="slide">1</span></button>
-            <button class="glass-tab-item" data-val="bw" type="button">黑白胶片 <span class="cat-num" data-cat-count="bw">1</span></button>
+            <button class="glass-tab-item active" data-val="all" type="button">全部 <span class="cat-num" data-cat-count="all">35</span></button>
+            <button class="glass-tab-item" data-val="color_neg" type="button">彩色负片 <span class="cat-num" data-cat-count="color_neg">16</span></button>
+            <button class="glass-tab-item" data-val="cinema" type="button">电影卷 <span class="cat-num" data-cat-count="cinema">7</span></button>
+            <button class="glass-tab-item" data-val="slide" type="button">反转片 <span class="cat-num" data-cat-count="slide">4</span></button>
+            <button class="glass-tab-item" data-val="bw" type="button">黑白胶片 <span class="cat-num" data-cat-count="bw">8</span></button>
           </div>
           <span class="catalog-hint">按 F 展开/收起 · 按 Esc 关闭</span>
         </div>
 
         <div class="catalog-grid" id="catalog-grid"></div>
+      </section>
+    </div>
+
+    <!-- Half-Frame Diptych Studio Modal -->
+    <div class="diptych-backdrop" id="diptych-backdrop" aria-hidden="true">
+      <section class="diptych-sheet" id="diptych-sheet" role="dialog" aria-modal="true" aria-label="半格双联拼图暗房">
+        <header class="catalog-header">
+          <div class="catalog-title-group">
+            <span class="catalog-title">半格双联暗房 · Half-Frame Diptych</span>
+            <span class="catalog-count-pill">2 × 18×24mm → 135 帧</span>
+          </div>
+          <div class="catalog-controls">
+            <button class="glass-btn" id="btn-diptych-swap" type="button" title="交换左右画面">⇄ 互换左右</button>
+            <button class="glass-action-btn" id="btn-diptych-export" type="button">高分导出双联</button>
+            <button class="glass-btn catalog-close-btn" id="btn-close-diptych" type="button">关闭</button>
+          </div>
+        </header>
+        <div class="diptych-controls-row">
+          <label class="diptych-field">
+            <span>左格 (A)</span>
+            <select id="diptych-left-select" class="lib-sort-select"></select>
+          </label>
+          <label class="diptych-field">
+            <span>右格 (B)</span>
+            <select id="diptych-right-select" class="lib-sort-select"></select>
+          </label>
+          <label class="diptych-field">
+            <span>装裱风格</span>
+            <select id="diptych-style" class="lib-sort-select">
+              <option value="0">135 齿孔片边</option>
+              <option value="1">暗房黑边双联</option>
+              <option value="2">画廊白边双联</option>
+            </select>
+          </label>
+          <label class="diptych-field">
+            <span>画幅裁切</span>
+            <select id="diptych-crop34" class="lib-sort-select">
+              <option value="1">18×24 经典半格 (3:4)</option>
+              <option value="0">保留原图等高</option>
+            </select>
+          </label>
+          <label class="diptych-field">
+            <span>中缝隔条</span>
+            <input type="range" id="diptych-septum" min="0.008" max="0.045" step="0.002" value="0.022" />
+          </label>
+        </div>
+        <div class="diptych-preview-stage">
+          <div class="diptych-loading" id="diptych-loading">正在用独立配方冲印双联预览…</div>
+          <img id="diptych-preview-img" alt="Half-Frame Diptych Preview" hidden />
+        </div>
       </section>
     </div>
 
@@ -572,6 +721,7 @@
     <div class="global-drag-veil" id="drag-veil">松开以批量导入照片 / 文件夹至物理胶片暗房</div>
   </div>
 
+  <script src="i18n.js"></script>
   <script src="liquid_glass.js"></script>
   <script src="geometry.js"></script>
   <script src="photo.js"></script>

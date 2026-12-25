@@ -303,8 +303,10 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
     const a=state.frameInset||{};
     Object.assign(canvas.style,{left:(a.left||0)*100+"%",top:(a.top||0)*100+"%",
       width:(1-(a.left||0)-(a.right||0))*100+"%",height:(1-(a.top||0)-(a.bottom||0))*100+"%"});
-    const r=canvas.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
-    W=r.width;H=r.height;
+    const dpr=window.devicePixelRatio||1;
+    // Use unscaled layout dimensions so CSS zoom/pan transforms stay 1:1 aligned with #film-photo.
+    W=canvas.clientWidth||canvas.getBoundingClientRect().width;
+    H=canvas.clientHeight||canvas.getBoundingClientRect().height;
     if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){
       canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
     }
@@ -785,8 +787,15 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
     }));
     const tagsRoot = $("ref-tags");
     const tags = [];
+    const matchedName = refData.summary?.primaryStockName
+      || state.catalogById?.[refData.summary?.primaryStock]?.name_zh
+      || stockNames[refData.summary?.primaryStock]
+      || refData.summary?.primaryStock;
+    if (refData.summary?.closedLoop && refData.summary?.bestMatchScore) {
+      tags.push(`闭环匹配 ${Math.round(refData.summary.bestMatchScore)}%`);
+    }
     if (refData.summary?.mood) tags.push(refData.summary.mood);
-    if (refData.summary?.primaryStock) tags.push("匹配 " + (stockNames[refData.summary.primaryStock] || refData.summary.primaryStock));
+    if (matchedName) tags.push("匹配 " + matchedName);
     if (refData.summary?.hasFlash) tags.push("检测到直闪光衰");
     tagsRoot.replaceChildren(...tags.map(t => {
       const s = document.createElement("span");
@@ -801,7 +810,9 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
       const b = document.createElement("button");
       b.type = "button";
       b.className = "ref-prop-btn" + (idx === refPropIdx ? " active" : "");
-      b.innerHTML = `<span class="ref-prop-title">${prop.name}</span><span class="ref-prop-sub">${prop.badge || ""}</span>`;
+      const scoreBadge = prop.matchScore ? `${Math.round(prop.matchScore)}%` : "";
+      const subText = [prop.badge || "", scoreBadge].filter(Boolean).join(" · ");
+      b.innerHTML = `<span class="ref-prop-title">${prop.name}</span><span class="ref-prop-sub">${subText}</span>`;
       b.onclick = () => {
         refPropIdx = idx;
         refAiSubject.checked = !!prop.suggestSubjectMask;
@@ -812,7 +823,10 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
       propRoot.append(b);
     });
     const curProp = refData.proposals[refPropIdx] || refData.proposals[0];
-    $("ref-prop-desc").textContent = curProp?.desc || "";
+    const iterNote = (curProp?.refined && typeof curProp.iterations === "number")
+      ? `（GPU ${curProp.iterations} 轮残差收敛 · 匹配度 ${curProp.matchScore}%）`
+      : "";
+    $("ref-prop-desc").textContent = (curProp?.desc || "") + iterNote;
   }
 
   refStrength.oninput = () => {

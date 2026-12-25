@@ -5,17 +5,22 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <simd/simd.h>
+#include <CommonCrypto/CommonDigest.h>
 
 #include "chromafilm_metal.h"
 #include "cf_recipe.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <list>
+#include <mutex>
 #include <strings.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -258,6 +263,19 @@ struct CFMetalEngine {
     id<MTLBuffer> buf_film_base = nil;
     id<MTLBuffer> buf_scan_resp[3]{};
 
+    // LRU GPU recipe cache (avoids repeated JSON/LUT3D disk reads and texture uploads)
+    struct CachedRecipeGPU {
+        cf::RecipeData recipe;
+        id<MTLTexture> tex_lut3d = nil;
+        id<MTLBuffer> buf_hd_curves = nil;
+        id<MTLBuffer> buf_film_dye_eff = nil;
+        id<MTLBuffer> buf_film_base = nil;
+        id<MTLBuffer> buf_scan_resp[3]{};
+    };
+    static constexpr size_t kMaxRecipeCache = 12;
+    std::list<std::string> recipe_lru;
+    std::unordered_map<std::string, CachedRecipeGPU> recipe_cache;
+
     // GPU paper resources (indexed 0=ra4_glossy, 1=ra4_pearl, 2=baryta_matte)
     struct PaperGPUBuffers {
         id<MTLBuffer> buf_enl_psens = nil;
@@ -469,6 +487,21 @@ static void pack_row(T* dst,const float* src,uint32_t count) {
     }
 }
 
+static std::string compute_pipeline_cache_key(id<MTLDevice> dev, NSData* shaderBytes, bool fastMath) {
+    CC_SHA256_CTX ctx;
+    CC_SHA256_Init(&ctx);
+    if (shaderBytes.length) CC_SHA256_Update(&ctx, shaderBytes.bytes, (CC_LONG)shaderBytes.length);
+    NSString* osVer = NSProcessInfo.processInfo.operatingSystemVersionString ?: @"macos";
+    NSString* meta = [NSString stringWithFormat:@"|%@|%@|fm=%d|v2", dev.name ?: @"gpu", osVer, fastMath ? 1 : 0];
+    NSData* metaData = [meta dataUsingEncoding:NSUTF8StringEncoding];
+    if (metaData.length) CC_SHA256_Update(&ctx, metaData.bytes, (CC_LONG)metaData.length);
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH]{};
+    CC_SHA256_Final(digest, &ctx);
+    char hex[17]{};
+    for (int i = 0; i < 8; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    return std::string(hex);
+}
+
 extern "C" {
 
 CFEngineRef cf_engine_create(
@@ -485,24 +518,38 @@ CFEngineRef cf_engine_create(
         }
 
         NSError* nsErr = nil;
-        NSString* src = [NSString stringWithContentsOfFile:[NSString stringWithUTF8String:shader_path]
-                                                  encoding:NSUTF8StringEncoding
-                                                     error:&nsErr];
-        if (!src) {
-            set_err(err_buf, err_cap, std::string("Failed to read Metal shader: ") +
-                    (nsErr ? nsErr.localizedDescription.UTF8String : shader_path));
-            return nullptr;
-        }
+        NSString* metalPath = [NSString stringWithUTF8String:shader_path];
+        NSString* metallibPath = [[metalPath stringByDeletingPathExtension] stringByAppendingPathExtension:@"metallib"];
+        NSData* shaderKeyData = nil;
+        id<MTLLibrary> lib = nil;
+        bool usedFastMath = false;
 
-        MTLCompileOptions* opts = [MTLCompileOptions new];
-        if (@available(macOS 15.0, *)) {
-            opts.mathMode = MTLMathModeFast; // Unlocks 1-cycle Apple M3 exp2/fma while keeping dE < 0.15
+        // 1. Prefer precompiled .metallib sibling when bundled (Xcode / CI release builds)
+        if ([NSFileManager.defaultManager fileExistsAtPath:metallibPath]) {
+            shaderKeyData = [NSData dataWithContentsOfFile:metallibPath];
+            lib = [dev newLibraryWithURL:[NSURL fileURLWithPath:metallibPath] error:&nsErr];
+            usedFastMath = true;
         }
-        id<MTLLibrary> lib = [dev newLibraryWithSource:src options:opts error:&nsErr];
+        // 2. Fallback to runtime source compilation
         if (!lib) {
-            set_err(err_buf, err_cap, std::string("Metal shader compile error: ") +
-                    (nsErr ? nsErr.localizedDescription.UTF8String : "unknown"));
-            return nullptr;
+            nsErr = nil;
+            shaderKeyData = [NSData dataWithContentsOfFile:metalPath];
+            NSString* src = shaderKeyData ? [[NSString alloc] initWithData:shaderKeyData encoding:NSUTF8StringEncoding] : nil;
+            if (!src) {
+                set_err(err_buf, err_cap, std::string("Failed to read Metal shader: ") + shader_path);
+                return nullptr;
+            }
+            MTLCompileOptions* opts = [MTLCompileOptions new];
+            if (@available(macOS 15.0, *)) {
+                opts.mathMode = MTLMathModeFast; // Unlocks 1-cycle Apple M3 exp2/fma while keeping dE < 0.15
+                usedFastMath = true;
+            }
+            lib = [dev newLibraryWithSource:src options:opts error:&nsErr];
+            if (!lib) {
+                set_err(err_buf, err_cap, std::string("Metal shader compile error: ") +
+                        (nsErr ? nsErr.localizedDescription.UTF8String : "unknown"));
+                return nullptr;
+            }
         }
 
         auto* eng = new CFMetalEngine();
@@ -512,74 +559,154 @@ CFEngineRef cf_engine_create(
         eng->gpu_name = dev.name.UTF8String;
         eng->recipes_dir = recipes_dir ? recipes_dir : "";
 
-        auto make_pso = [&](const char* name, MTLFunctionConstantValues* constants = nil) -> id<MTLComputePipelineState> {
-            NSString* kernel = [NSString stringWithUTF8String:name];
-            id<MTLFunction> fn = constants ? [lib newFunctionWithName:kernel constantValues:constants error:&nsErr]
-                                          : [lib newFunctionWithName:kernel];
-            if (!fn) {
-                set_err(err_buf, err_cap, std::string("Missing Metal kernel: ") + name);
-                return nil;
+        // 3. Open persistent MTLBinaryArchive cache (keyed by shader hash + GPU + OS version)
+        NSString* cacheDir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject
+            stringByAppendingPathComponent:@"dev.koma.app/metal-pipelines"];
+        NSString* cacheKey = @(compute_pipeline_cache_key(dev, shaderKeyData, usedFastMath).c_str());
+        NSString* archivePath = [cacheDir stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"koma-pso-%@.binarchive", cacheKey]];
+        id<MTLBinaryArchive> archive = nil;
+        bool hadArchiveOnDisk = [NSFileManager.defaultManager fileExistsAtPath:archivePath];
+        if (!getenv("KOMA_DISABLE_METAL_CACHE")) {
+            MTLBinaryArchiveDescriptor* bdesc = [MTLBinaryArchiveDescriptor new];
+            if (hadArchiveOnDisk) bdesc.url = [NSURL fileURLWithPath:archivePath];
+            NSError* archErr = nil;
+            archive = [dev newBinaryArchiveWithDescriptor:bdesc error:&archErr];
+            if (!archive && hadArchiveOnDisk) {
+                // Corrupt or stale archive; recreate cleanly
+                hadArchiveOnDisk = false;
+                bdesc.url = nil;
+                archive = [dev newBinaryArchiveWithDescriptor:bdesc error:nil];
             }
-            NSError* pe = nil;
-            id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&pe];
-            if (!pso) {
-                set_err(err_buf, err_cap, std::string("PSO error for ") + name + ": " +
-                        (pe ? pe.localizedDescription.UTF8String : "unknown"));
-            }
-            return pso;
+        }
+
+        // 4. Parallel PSO compilation across CPU cores using MTLBinaryArchive fast path
+        struct PSOSpec {
+            id<MTLComputePipelineState> __strong* target;
+            const char* name;
+            uint8_t mode; // 0=plain, 1=grain(night,density), 2=wide, 3=paper(endura,wide)
+            bool flagA;
+            bool flagB;
+        };
+        std::vector<PSOSpec> specs = {
+            {&eng->pso_spectral_entry,    "k_spectral_entry_3d",    0, false, false},
+            {&eng->pso_conv_h,            "k_sep_conv1d_h",         0, false, false},
+            {&eng->pso_conv_v,            "k_sep_conv1d_v",         0, false, false},
+            {&eng->pso_dual_conv_h,       "k_sep_dual_conv1d_h",    0, false, false},
+            {&eng->pso_dual_conv_v,       "k_sep_dual_conv1d_v",    0, false, false},
+            {&eng->pso_radial,            "k_radial_return",        0, false, false},
+            {&eng->pso_reduce_field,      "k_reduce_field",         0, false, false},
+            {&eng->pso_apply_field,       "k_apply_field",          0, false, false},
+            {&eng->pso_down2x,            "k_downsample2x",         0, false, false},
+            {&eng->pso_up_bilin,          "k_upsample_bilinear",    0, false, false},
+            {&eng->pso_accum_w,           "k_accum_weighted",       0, false, false},
+            {&eng->pso_blend_ch,          "k_blend_per_channel",    0, false, false},
+            {&eng->pso_rd_init,           "k_rd_init_lambda",       0, false, false},
+            {&eng->pso_rd_step,           "k_rd_react_step",        0, false, false},
+            {&eng->pso_rd_calib,          "k_rd_calibrate_density", 0, false, false},
+            {&eng->pso_grain_sample,      "k_grain_sublayer_sample",0, false, false},
+            {&eng->pso_grain_accum,       "k_grain_sublayer_accum", 1, false, false},
+            {&eng->pso_grain_night,       "k_grain_sublayer_accum", 1, true,  false},
+            {&eng->pso_grain_density,     "k_grain_sublayer_accum", 1, false, true},
+            {&eng->pso_callier,           "k_callier_effect",       0, false, false},
+            {&eng->pso_scanner_81,        "k_output_scanner_81",    2, false, false},
+            {&eng->pso_scanner_81_wide,   "k_output_scanner_81",    2, true,  false},
+            {&eng->pso_paper_wc_81,       "k_output_paper_wc_81",   3, false, false},
+            {&eng->pso_paper_wc_81_wide,  "k_output_paper_wc_81",   3, false, true},
+            {&eng->pso_endura,            "k_output_paper_wc_81",   3, true,  false},
+            {&eng->pso_endura_wide,       "k_output_paper_wc_81",   3, true,  true},
+            {&eng->pso_original,          "k_original",             2, false, false},
+            {&eng->pso_original_wide,     "k_original",             2, true,  false},
+            {&eng->pso_post_grading,      "k_post_grading",         2, false, false},
+            {&eng->pso_post_grading_wide, "k_post_grading",         2, true,  false},
+            {&eng->pso_mist_extract,      "k_mist_extract",         0, false, false},
+            {&eng->pso_mist_composite,    "k_mist_composite",       0, false, false},
+            {&eng->pso_histogram_256,     "k_histogram_256",        0, false, false},
+            {&eng->pso_output_transform,  "k_output_transform",     0, false, false},
         };
 
-        eng->pso_spectral_entry = make_pso("k_spectral_entry_3d");
-        eng->pso_conv_h         = make_pso("k_sep_conv1d_h");
-        eng->pso_conv_v         = make_pso("k_sep_conv1d_v");
-        eng->pso_dual_conv_h    = make_pso("k_sep_dual_conv1d_h");
-        eng->pso_dual_conv_v    = make_pso("k_sep_dual_conv1d_v");
-        eng->pso_radial = make_pso("k_radial_return");
-        eng->pso_reduce_field = make_pso("k_reduce_field");
-        eng->pso_apply_field = make_pso("k_apply_field");
-        eng->pso_down2x         = make_pso("k_downsample2x");
-        eng->pso_up_bilin       = make_pso("k_upsample_bilinear");
-        eng->pso_accum_w        = make_pso("k_accum_weighted");
-        eng->pso_blend_ch       = make_pso("k_blend_per_channel");
-        eng->pso_rd_init        = make_pso("k_rd_init_lambda");
-        eng->pso_rd_step        = make_pso("k_rd_react_step");
-        eng->pso_rd_calib       = make_pso("k_rd_calibrate_density");
-        eng->pso_grain_sample   = make_pso("k_grain_sublayer_sample");
-        auto make_grain = [&](bool night, bool density = false) {
-            auto* values = [MTLFunctionConstantValues new];
-            [values setConstantValue:&night type:MTLDataTypeBool atIndex:1];
-            [values setConstantValue:&density type:MTLDataTypeBool atIndex:2];
-            return make_pso("k_grain_sublayer_accum", values);
-        };
-        eng->pso_grain_accum    = make_grain(false);
-        eng->pso_grain_night    = make_grain(true);
-        eng->pso_grain_density  = make_grain(false, true);
-        eng->pso_callier        = make_pso("k_callier_effect");
-        auto make_wide = [&](const char* name, bool wide) {
-            auto* values = [MTLFunctionConstantValues new];
-            [values setConstantValue:&wide type:MTLDataTypeBool atIndex:3];
-            return make_pso(name, values);
-        };
-        eng->pso_scanner_81      = make_wide("k_output_scanner_81", false);
-        eng->pso_scanner_81_wide = make_wide("k_output_scanner_81", true);
-        auto make_paper = [&](bool endura, bool wide) {
-            auto* values = [MTLFunctionConstantValues new];
-            [values setConstantValue:&endura type:MTLDataTypeBool atIndex:0];
-            [values setConstantValue:&wide type:MTLDataTypeBool atIndex:3];
-            return make_pso("k_output_paper_wc_81", values);
-        };
-        eng->pso_paper_wc_81      = make_paper(false, false);
-        eng->pso_paper_wc_81_wide = make_paper(false, true);
-        eng->pso_endura           = make_paper(true, false);
-        eng->pso_endura_wide      = make_paper(true, true);
-        eng->pso_original         = make_wide("k_original", false);
-        eng->pso_original_wide    = make_wide("k_original", true);
-        eng->pso_post_grading     = make_wide("k_post_grading", false);
-        eng->pso_post_grading_wide= make_wide("k_post_grading", true);
-        eng->pso_mist_extract     = make_pso("k_mist_extract");
-        eng->pso_mist_composite   = make_pso("k_mist_composite");
-        eng->pso_histogram_256    = make_pso("k_histogram_256");
-        eng->pso_output_transform = make_pso("k_output_transform");
+        std::vector<MTLComputePipelineDescriptor*> builtDescs(specs.size(), nil);
+        std::mutex errMu;
+        std::string firstErr;
+        auto* specsPtr = &specs;
+        auto* builtPtr = &builtDescs;
+        auto* errMuPtr = &errMu;
+        auto* firstErrPtr = &firstErr;
+
+        dispatch_apply(specs.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t idx) {
+            @autoreleasepool {
+                const PSOSpec& s = (*specsPtr)[idx];
+                NSString* kernel = [NSString stringWithUTF8String:s.name];
+                NSError* localErr = nil;
+                id<MTLFunction> fn = nil;
+                if (s.mode == 0) {
+                    fn = [lib newFunctionWithName:kernel];
+                } else {
+                    MTLFunctionConstantValues* cv = [MTLFunctionConstantValues new];
+                    if (s.mode == 1) {
+                        bool night = s.flagA, density = s.flagB;
+                        [cv setConstantValue:&night type:MTLDataTypeBool atIndex:1];
+                        [cv setConstantValue:&density type:MTLDataTypeBool atIndex:2];
+                    } else if (s.mode == 2) {
+                        bool wide = s.flagA;
+                        [cv setConstantValue:&wide type:MTLDataTypeBool atIndex:3];
+                    } else if (s.mode == 3) {
+                        bool endura = s.flagA, wide = s.flagB;
+                        [cv setConstantValue:&endura type:MTLDataTypeBool atIndex:0];
+                        [cv setConstantValue:&wide type:MTLDataTypeBool atIndex:3];
+                    }
+                    fn = [lib newFunctionWithName:kernel constantValues:cv error:&localErr];
+                }
+                if (!fn) {
+                    std::lock_guard<std::mutex> lk(*errMuPtr);
+                    if (firstErrPtr->empty()) *firstErrPtr = std::string("Missing Metal kernel: ") + s.name;
+                    return;
+                }
+                MTLComputePipelineDescriptor* pdesc = [MTLComputePipelineDescriptor new];
+                pdesc.computeFunction = fn;
+                if (archive) pdesc.binaryArchives = @[archive];
+                id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithDescriptor:pdesc
+                                                                                     options:MTLPipelineOptionNone
+                                                                                  reflection:nil
+                                                                                       error:&localErr];
+                if (!pso) {
+                    std::lock_guard<std::mutex> lk(*errMuPtr);
+                    if (firstErrPtr->empty()) {
+                        *firstErrPtr = std::string("PSO error for ") + s.name + ": " +
+                            (localErr ? localErr.localizedDescription.UTF8String : "unknown");
+                    }
+                    return;
+                }
+                *(s.target) = pso;
+                if (!hadArchiveOnDisk && archive) (*builtPtr)[idx] = pdesc;
+            }
+        });
+
+        if (!firstErr.empty()) {
+            set_err(err_buf, err_cap, firstErr);
+            delete eng;
+            return nullptr;
+        }
+
+        // Persist newly compiled pipelines atomically so subsequent launches start near-instantly
+        if (!hadArchiveOnDisk && archive) {
+            bool addedAny = false;
+            for (MTLComputePipelineDescriptor* pdesc : builtDescs) {
+                if (pdesc && [archive addComputePipelineFunctionsWithDescriptor:pdesc error:nil]) {
+                    addedAny = true;
+                }
+            }
+            if (addedAny) {
+                NSFileManager* fm = NSFileManager.defaultManager;
+                [fm createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+                NSString* tmpPath = [archivePath stringByAppendingFormat:@".tmp.%d", getpid()];
+                if ([archive serializeToURL:[NSURL fileURLWithPath:tmpPath] error:nil]) {
+                    rename(tmpPath.fileSystemRepresentation, archivePath.fileSystemRepresentation);
+                } else {
+                    [fm removeItemAtPath:tmpPath error:nil];
+                }
+            }
+        }
 
         if (!eng->pso_radial || !eng->pso_reduce_field || !eng->pso_apply_field || !eng->pso_spectral_entry ||
             !eng->pso_scanner_81 || !eng->pso_scanner_81_wide ||
@@ -692,13 +819,32 @@ void cf_engine_set_legacy_paper_grade(CFEngineRef eng, int enabled) {
 int cf_engine_load_recipe(CFEngineRef eng, const char* recipe_id, char* err_buf, size_t err_cap) {
     @autoreleasepool {
         if (!eng || !recipe_id) return -1;
+        std::string key(recipe_id);
+        auto it = eng->recipe_cache.find(key);
+        if (it != eng->recipe_cache.end()) {
+            const auto& c = it->second;
+            eng->recipe = c.recipe;
+            eng->tex_lut3d = c.tex_lut3d;
+            eng->buf_hd_curves = c.buf_hd_curves;
+            eng->buf_film_dye_eff = c.buf_film_dye_eff;
+            eng->buf_film_base = c.buf_film_base;
+            for (int i = 0; i < 3; ++i) eng->buf_scan_resp[i] = c.buf_scan_resp[i];
+            eng->recipe_lru.remove(key);
+            eng->recipe_lru.push_front(key);
+            eng->recipe_loaded = true;
+            return 0;
+        }
+
         std::string err;
-        if (!cf::load_recipe_package(eng->recipes_dir, recipe_id, eng->shared, eng->recipe, err)) {
+        cf::RecipeData loaded;
+        if (!cf::load_recipe_package(eng->recipes_dir, recipe_id, eng->shared, loaded, err)) {
             set_err(err_buf, err_cap, err);
             return -2;
         }
 
-        const auto& r = eng->recipe;
+        CFMetalEngine::CachedRecipeGPU entry;
+        entry.recipe = std::move(loaded);
+        const auto& r = entry.recipe;
         // Upload 33x33x33 Spectral-Entry LUT as hardware trilinear MTLTextureType3D
         MTLTextureDescriptor* desc = [MTLTextureDescriptor new];
         desc.textureType = MTLTextureType3D;
@@ -708,17 +854,17 @@ int cf_engine_load_recipe(CFEngineRef eng, const char* recipe_id, char* err_buf,
         desc.depth = r.lut_size;
         desc.storageMode = MTLStorageModeShared;
         desc.usage = MTLTextureUsageShaderRead;
-        eng->tex_lut3d = [eng->device newTextureWithDescriptor:desc];
-        [eng->tex_lut3d replaceRegion:MTLRegionMake3D(0, 0, 0, r.lut_size, r.lut_size, r.lut_size)
-                          mipmapLevel:0
-                                slice:0
-                            withBytes:r.lut_rgba32f.data()
-                          bytesPerRow:r.lut_size * 4 * sizeof(float)
-                        bytesPerImage:r.lut_size * r.lut_size * 4 * sizeof(float)];
+        entry.tex_lut3d = [eng->device newTextureWithDescriptor:desc];
+        [entry.tex_lut3d replaceRegion:MTLRegionMake3D(0, 0, 0, r.lut_size, r.lut_size, r.lut_size)
+                           mipmapLevel:0
+                                 slice:0
+                             withBytes:r.lut_rgba32f.data()
+                           bytesPerRow:r.lut_size * 4 * sizeof(float)
+                         bytesPerImage:r.lut_size * r.lut_size * 4 * sizeof(float)];
 
-        eng->buf_hd_curves = [eng->device newBufferWithBytes:&r.density_curves[0][0]
-                                                      length:cf::N_CURVE * 3 * sizeof(float)
-                                                     options:MTLResourceStorageModeShared];
+        entry.buf_hd_curves = [eng->device newBufferWithBytes:&r.density_curves[0][0]
+                                                       length:cf::N_CURVE * 3 * sizeof(float)
+                                                      options:MTLResourceStorageModeShared];
         std::vector<simd_float4> dye_eff(cf::N_WL), scan_r(cf::N_WL);
         for (int w = 0; w < cf::N_WL; ++w) {
             dye_eff[w] = simd_make_float4(r.dye_density_eff[w][0], r.dye_density_eff[w][1],
@@ -729,16 +875,31 @@ int cf_engine_load_recipe(CFEngineRef eng, const char* recipe_id, char* err_buf,
             const auto& response = r.is_positive ? r.slide_view_srgb : r.heads[i].response;
             for (int w=0; w<cf::N_WL; ++w)
                 scan_r[w] = simd_make_float4(response[w][0], response[w][1], response[w][2], 0.f);
-            eng->buf_scan_resp[i] = [eng->device newBufferWithBytes:scan_r.data()
+            entry.buf_scan_resp[i] = [eng->device newBufferWithBytes:scan_r.data()
                 length:scan_r.size()*sizeof(simd_float4) options:MTLResourceStorageModeShared];
-            if (!eng->buf_scan_resp[i]) return -2;
+            if (!entry.buf_scan_resp[i]) return -2;
         }
-        eng->buf_film_dye_eff = [eng->device newBufferWithBytes:dye_eff.data()
-                                                         length:dye_eff.size() * sizeof(simd_float4)
-                                                        options:MTLResourceStorageModeShared];
-        eng->buf_film_base = [eng->device newBufferWithBytes:r.base_density
-                                                      length:cf::N_WL * sizeof(float)
-                                                     options:MTLResourceStorageModeShared];
+        entry.buf_film_dye_eff = [eng->device newBufferWithBytes:dye_eff.data()
+                                                          length:dye_eff.size() * sizeof(simd_float4)
+                                                         options:MTLResourceStorageModeShared];
+        entry.buf_film_base = [eng->device newBufferWithBytes:r.base_density
+                                                       length:cf::N_WL * sizeof(float)
+                                                      options:MTLResourceStorageModeShared];
+
+        eng->recipe = entry.recipe;
+        eng->tex_lut3d = entry.tex_lut3d;
+        eng->buf_hd_curves = entry.buf_hd_curves;
+        eng->buf_film_dye_eff = entry.buf_film_dye_eff;
+        eng->buf_film_base = entry.buf_film_base;
+        for (int i = 0; i < 3; ++i) eng->buf_scan_resp[i] = entry.buf_scan_resp[i];
+
+        if (eng->recipe_cache.size() >= CFMetalEngine::kMaxRecipeCache && !eng->recipe_lru.empty()) {
+            std::string victim = eng->recipe_lru.back();
+            eng->recipe_lru.pop_back();
+            eng->recipe_cache.erase(victim);
+        }
+        eng->recipe_cache[key] = std::move(entry);
+        eng->recipe_lru.push_front(key);
         eng->recipe_loaded = true;
         return 0;
     }

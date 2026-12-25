@@ -50,7 +50,7 @@ jobs:
           .ci-venv/bin/python -B app/tests/p7.py "$APP"
           .ci-venv/bin/python -B app/tests/agent.py "$APP"
 
-      - name: Verify MCP & headless systematic diagnostics
+      - name: Verify MCP, Dual-Track diagnostics, EXIF/HEIC & v1.1.0 suites
         run: |
           APP="$PWD/build/release/Koma.app"
           .ci-venv/bin/python -B app/tests/agent_mcp.py "$APP"
@@ -58,8 +58,12 @@ jobs:
           import sys
           from pathlib import Path
           sys.path.insert(0, "app/tests")
-          import agent_systematic
-          agent_systematic.verify_headless(Path(sys.argv[1]).resolve())
+          app = Path(sys.argv[1]).resolve()
+          import agent_systematic, pro_ux, i18n_perf_ai_v2
+          agent_systematic.verify_headless(app)
+          pro_ux.verify_exif_and_heic(app)
+          i18n_perf_ai_v2.verify_metal_perf_and_cache(app)
+          i18n_perf_ai_v2.verify_dual_track_and_cull_headless(app)
           PY
 
       - name: Package release archive & verify signature inside ZIP

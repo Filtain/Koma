@@ -13,6 +13,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "KomaOutput.hpp"
 #import "KomaReferenceMatch.hpp"
+#import "KomaExternalCatalog.hpp"
 
 #include "chromafilm_metal.h"
 #import "CFLibraryStore.hpp"
@@ -568,17 +569,32 @@ static std::string frame_stock_id(const std::string& profile) {
 struct KomaDevelopOptions : CFDevelopOptions {
     float gray[3];
     bool balanceDaylight;
-    bool adjustRaw(float trim) const { return hasCard() || (balanceDaylight && trim>0.f); }
+    float rawTempK;
+    float rawTint;
+    int rawHighlightMode;
+    bool hasRawWb() const {
+        return (rawTempK >= 2000.f && rawTempK <= 12000.f && std::fabs(rawTempK - 5500.f) > 1.f) ||
+               std::fabs(rawTint) > 0.01f;
+    }
+    bool adjustRaw(float trim) const {
+        return hasCard() || hasRawWb() || rawHighlightMode != 0 || (balanceDaylight && trim > 0.f);
+    }
     bool hasCard() const { return gray[0] > 0.f; }
-    void applyRaw(float* rgba, size_t count, float trim) {
-        if (!hasCard()) {
-            if (balanceDaylight) KomaRawLight::protect(rgba,count,base_exposure_ev,trim);
+    void applyRaw(float* rgba, size_t count, float trim, bool applyCard = true) {
+        if (hasRawWb()) {
+            KomaRawLight::apply_wb_kelvin_tint(rgba, count, rawTempK, rawTint);
+        }
+        if (applyCard && hasCard()) {
+            float k[3]={.18f/gray[0],.18f/gray[1],.18f/gray[2]};
+            for (size_t i=0; i<count; ++i)
+                for (size_t j=0; j<3; ++j) rgba[4*i+j]*=k[j];
+            base_exposure_ev=0.f;
+            if (rawHighlightMode == 1 || rawHighlightMode == 2) {
+                KomaRawLight::recover_highlights(rgba, count, 0.f, 0.f, false, rawHighlightMode);
+            }
             return;
         }
-        float k[3]={.18f/gray[0],.18f/gray[1],.18f/gray[2]};
-        for (size_t i=0; i<count; ++i)
-            for (size_t j=0; j<3; ++j) rgba[4*i+j]*=k[j];
-        base_exposure_ev=0.f;
+        KomaRawLight::recover_highlights(rgba, count, base_exposure_ev, trim, balanceDaylight && applyCard, rawHighlightMode);
     }
 };
 
@@ -591,6 +607,13 @@ static KomaDevelopOptions develop_options(NSDictionary* params, float baseEv) {
     NSArray* card=params[@"rawGray"];
     if (render_version(params)>=7 && valid_raw_gray(card) && card.count==3)
         for (int i=0;i<3;++i) dev.gray[i]=[card[i] floatValue];
+    if (render_version(params)>=8) {
+        float tK = params[@"rawTemp"] ? [params[@"rawTemp"] floatValue] : 0.f;
+        dev.rawTempK = (tK >= 2000.f && tK <= 12000.f) ? tK : 0.f;
+        dev.rawTint  = params[@"rawTint"] ? std::clamp([params[@"rawTint"] floatValue], -100.f, 100.f) : 0.f;
+        int hm = params[@"rawHighlightMode"] ? [params[@"rawHighlightMode"] intValue] : 0;
+        dev.rawHighlightMode = (hm >= 0 && hm <= 3) ? hm : 0;
+    }
     dev.user_exposure_ev = [params[@"userExposureEv"] floatValue];
     dev.push_stops       = [params[@"pushStops"] floatValue];
     dev.format_width_mm  = params[@"formatMm"] ? [params[@"formatMm"] floatValue] : 36.0f;
@@ -651,6 +674,11 @@ static std::string make_frame_cache_key(const std::string& pid,
     mixInt(jpegDisabled);
     mixInt(renderVersion >= 8 ? static_cast<int>(softProof) : 0);
     if (dev.hasCard()) for (float x : dev.gray) mixInt(std::llround(x*10000000.));
+    if (dev.hasRawWb() || dev.rawHighlightMode != 0) {
+        mixF(dev.rawTempK);
+        mixF(dev.rawTint);
+        mixInt(dev.rawHighlightMode);
+    }
     mixF(dev.user_exposure_ev);
     mixF(dev.push_stops);
     mixF(dev.format_width_mm);
@@ -807,14 +835,70 @@ static CGImageRef create_matted_cgimage(
     return out;
 }
 
-static bool save_cgimage_to_url(CGImageRef img, NSURL* url, NSString* formatTag, NSURL* __strong* saved = nullptr, ExportDestination* expected=nullptr,double quality=.95) {
+static NSDictionary* build_export_metadata(NSString* sourcePath, CGImageRef img, BOOL keepMetadata, BOOL stripGPS) {
+    if (!keepMetadata || !sourcePath.length || !img) return nil;
+    NSURL* url = [NSURL fileURLWithPath:sourcePath];
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, nullptr);
+    if (!src) return nil;
+    NSDictionary* rawProps = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, nullptr));
+    CFRelease(src);
+    if (![rawProps isKindOfClass:[NSDictionary class]] || !rawProps.count) return nil;
+
+    NSMutableDictionary* meta = [NSMutableDictionary dictionary];
+    meta[(__bridge NSString*)kCGImagePropertyOrientation] = @1;
+
+    NSString* ver = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.0";
+    NSString* software = [NSString stringWithFormat:@"Koma %@", ver];
+
+    NSDictionary* srcTiff = rawProps[(__bridge NSString*)kCGImagePropertyTIFFDictionary];
+    NSMutableDictionary* tiff = [srcTiff isKindOfClass:[NSDictionary class]] ? [srcTiff mutableCopy] : [NSMutableDictionary dictionary];
+    tiff[(__bridge NSString*)kCGImagePropertyTIFFOrientation] = @1;
+    tiff[(__bridge NSString*)kCGImagePropertyTIFFSoftware] = software;
+    meta[(__bridge NSString*)kCGImagePropertyTIFFDictionary] = tiff;
+
+    NSDictionary* srcExif = rawProps[(__bridge NSString*)kCGImagePropertyExifDictionary];
+    if ([srcExif isKindOfClass:[NSDictionary class]] && srcExif.count) {
+        NSMutableDictionary* exif = [srcExif mutableCopy];
+        exif[(__bridge NSString*)kCGImagePropertyExifPixelXDimension] = @(CGImageGetWidth(img));
+        exif[(__bridge NSString*)kCGImagePropertyExifPixelYDimension] = @(CGImageGetHeight(img));
+        [exif removeObjectForKey:(__bridge NSString*)kCGImagePropertyExifColorSpace];
+        meta[(__bridge NSString*)kCGImagePropertyExifDictionary] = exif;
+    }
+
+    NSDictionary* srcExifAux = rawProps[(__bridge NSString*)kCGImagePropertyExifAuxDictionary];
+    if ([srcExifAux isKindOfClass:[NSDictionary class]] && srcExifAux.count) {
+        meta[(__bridge NSString*)kCGImagePropertyExifAuxDictionary] = [srcExifAux copy];
+    }
+
+    NSDictionary* srcIptc = rawProps[(__bridge NSString*)kCGImagePropertyIPTCDictionary];
+    if ([srcIptc isKindOfClass:[NSDictionary class]] && srcIptc.count) {
+        meta[(__bridge NSString*)kCGImagePropertyIPTCDictionary] = [srcIptc copy];
+    }
+
+    if (!stripGPS) {
+        NSDictionary* srcGps = rawProps[(__bridge NSString*)kCGImagePropertyGPSDictionary];
+        if ([srcGps isKindOfClass:[NSDictionary class]] && srcGps.count) {
+            meta[(__bridge NSString*)kCGImagePropertyGPSDictionary] = [srcGps copy];
+        }
+    }
+    return meta;
+}
+
+static bool save_cgimage_to_url(CGImageRef img, NSURL* url, NSString* formatTag, NSURL* __strong* saved = nullptr, ExportDestination* expected=nullptr, double quality=.95, NSString* sourcePath = nil, BOOL keepMetadata = YES, BOOL stripGPS = YES) {
     CFStringRef uti = (__bridge CFStringRef)UTTypePNG.identifier;
-    NSDictionary* opts = @{};
+    NSMutableDictionary* opts = [NSMutableDictionary dictionary];
+    const bool isHeic = [formatTag isEqualToString:@"heic"];
     if ([formatTag isEqualToString:@"jpg"]) {
         uti = (__bridge CFStringRef)UTTypeJPEG.identifier;
-        opts = @{(__bridge NSString*)kCGImageDestinationLossyCompressionQuality: @(quality)};
+        opts[(__bridge NSString*)kCGImageDestinationLossyCompressionQuality] = @(quality);
+    } else if (isHeic) {
+        uti = (__bridge CFStringRef)UTTypeHEIC.identifier;
+        opts[(__bridge NSString*)kCGImageDestinationLossyCompressionQuality] = @(quality);
     } else if ([formatTag isEqualToString:@"tiff16"]) {
         uti = (__bridge CFStringRef)UTTypeTIFF.identifier;
+    }
+    if (NSDictionary* meta = build_export_metadata(sourcePath, img, keepMetadata, stripGPS)) {
+        [opts addEntriesFromDictionary:meta];
     }
     NSURL* dir=url.URLByDeletingLastPathComponent;
     ExportDestination local(dir);
@@ -827,31 +911,61 @@ static bool save_cgimage_to_url(CGImageRef img, NSURL* url, NSString* formatTag,
     if (fstat(folder,&now)!=0 || !output.matches(now)) {
         close(folder); output.error=ESTALE; return false;
     }
-    NSString* tmp=[@".koma-" stringByAppendingString:NSUUID.UUID.UUIDString];
-    int fd=openat(folder,tmp.fileSystemRepresentation,O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
-    if (fd<0) { output.error=errno; close(folder); return false; }
-    ExportWriter sink{fd};
-    CGDataConsumerCallbacks callbacks{ExportWriter::writeBytes,nullptr};
-    auto consumer=CGDataConsumerCreate(&sink,&callbacks);
-    auto dst=consumer ? CGImageDestinationCreateWithDataConsumer(consumer,uti,1,nullptr) : nullptr;
-    bool complete=false;
-    if (dst) {
-        CGImageDestinationAddImage(dst,img,(__bridge CFDictionaryRef)opts);
-        complete=CGImageDestinationFinalize(dst);
-        CFRelease(dst);
+    auto writeOnce = [&](CGImageRef candidate, int& outErr) -> NSString* {
+        NSString* tmp=[@".koma-" stringByAppendingString:NSUUID.UUID.UUIDString];
+        int fd=openat(folder,tmp.fileSystemRepresentation,O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
+        if (fd<0) { outErr=errno; return nil; }
+        ExportWriter sink{fd};
+        CGDataConsumerCallbacks callbacks{ExportWriter::writeBytes,nullptr};
+        auto consumer=CGDataConsumerCreate(&sink,&callbacks);
+        auto dst=consumer ? CGImageDestinationCreateWithDataConsumer(consumer,uti,1,nullptr) : nullptr;
+        bool complete=false;
+        if (dst) {
+            CGImageDestinationAddImage(dst,candidate,(__bridge CFDictionaryRef)opts);
+            complete=CGImageDestinationFinalize(dst);
+            CFRelease(dst);
+        }
+        if (consumer) CGDataConsumerRelease(consumer);
+        if (!sink.error && fsync(fd)!=0) sink.error=errno;
+        if (close(fd)!=0 && !sink.error) sink.error=errno;
+        outErr=sink.error;
+        if (!complete && !outErr) outErr=EIO;
+        if (!complete || outErr) {
+            unlinkat(folder,tmp.fileSystemRepresentation,0);
+            return nil;
+        }
+        return tmp;
+    };
+
+    int writeErr = 0;
+    size_t encodedBits = isHeic ? (CGImageGetBitsPerComponent(img) == 16 ? 10 : 8) : CGImageGetBitsPerComponent(img);
+    NSString* tmp = writeOnce(img, writeErr);
+    // Graceful fallback to 8-bit HEIC if 10-bit HEVC encoding is unavailable on a given GPU/VM.
+    if (!tmp && isHeic && CGImageGetBitsPerComponent(img) == 16) {
+        size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+        CGColorSpaceRef cs = CGImageGetColorSpace(img);
+        CGContextRef ctx8 = CGBitmapContextCreate(nullptr, w, h, 8, w * 4, cs,
+                                                  kCGBitmapByteOrderDefault | kCGImageAlphaNoneSkipLast);
+        if (ctx8) {
+            CGContextDrawImage(ctx8, CGRectMake(0, 0, w, h), img);
+            CGImageRef img8 = CGBitmapContextCreateImage(ctx8);
+            CGContextRelease(ctx8);
+            if (img8) {
+                writeErr = 0;
+                tmp = writeOnce(img8, writeErr);
+                if (tmp) encodedBits = 8;
+                CGImageRelease(img8);
+            }
+        }
     }
-    if (consumer) CGDataConsumerRelease(consumer);
-    if (!sink.error && fsync(fd)!=0) sink.error=errno;
-    if (close(fd)!=0 && !sink.error) sink.error=errno;
-    output.error=sink.error;
-    if (!complete && !output.error) output.error=EIO;
-    NSURL* actual=output.available(dir) ? publish_export(folder,tmp,url,output.error) : nil;
+    output.error = writeErr;
+    NSURL* actual = (tmp && output.available(dir)) ? publish_export(folder,tmp,url,output.error) : nil;
     if (actual) {
         output.width=CGImageGetWidth(img);
         output.height=CGImageGetHeight(img);
-        output.bitsPerChannel=CGImageGetBitsPerComponent(img);
+        output.bitsPerChannel=encodedBits;
     }
-    if (!actual) unlinkat(folder,tmp.fileSystemRepresentation,0);
+    if (!actual && tmp) unlinkat(folder,tmp.fileSystemRepresentation,0);
     close(folder);
     if (saved) *saved=actual;
     return actual!=nil;
@@ -1078,6 +1192,7 @@ static ChromaFilmAppDelegate* activeController;
     id<MTLTexture> _canvasDisplayTex[2];   // gpuQueue ping-pong double buffer
     uint32_t _canvasDisplayIdx;            // gpuQueue only
     std::string _canvasComparePhotoId;     // gpuQueue only
+    std::string _canvasCompareGeomKey;     // gpuQueue only
     std::string _canvasDisplayPhotoId;     // main queue only
     bool _snapshotMode;
     bool _metalCanvasEligible;             // main queue only
@@ -1107,6 +1222,8 @@ static ChromaFilmAppDelegate* activeController;
     std::mutex _imgMutex;
     NSData* _origJpeg;
     NSData* _frameJpeg;
+    NSData* _variantCompareJpeg;
+    bool _variantCompareActive; // gpuQueue only
     uint64_t _originalVersion; // guarded by _imgMutex
     std::atomic<uint64_t> _frameSeq;
     std::atomic<uint64_t> _latestLoadTicket;
@@ -1134,7 +1251,8 @@ static ChromaFilmAppDelegate* activeController;
         _selectionTicket=0;
         _directForImport=false;
         _decodeQueue = dispatch_queue_create("com.chromafilm.preview.decode", DISPATCH_QUEUE_CONCURRENT);
-        _decodeSem   = dispatch_semaphore_create(2);
+        long decodeSlots = std::clamp<long>(static_cast<long>(NSProcessInfo.processInfo.activeProcessorCount / 2), 2, 4);
+        _decodeSem   = dispatch_semaphore_create(decodeSlots);
         _pressure=0;
         _memoryEvents=dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE,0,
             DISPATCH_MEMORYPRESSURE_NORMAL|DISPATCH_MEMORYPRESSURE_WARN|DISPATCH_MEMORYPRESSURE_CRITICAL,
@@ -1223,42 +1341,73 @@ static ChromaFilmAppDelegate* activeController;
 
 // GPU queue only: copies the current display output into a ping-pong double-buffered
 // private RGBA16Float ExtendedLinearDisplayP3 GPU texture for tear-free presentation.
+// When geometric corrections (crop/rotate/straighten/perspective/distortion) are active,
+// projects the ExtendedLinearDisplayP3 float32 frame so native 16-bit P3 rendering stays active!
 - (void)updateMetalCanvasTextureUseGraded:(int)useGraded photoId:(const std::string&)pid {
     if (_snapshotMode || !self.metalCanvas || !_engine || _prevW == 0 || _prevH == 0 || pid.empty()) return;
     id<MTLDevice> dev = (__bridge id<MTLDevice>)cf_engine_metal_device(_engine);
     if (!dev) return;
 
-    const uint32_t slot = (_canvasDisplayIdx ^ 1u);
-    if (!_canvasDisplayTex[slot] ||
-        _canvasDisplayTex[slot].width != _prevW ||
-        _canvasDisplayTex[slot].height != _prevH) {
-        MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
-                                                                                      width:_prevW
-                                                                                     height:_prevH
-                                                                                  mipmapped:NO];
-        td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        td.storageMode = MTLStorageModePrivate;
-        _canvasDisplayTex[slot] = [dev newTextureWithDescriptor:td];
-        if (!_canvasDisplayTex[slot]) return;
-    }
-
     const CFSoftProofMode proof = (_renderVersion >= 8) ? self.softProofMode : CF_SOFT_PROOF_NONE;
-    if (cf_engine_copy_output_texture(_engine, useGraded, CF_COLOR_SPACE_EXTENDED_LINEAR_P3, proof,
-                                      (__bridge void*)_canvasDisplayTex[slot], nullptr) != 0) {
-        return;
-    }
-    _canvasDisplayIdx = slot;
+    KomaPhoto::Plane plane(_prevW, _prevH, _lastFrameOpt.corrections);
+    const bool identityPlane = plane.identity();
 
-    std::shared_ptr<std::vector<float>> compareBuf;
-    uint32_t cmpW = _prevW, cmpH = _prevH;
-    if (_canvasComparePhotoId != pid && _activePreview && !_activePreview->linearRgba.empty()) {
+    id<MTLTexture> tex = nil;
+    std::shared_ptr<float> projDisplay;
+    uint32_t dispW = _prevW, dispH = _prevH;
+
+    if (identityPlane) {
+        const uint32_t slot = (_canvasDisplayIdx ^ 1u);
+        if (!_canvasDisplayTex[slot] ||
+            _canvasDisplayTex[slot].width != _prevW ||
+            _canvasDisplayTex[slot].height != _prevH) {
+            MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                                          width:_prevW
+                                                                                         height:_prevH
+                                                                                      mipmapped:NO];
+            td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            td.storageMode = MTLStorageModePrivate;
+            _canvasDisplayTex[slot] = [dev newTextureWithDescriptor:td];
+            if (!_canvasDisplayTex[slot]) return;
+        }
+        if (cf_engine_copy_output_texture(_engine, useGraded, CF_COLOR_SPACE_EXTENDED_LINEAR_P3, proof,
+                                          (__bridge void*)_canvasDisplayTex[slot], nullptr) != 0) {
+            return;
+        }
+        _canvasDisplayIdx = slot;
+        tex = _canvasDisplayTex[slot];
+    } else {
+        std::vector<float> rawDisplay(static_cast<size_t>(_prevW) * _prevH * 4);
+        if (cf_engine_output_transform(_engine, useGraded, CF_COLOR_SPACE_EXTENDED_LINEAR_P3, proof,
+                                       rawDisplay.data(), nullptr) != 0) {
+            return;
+        }
+        float* mapped = KomaPhoto::project_extended(rawDisplay.data(), plane);
+        if (!mapped) return;
+        projDisplay = std::shared_ptr<float>(mapped, free);
+        dispW = static_cast<uint32_t>(plane.width);
+        dispH = static_cast<uint32_t>(plane.height);
+    }
+
+    char gbuf[256];
+    std::snprintf(gbuf, sizeof(gbuf), "%d:%d:%d:%.5f:%.5f:%.5f:%.5f:%.5f:%.5f:%.5f:%.5f:%.5f:%.5f",
+                  plane.width, plane.height, plane.turns, plane.left, plane.top, plane.wide, plane.high,
+                  plane.scale, plane.co, plane.si, plane.kx, plane.ky, plane.lens);
+    std::string geomKey(gbuf);
+
+    std::shared_ptr<float> compareBuf;
+    uint32_t cmpW = dispW, cmpH = dispH;
+    if (!_variantCompareActive &&
+        (_canvasComparePhotoId != pid || _canvasCompareGeomKey != geomKey) &&
+        _activePreview && !_activePreview->linearRgba.empty()) {
         _canvasComparePhotoId = pid;
-        size_t n = static_cast<size_t>(cmpW) * cmpH;
-        compareBuf = std::make_shared<std::vector<float>>(n * 4);
+        _canvasCompareGeomKey = geomKey;
+        size_t n = static_cast<size_t>(_prevW) * _prevH;
+        std::vector<float> rawCompare(n * 4);
         const float* lin = _activePreview->linearRgba.data();
         const int isRaw = _activePreview->isRaw;
         const float gain = isRaw ? std::exp2(std::clamp(_activePreview->meteredEv(_renderVersion == 1) * 0.65f, 0.0f, 1.6f)) : 1.0f;
-        float* dst = compareBuf->data();
+        float* dst = rawCompare.data();
         for (size_t i = 0; i < n; ++i) {
             float pr = 0.0f, pg = 0.0f, pb = 0.0f;
             extended_srgb_to_linear_p3_fit(lin[i * 4 + 0], lin[i * 4 + 1], lin[i * 4 + 2],
@@ -1268,17 +1417,32 @@ static ChromaFilmAppDelegate* activeController;
             dst[i * 4 + 2] = pb;
             dst[i * 4 + 3] = 1.0f;
         }
+        if (identityPlane) {
+            float* copy = static_cast<float*>(malloc(rawCompare.size() * sizeof(float)));
+            if (copy) {
+                memcpy(copy, rawCompare.data(), rawCompare.size() * sizeof(float));
+                compareBuf = std::shared_ptr<float>(copy, free);
+            }
+        } else {
+            float* mappedCmp = KomaPhoto::project_extended(rawCompare.data(), plane);
+            if (mappedCmp) {
+                compareBuf = std::shared_ptr<float>(mappedCmp, free);
+            }
+        }
     }
 
-    id<MTLTexture> tex = _canvasDisplayTex[slot];
     std::string pidCopy = pid;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.metalCanvas) return;
         self.metalCanvas.inputColorSpace = KomaCanvasInputExtendedLinearP3;
         self.metalCanvas.inputIsLinear = YES;
-        self.metalCanvas.displayTexture = tex;
+        if (tex) {
+            self.metalCanvas.displayTexture = tex;
+        } else if (projDisplay) {
+            [self.metalCanvas uploadRGBAFloat32Buffer:projDisplay.get() width:dispW height:dispH isCompare:NO];
+        }
         if (compareBuf) {
-            [self.metalCanvas uploadRGBAFloat32Buffer:compareBuf->data() width:cmpW height:cmpH isCompare:YES];
+            [self.metalCanvas uploadRGBAFloat32Buffer:compareBuf.get() width:cmpW height:cmpH isCompare:YES];
         }
         self->_canvasDisplayPhotoId = pidCopy;
         [self applyMetalCanvasPresentation];
@@ -1322,72 +1486,108 @@ static ChromaFilmAppDelegate* activeController;
     [self evalJS:js];
 }
 
+- (NSString*)activeLanguage {
+    const char* env = getenv("KOMA_LANG");
+    if (env && *env) return strncasecmp(env, "en", 2) == 0 ? @"en" : @"zh";
+    NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:@"koma.lang"];
+    return [saved isEqualToString:@"en"] ? @"en" : @"zh";
+}
+
+- (void)applyLanguage:(NSString*)lang notifyWeb:(BOOL)notifyWeb {
+    NSString* normalized = [lang isEqualToString:@"en"] ? @"en" : @"zh";
+    [NSUserDefaults.standardUserDefaults setObject:normalized forKey:@"koma.lang"];
+    [self buildMainMenu];
+    if (self.editorMenu) {
+        self.editorMenu.state = self.editorListener ? NSControlStateValueOn :
+            ([self editorControlGranted] ? NSControlStateValueMixed : NSControlStateValueOff);
+    }
+    if (notifyWeb) {
+        [self callJS:@"onLanguageChanged" withDict:@{@"lang": normalized}];
+    }
+}
+
+- (void)menuSetLanguageZh:(id)sender { [self applyLanguage:@"zh" notifyWeb:YES]; }
+- (void)menuSetLanguageEn:(id)sender { [self applyLanguage:@"en" notifyWeb:YES]; }
+
 - (void)buildMainMenu {
+    const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
     NSMenu* mainMenu = [NSMenu new];
 
     NSMenuItem* appItem = [NSMenuItem new];
     [mainMenu addItem:appItem];
     NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Koma"];
-    [appMenu addItemWithTitle:@"关于 Koma" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [appMenu addItemWithTitle:(en ? @"About Koma" : @"关于 Koma") action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
     [appMenu addItem:NSMenuItem.separatorItem];
-    [appMenu addItemWithTitle:@"退出 Koma" action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:(en ? @"Quit Koma" : @"退出 Koma") action:@selector(terminate:) keyEquivalent:@"q"];
     appItem.submenu = appMenu;
 
     NSMenuItem* fileItem = [NSMenuItem new];
     [mainMenu addItem:fileItem];
-    NSMenu* fileMenu = [[NSMenu alloc] initWithTitle:@"文件"];
-    NSMenuItem* importItem = [[NSMenuItem alloc] initWithTitle:@"批量导入照片或文件夹…" action:@selector(menuImportFiles:) keyEquivalent:@"i"];
+    NSMenu* fileMenu = [[NSMenu alloc] initWithTitle:(en ? @"File" : @"文件")];
+    NSMenuItem* importItem = [[NSMenuItem alloc] initWithTitle:(en ? @"Import Photos or Folders…" : @"批量导入照片或文件夹…") action:@selector(menuImportFiles:) keyEquivalent:@"i"];
     importItem.target = self;
     [fileMenu addItem:importItem];
-    NSMenuItem* openItem = [[NSMenuItem alloc] initWithTitle:@"打开照片…" action:@selector(menuImportFiles:) keyEquivalent:@"o"];
+    NSMenuItem* openItem = [[NSMenuItem alloc] initWithTitle:(en ? @"Open Photo…" : @"打开照片…") action:@selector(menuImportFiles:) keyEquivalent:@"o"];
     openItem.target = self;
     [fileMenu addItem:openItem];
-    [fileMenu addItemWithTitle:@"从旧图库创建副本…" action:@selector(menuMigrate:) keyEquivalent:@""].target=self;
-    [fileMenu addItemWithTitle:@"导入旧版预设…" action:@selector(menuImportPresets:) keyEquivalent:@""].target=self;
-    [fileMenu addItemWithTitle:@"立即备份图库记录" action:@selector(menuBackup:) keyEquivalent:@""].target=self;
-    [fileMenu addItemWithTitle:@"从备份恢复图库…" action:@selector(menuRestore:) keyEquivalent:@""].target=self;
-    [fileMenu addItemWithTitle:@"切换图库…" action:@selector(menuCatalogs:) keyEquivalent:@""].target=self;
-    [fileMenu addItemWithTitle:@"刷新原片状态" action:@selector(refreshCatalog:) keyEquivalent:@"r"].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Import Legacy Catalog…" : @"从旧图库创建副本…") action:@selector(menuMigrate:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Mount Lightroom / Capture One Catalog…" : @"挂载 Lightroom / Capture One 目录…") action:@selector(menuMountExternalCatalog:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Import Legacy Presets…" : @"导入旧版预设…") action:@selector(menuImportPresets:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Back Up Catalog Now" : @"立即备份图库记录") action:@selector(menuBackup:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Restore Catalog from Backup…" : @"从备份恢复图库…") action:@selector(menuRestore:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Switch Catalog…" : @"切换图库…") action:@selector(menuCatalogs:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Refresh File Status" : @"刷新原片状态") action:@selector(refreshCatalog:) keyEquivalent:@"r"].target=self;
     [fileMenu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem* expItem = [[NSMenuItem alloc] initWithTitle:@"导出当前成片…" action:@selector(menuExportFile:) keyEquivalent:@"e"];
+    NSMenuItem* expItem = [[NSMenuItem alloc] initWithTitle:(en ? @"Export Current Photo…" : @"导出当前成片…") action:@selector(menuExportFile:) keyEquivalent:@"e"];
     expItem.target = self;
     [fileMenu addItem:expItem];
     [fileMenu addItem:[NSMenuItem separatorItem]];
-    [fileMenu addItemWithTitle:@"复制 Agent 连接配置…" action:@selector(menuAgentConfig:) keyEquivalent:@""].target=self;
-    self.editorMenu=[fileMenu addItemWithTitle:@"允许 Agent 控制编辑窗口" action:@selector(menuEditorControl:) keyEquivalent:@""];
+    [fileMenu addItemWithTitle:(en ? @"Copy Agent MCP Config…" : @"复制 Agent 连接配置…") action:@selector(menuAgentConfig:) keyEquivalent:@""].target=self;
+    self.editorMenu=[fileMenu addItemWithTitle:(en ? @"Allow Agent to Control Editor Window" : @"允许 Agent 控制编辑窗口") action:@selector(menuEditorControl:) keyEquivalent:@""];
     self.editorMenu.target=self;
     fileItem.submenu = fileMenu;
 
     NSMenuItem* editItem = [NSMenuItem new];
     [mainMenu addItem:editItem];
-    NSMenu* editMenu = [[NSMenu alloc] initWithTitle:@"编辑"];
-    [editMenu addItemWithTitle:@"撤销" action:@selector(menuUndoEdit:) keyEquivalent:@"z"].target = self;
-    NSMenuItem* redo = [editMenu addItemWithTitle:@"重做" action:@selector(menuRedoEdit:) keyEquivalent:@"z"];
+    NSMenu* editMenu = [[NSMenu alloc] initWithTitle:(en ? @"Edit" : @"编辑")];
+    [editMenu addItemWithTitle:(en ? @"Undo" : @"撤销") action:@selector(menuUndoEdit:) keyEquivalent:@"z"].target = self;
+    NSMenuItem* redo = [editMenu addItemWithTitle:(en ? @"Redo" : @"重做") action:@selector(menuRedoEdit:) keyEquivalent:@"z"];
     redo.target = self;
     redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [editMenu addItem:[NSMenuItem separatorItem]];
-    [editMenu addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
-    [editMenu addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
-    [editMenu addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
-    [editMenu addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [editMenu addItemWithTitle:(en ? @"Cut" : @"剪切") action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:(en ? @"Copy" : @"复制") action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:(en ? @"Paste" : @"粘贴") action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:(en ? @"Select All" : @"全选") action:@selector(selectAll:) keyEquivalent:@"a"];
     editItem.submenu = editMenu;
 
     NSMenuItem* viewItem = [NSMenuItem new];
     [mainMenu addItem:viewItem];
-    NSMenu* viewMenu = [[NSMenu alloc] initWithTitle:@"视图"];
-    NSMenuItem* libItem = [[NSMenuItem alloc] initWithTitle:@"切换图库目录" action:@selector(menuToggleLibrary:) keyEquivalent:@"l"];
+    NSMenu* viewMenu = [[NSMenu alloc] initWithTitle:(en ? @"View" : @"视图")];
+    NSMenuItem* libItem = [[NSMenuItem alloc] initWithTitle:(en ? @"Toggle Library Sidebar" : @"切换图库目录") action:@selector(menuToggleLibrary:) keyEquivalent:@"l"];
     libItem.target = self;
     [viewMenu addItem:libItem];
-    NSMenuItem* gridItem = [[NSMenuItem alloc] initWithTitle:@"切换图库网格" action:@selector(menuToggleGrid:) keyEquivalent:@"g"];
+    NSMenuItem* gridItem = [[NSMenuItem alloc] initWithTitle:(en ? @"Toggle Grid View" : @"切换图库网格") action:@selector(menuToggleGrid:) keyEquivalent:@"g"];
     gridItem.target = self;
     [viewMenu addItem:gridItem];
+    [viewMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* langItem = [[NSMenuItem alloc] initWithTitle:(en ? @"Language / 语言" : @"语言 / Language") action:nil keyEquivalent:@""];
+    NSMenu* langMenu = [[NSMenu alloc] initWithTitle:@"Language"];
+    NSMenuItem* zhItem = [langMenu addItemWithTitle:@"简体中文" action:@selector(menuSetLanguageZh:) keyEquivalent:@""];
+    zhItem.target = self;
+    zhItem.state = en ? NSControlStateValueOff : NSControlStateValueOn;
+    NSMenuItem* enItem = [langMenu addItemWithTitle:@"English" action:@selector(menuSetLanguageEn:) keyEquivalent:@""];
+    enItem.target = self;
+    enItem.state = en ? NSControlStateValueOn : NSControlStateValueOff;
+    langItem.submenu = langMenu;
+    [viewMenu addItem:langItem];
     viewItem.submenu = viewMenu;
 
     NSMenuItem* winItem = [NSMenuItem new];
     [mainMenu addItem:winItem];
-    NSMenu* winMenu = [[NSMenu alloc] initWithTitle:@"窗口"];
-    [winMenu addItemWithTitle:@"最小化" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
-    [winMenu addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
+    NSMenu* winMenu = [[NSMenu alloc] initWithTitle:(en ? @"Window" : @"窗口")];
+    [winMenu addItemWithTitle:(en ? @"Minimize" : @"最小化") action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [winMenu addItemWithTitle:(en ? @"Close Window" : @"关闭窗口") action:@selector(performClose:) keyEquivalent:@"w"];
     winItem.submenu = winMenu;
 
     [NSApp setMainMenu:mainMenu];
@@ -1403,34 +1603,39 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
 }
 
 - (void)menuAgentConfig:(id)sender {
-    auto choose=[](NSString* message, BOOL create) -> NSURL* {
+    const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
+    auto choose=[en](NSString* message, BOOL create) -> NSURL* {
         NSOpenPanel* panel=NSOpenPanel.openPanel;
         panel.canChooseFiles=NO;
         panel.canChooseDirectories=YES;
         panel.canCreateDirectories=create;
         panel.message=message;
-        panel.prompt=@"选择";
+        panel.prompt=en ? @"Choose" : @"选择";
         return [panel runModal]==NSModalResponseOK ? panel.URL : nil;
     };
-    NSURL* source=choose(@"选择允许 Agent 列出和处理照片的文件夹。建议使用单独的工作目录。",NO);
+    NSURL* source=choose(en ? @"Choose the input folder that the Agent may read. A dedicated working folder is recommended."
+                            : @"选择允许 Agent 列出和处理照片的文件夹。建议使用单独的工作目录。",NO);
     if (!source) return;
-    NSURL* output=choose(@"选择保存预览和成片的文件夹。重名时会保留已有文件。",YES);
+    NSURL* output=choose(en ? @"Choose the output folder for previews and exports. Existing files are never overwritten."
+                            : @"选择保存预览和成片的文件夹。重名时会保留已有文件。",YES);
     if (!output) return;
     NSAlert* alert=[NSAlert new];
-    alert.messageText=@"复制 Koma 的 MCP 配置";
-    alert.informativeText=[NSString stringWithFormat:
-        @"读取照片　%@\n保存结果　%@\n\n配置生效后，Agent 可获取文件名和调色统计。若允许返回预览图，所用 Agent 可能将图片发送给云端模型。\n\n开启窗口控制后，本机同账户程序还可切换图库列表中的照片、修改并保存编辑、预览和导出，不限于输入目录。切换图库和重启后仍允许，可从文件菜单撤销。",source.path,output.path];
-    NSButton* images=[NSButton checkboxWithTitle:@"允许向 Agent 返回 JPEG 预览图和局部取色" target:nil action:nil];
+    alert.messageText=en ? @"Copy Koma MCP Configuration" : @"复制 Koma 的 MCP 配置";
+    alert.informativeText=en
+        ? [NSString stringWithFormat:@"Input Folder: %@\nOutput Folder: %@\n\nOnce configured, the Agent can inspect quantitative curves/gamut diagnostics and render previews. If inline visual proofs are enabled, your Agent may send preview JPEGs to its vision model for Dual-Track Inspection.\n\nEnabling Editor Window Control allows local tools under your macOS account to switch library photos, edit, cull, manage variants/albums, and export. Revoke anytime from the File menu.",source.path,output.path]
+        : [NSString stringWithFormat:@"读取照片　%@\n保存结果　%@\n\n配置生效后，Agent 可获取文件名和曲线/色域定量诊断。若允许返回实时视觉预览图，Agent 可启用「数据 + 实图」双路并行诊断（所用 Agent 可能将预览图发送给云端多模态模型）。\n\n开启窗口控制后，本机同账户程序还可切换图库列表中的照片、修改并保存编辑、选片打星、管理副本和批量导出。切换图库和重启后仍允许，可从文件菜单撤销。",source.path,output.path];
+    NSButton* images=[NSButton checkboxWithTitle:(en ? @"Enable Dual-Track visual proofs (inline JPEGs & color samples)" : @"允许向 Agent 返回实时视觉预览图和局部取色（双路诊断）") target:nil action:nil];
+    images.state=NSControlStateValueOn;
     [images sizeToFit];
-    NSButton* live=[NSButton checkboxWithTitle:@"允许 Agent 控制编辑窗口并记住授权" target:nil action:nil];
+    NSButton* live=[NSButton checkboxWithTitle:(en ? @"Allow Agent to control editor window (remember approval)" : @"允许 Agent 控制编辑窗口并记住授权") target:nil action:nil];
     live.state=[self editorControlGranted] ? NSControlStateValueOn : NSControlStateValueOff;
     NSStackView* options=[NSStackView stackViewWithViews:@[images,live]];
     options.orientation=NSUserInterfaceLayoutOrientationVertical;
     options.alignment=NSLayoutAttributeLeading;
     [options setFrameSize:options.fittingSize];
     alert.accessoryView=options;
-    [alert addButtonWithTitle:@"复制配置"];
-    [alert addButtonWithTitle:@"取消"];
+    [alert addButtonWithTitle:(en ? @"Copy Config" : @"复制配置")];
+    [alert addButtonWithTitle:(en ? @"Cancel" : @"取消")];
     if ([alert runModal]!=NSAlertFirstButtonReturn) return;
     BOOL editor=live.state==NSControlStateValueOn;
     if (![self rememberEditorControl:editor]) return;
@@ -1438,12 +1643,14 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
     NSPasteboard* board=NSPasteboard.generalPasteboard;
     [board clearContents];
     BOOL ok=[board setString:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] forType:NSPasteboardTypeString];
-    [self callJS:@"onToast" withDict:@{@"message":ok ? @"已复制。请合并到 Agent 的 MCP 配置中。" : @"无法写入剪贴板"}];
+    [self callJS:@"onToast" withDict:@{@"message":ok ? (en ? @"Copied. Merge into your Agent's MCP config." : @"已复制。请合并到 Agent 的 MCP 配置中。")
+                                                     : (en ? @"Failed to write to clipboard" : @"无法写入剪贴板")}];
 }
 
 - (void)libraryError:(NSString*)reason {
+    const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
     NSAlert* alert=[NSAlert new];
-    alert.messageText=@"图库操作未完成";
+    alert.messageText=en ? @"Catalog Operation Failed" : @"图库操作未完成";
     alert.informativeText=reason;
     [alert beginSheetModalForWindow:self.window completionHandler:nil];
 }
@@ -1454,7 +1661,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
 }
 
 - (NSString*)catalogTitle:(NSString*)key {
-    if ([key isEqual:@"main"]) return @"主图库";
+    if ([key isEqual:@"main"]) return [[self activeLanguage] isEqualToString:@"en"] ? @"Main Catalog" : @"主图库";
     return [NSString stringWithContentsOfFile:[[self catalogPath:key] stringByAppendingPathComponent:@"title.txt"]
         encoding:NSUTF8StringEncoding error:nil] ?: key;
 }
@@ -1754,6 +1961,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
 
 - (void)refreshCatalog:(id)sender { [self pushLibraryRefresh]; }
 - (void)menuImportFiles:(id)sender { [self presentImportDialog]; }
+- (void)menuMountExternalCatalog:(id)sender { [self presentExternalCatalogDialog]; }
 - (void)menuExportFile:(id)sender { [self evalJS:@"document.getElementById('btn-export')?.click();"]; }
 - (void)menuToggleLibrary:(id)sender { [self evalJS:@"window.ChromaUI && window.ChromaUI.toggleLibrary();"]; }
 - (void)menuUndoEdit:(id)sender { [self evalJS:@"window.ChromaUI?.historyStep(-1)"]; }
@@ -2075,6 +2283,10 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
         } else if ([rel isEqualToString:@"__original"]) {
             std::lock_guard<std::mutex> lk(_imgMutex);
             data = _origJpeg;
+            mime = @"image/jpeg";
+        } else if ([rel isEqualToString:@"__variant_compare"]) {
+            std::lock_guard<std::mutex> lk(_imgMutex);
+            data = _variantCompareJpeg ?: _origJpeg;
             mime = @"image/jpeg";
         } else if ([rel isEqualToString:@"__manifest"]) {
             NSString* mpath = [self.resourceRoot stringByAppendingPathComponent:@"recipes/v1/manifest.json"];
@@ -2424,14 +2636,15 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
     if (!KomaPhoto::valid(c)) return false;
     std::unique_ptr<float,decltype(&free)> corrected(nullptr,&free);
     auto dev=_lastDevOpt;
-    const bool useInput = _isRaw && !direct && dev.adjustRaw(_activePreview->highlightTrim);
+    const bool useInput = _isRaw && ((!direct && dev.adjustRaw(_activePreview->highlightTrim)) ||
+                                     (direct && (dev.hasRawWb() || dev.rawHighlightMode != 0)));
     if (useInput || KomaPhoto::hasCorrections(c)) {
         const size_t bytes=size_t(_prevW)*_prevH*4*sizeof(float);
         corrected.reset(static_cast<float*>(malloc(bytes)));
         if (!corrected) return false;
         memcpy(corrected.get(),pixels,bytes);
         pixels=corrected.get();
-        if (useInput) dev.applyRaw(pixels,size_t(_prevW)*_prevH,_activePreview->highlightTrim);
+        if (useInput) dev.applyRaw(pixels,size_t(_prevW)*_prevH,_activePreview->highlightTrim,!direct);
         if (!KomaPhoto::correct(pixels,_prevW,_prevH,c)) return false;
     }
     if (direct) {
@@ -2593,6 +2806,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
                 self->_currentSourceSize=CGSizeMake([row[@"width"] intValue],[row[@"height"] intValue]);
                 self->_currentSourceMetadata=metadata;
             });
+            NSArray* variantsList = [self.library variantsForPhotoId:photoId] ?: @[];
             // Notify JS immediately with skipAutoDevelop=YES (native renders directly, zero extra round-trip!)
             [self callJS:@"onPhotoLoaded" withDict:@{
                 @"photoId": photoId ?: @"",
@@ -2614,6 +2828,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
                 @"favorite": row[@"favorite"] ?: @NO,
                 @"savedEdit": parsedEditObj,
                 @"effectiveEdit": effectiveEdit,
+                @"variants": variantsList,
                 @"skipAutoDevelop": @YES,
             }];
 
@@ -2633,6 +2848,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
                 // Update active GPU state asynchronously (and pre-warm GPU cache only if user stays on this photo)
                 dispatch_async(_gpuQueue, ^{
                     if (loadTicket != _latestLoadTicket.load()) return;
+                    _variantCompareActive = false;
                     _activePreview = entry;
                     _prevW = entry->width;
                     _prevH = entry->height;
@@ -2667,6 +2883,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
             uint64_t devTicket = ++_latestDevTicket;
             dispatch_async(_gpuQueue, ^{
                 if (loadTicket != _latestLoadTicket.load() || devTicket != _latestDevTicket.load() || !_engine) return;
+                _variantCompareActive = false;
                 _activePreview = entry;
                 _prevW = entry->width;
                 _prevH = entry->height;
@@ -2770,6 +2987,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
             if ([mobj isKindOfClass:[NSDictionary class]]) info[@"manifest"] = mobj;
         }
         info[@"catalogTitle"]=[self catalogTitle:self.catalogKey];
+        info[@"lang"]=[self activeLanguage];
         info[@"openColor"]=@([[NSBundle.mainBundle objectForInfoDictionaryKey:@"KomaLibraryName"] hasPrefix:@"Koma Color"]);
         info[@"gradePresets"]=read_grade_presets(self.catalogRoot) ?: NSNull.null;
         info[@"mountPresets"] = [NSUserDefaults.standardUserDefaults arrayForKey:@"mountPresets"] ?: @[];
@@ -2787,6 +3005,12 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
         } else {
             [self pushLibraryRefresh];
         }
+        return;
+    }
+
+    if ([action isEqualToString:@"setLanguage"]) {
+        NSString* lang = [body[@"lang"] isKindOfClass:NSString.class] ? body[@"lang"] : @"zh";
+        [self applyLanguage:lang notifyWeb:NO];
         return;
     }
 
@@ -2839,6 +3063,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
 
     if ([action isEqualToString:@"saveEdit"]) {
         NSString* pid = body[@"photoId"] ?: self.currentPhotoId;
+        NSString* vid = [body[@"variantId"] isKindOfClass:[NSString class]] ? body[@"variantId"] : nil;
         NSDictionary* editObj = body[@"edit"];
         if (pid.length > 0 && [editObj isKindOfClass:[NSDictionary class]]) {
             NSData* jd = [NSJSONSerialization dataWithJSONObject:editObj options:0 error:nil];
@@ -2848,11 +3073,204 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
                 dispatch_async(_libQueue, ^{
                     if ([self.library saveEditJSON:jstr forPhotoId:pid]) [_pendingWrites removeObjectForKey:pid];
                     else _pendingWrites[pid]=jstr;
+                    if (vid.length > 0) [self.library saveVariantEditJSON:jstr forVariantId:vid];
                     _saveFailed=(_pendingWrites.count!=0);
                     if (_saveFailed) [self callJS:@"onError" withDict:@{@"message":@"未能保存编辑，请检查图库位置和可用空间。"}];
                 });
             }
         }
+        return;
+    }
+
+    if ([action isEqualToString:@"createVariant"]) {
+        NSString* pid = [body[@"photoId"] isKindOfClass:[NSString class]] ? body[@"photoId"] : self.currentPhotoId;
+        NSString* name = [body[@"name"] isKindOfClass:[NSString class]] ? body[@"name"] : @"虚拟副本";
+        NSDictionary* currentEdit = [body[@"currentEdit"] isKindOfClass:[NSDictionary class]] ? body[@"currentEdit"] : nil;
+        NSDictionary* newEdit = [body[@"edit"] isKindOfClass:[NSDictionary class]] ? body[@"edit"] : currentEdit;
+        if (!pid.length || !newEdit || !valid_catalog_edit(newEdit)) return;
+        dispatch_async(_libQueue, ^{
+            NSArray* existing = [self.library variantsForPhotoId:pid];
+            if (existing.count == 0 && currentEdit && valid_catalog_edit(currentEdit)) {
+                NSData* cjd = [NSJSONSerialization dataWithJSONObject:currentEdit options:0 error:nil];
+                NSString* cjstr = cjd ? [[NSString alloc] initWithData:cjd encoding:NSUTF8StringEncoding] : @"{}";
+                NSString* primaryName = [body[@"primaryName"] isKindOfClass:[NSString class]] ? body[@"primaryName"] : @"主方案";
+                [self.library createVariantForPhotoId:pid name:primaryName editJSON:cjstr];
+            }
+            NSData* njd = [NSJSONSerialization dataWithJSONObject:newEdit options:0 error:nil];
+            NSString* njstr = njd ? [[NSString alloc] initWithData:njd encoding:NSUTF8StringEncoding] : @"{}";
+            NSDictionary* created = [self.library createVariantForPhotoId:pid name:name editJSON:njstr];
+            if (created) {
+                [self.library saveEditJSON:njstr forPhotoId:pid];
+            }
+            NSArray* updated = [self.library variantsForPhotoId:pid] ?: @[];
+            [self callJS:@"onVariantsUpdated" withDict:@{
+                @"photoId": pid,
+                @"variants": updated,
+                @"activeVariantId": created[@"id"] ?: @"",
+            }];
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"renameVariant"]) {
+        NSString* pid = [body[@"photoId"] isKindOfClass:[NSString class]] ? body[@"photoId"] : self.currentPhotoId;
+        NSString* vid = [body[@"variantId"] isKindOfClass:[NSString class]] ? body[@"variantId"] : nil;
+        NSString* name = [body[@"name"] isKindOfClass:[NSString class]] ? body[@"name"] : nil;
+        if (!pid.length || !vid.length || !name.length) return;
+        dispatch_async(_libQueue, ^{
+            [self.library renameVariantId:vid toName:name];
+            NSArray* updated = [self.library variantsForPhotoId:pid] ?: @[];
+            [self callJS:@"onVariantsUpdated" withDict:@{@"photoId": pid, @"variants": updated}];
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"deleteVariant"]) {
+        NSString* pid = [body[@"photoId"] isKindOfClass:[NSString class]] ? body[@"photoId"] : self.currentPhotoId;
+        NSString* vid = [body[@"variantId"] isKindOfClass:[NSString class]] ? body[@"variantId"] : nil;
+        if (!pid.length || !vid.length) return;
+        dispatch_async(_libQueue, ^{
+            [self.library deleteVariantId:vid];
+            NSArray* updated = [self.library variantsForPhotoId:pid] ?: @[];
+            [self callJS:@"onVariantsUpdated" withDict:@{
+                @"photoId": pid,
+                @"variants": updated,
+                @"deletedId": vid,
+            }];
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"compareVariant"]) {
+        NSString* pid = [body[@"photoId"] isKindOfClass:[NSString class]] ? body[@"photoId"] : self.currentPhotoId;
+        NSString* vid = [body[@"variantId"] isKindOfClass:[NSString class]] ? body[@"variantId"] : @"";
+        NSString* label = [body[@"label"] isKindOfClass:[NSString class]] ? body[@"label"] : @"对照方案";
+        NSDictionary* vedit = [body[@"edit"] isKindOfClass:[NSDictionary class]] ? body[@"edit"] : nil;
+        if (!pid.length || !vedit || !valid_catalog_edit(vedit)) return;
+        dispatch_async(_gpuQueue, ^{
+            if (!_activePreview || !_engine || _activePreview->photoId != pid.UTF8String) return;
+            const int vver = render_version(vedit);
+            const bool vJpegOff = jpeg_disabled(vedit);
+            std::string vrid = profile_for_edit(vedit);
+            const bool vDirect = (vrid == originalProfile);
+            KomaDevelopOptions vdev = develop_options(vedit, _activePreview->meteredEv(vver == 1));
+            CFDarkroomOptions vdark = darkroom_options(vedit);
+            KomaGradeOptions vgrade{};
+            parse_grading_options([vedit[@"grading"] isKindOfClass:[NSDictionary class]] ? vedit[@"grading"] : nil, &vgrade);
+            CFFilmFrameOptions vframe{};
+            cf_parse_film_frame_options(vedit, _currentCapturedAt, pid, &vframe, _currentMetadata);
+            vframe.recipe_id = frame_stock_id(vrid);
+            vframe.format_width_mm = vdev.format_width_mm;
+
+            // Render target variant into preview float buffers without mutating active edit state
+            cf_engine_set_source(_engine, vver, (vDirect || vJpegOff) ? 0.f : _activePreview->jpegStrength);
+            auto pixels = _activePreview->linearRgba.data();
+            std::unique_ptr<float,decltype(&free)> corrected(nullptr,&free);
+            const bool useInput = _isRaw && !vDirect && vdev.adjustRaw(_activePreview->highlightTrim);
+            if (useInput || KomaPhoto::hasCorrections(vframe.corrections)) {
+                const size_t bytes = size_t(_prevW) * _prevH * 4 * sizeof(float);
+                corrected.reset(static_cast<float*>(malloc(bytes)));
+                if (!corrected) return;
+                memcpy(corrected.get(), pixels, bytes);
+                pixels = corrected.get();
+                if (useInput) vdev.applyRaw(pixels, size_t(_prevW) * _prevH, _activePreview->highlightTrim);
+                if (!KomaPhoto::correct(pixels, _prevW, _prevH, vframe.corrections)) return;
+            }
+            bool renderOk = false;
+            if (vDirect) {
+                renderOk = (cf_engine_prepare_original(_engine, pixels, _prevW, _prevH, _isRaw, vdev.base_exposure_ev, nullptr) == 0);
+            } else {
+                if (_loadedRecipeId != vrid) {
+                    char err[256]{};
+                    if (cf_engine_load_recipe(_engine, vrid.c_str(), err, sizeof(err)) != 0) return;
+                    _loadedRecipeId = vrid;
+                }
+                renderOk = (cf_engine_develop_negative(_engine, pixels, _prevW, _prevH, &vdev, nullptr) == 0) &&
+                           (cf_engine_output_darkroom(_engine, &vdark, nullptr, nullptr, nullptr) == 0);
+            }
+            // Engine cache now holds the compare variant; clear active GPU markers so next active render re-binds cleanly.
+            _gpuNegativePhotoId.clear();
+            _gpuDarkroomPhotoId.clear();
+            if (!renderOk) return;
+
+            std::vector<float> outDisplay(size_t(_prevW) * _prevH * 4);
+            CFHistogramData dummyHist{};
+            const CFSoftProofMode proof = (vver >= 8) ? self.softProofMode : CF_SOFT_PROOF_NONE;
+            if (render_grade_to_display(_engine, vver, &vgrade, proof, outDisplay.data(), &dummyHist, nullptr) != 0) return;
+
+#ifdef KOMA_USE_METAL_CANVAS
+            std::shared_ptr<float> cmpLinP3;
+            uint32_t cmpW = _prevW, cmpH = _prevH;
+            if (!_snapshotMode && self.metalCanvas) {
+                std::vector<float> rawP3(size_t(_prevW) * _prevH * 4);
+                if (cf_engine_output_transform(_engine, vgrade.enabled ? 1 : 0, CF_COLOR_SPACE_EXTENDED_LINEAR_P3, proof, rawP3.data(), nullptr) == 0) {
+                    KomaPhoto::Plane vplane(_prevW, _prevH, vframe.corrections);
+                    if (vplane.identity()) {
+                        float* copy = static_cast<float*>(malloc(rawP3.size() * sizeof(float)));
+                        if (copy) {
+                            memcpy(copy, rawP3.data(), rawP3.size() * sizeof(float));
+                            cmpLinP3 = std::shared_ptr<float>(copy, free);
+                        }
+                    } else {
+                        float* mapped = KomaPhoto::project_extended(rawP3.data(), vplane);
+                        if (mapped) {
+                            cmpLinP3 = std::shared_ptr<float>(mapped, free);
+                            cmpW = static_cast<uint32_t>(vplane.width);
+                            cmpH = static_cast<uint32_t>(vplane.height);
+                        }
+                    }
+                }
+            }
+#endif
+            CFFrameInset vInset{};
+            NSData* vJpg = finish_preview(*_activePreview, vver == 1, vframe, outDisplay.data(), dummyHist, vInset, nullptr, false, vver >= 8);
+            if (!vJpg.length) return;
+            uint64_t ver = ++_frameSeq;
+            {
+                std::lock_guard<std::mutex> lk(_imgMutex);
+                _variantCompareJpeg = vJpg;
+            }
+            _variantCompareActive = true;
+#ifdef KOMA_USE_METAL_CANVAS
+            if (cmpLinP3) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!self.metalCanvas) return;
+                    [self.metalCanvas uploadRGBAFloat32Buffer:cmpLinP3.get() width:cmpW height:cmpH isCompare:YES];
+                });
+            }
+#endif
+            [self callJS:@"onVariantCompareReady" withDict:@{
+                @"active": @YES,
+                @"photoId": pid,
+                @"variantId": vid,
+                @"label": label,
+                @"version": @(ver),
+            }];
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"clearVariantCompare"]) {
+        NSString* pid = self.currentPhotoId;
+        dispatch_async(_gpuQueue, ^{
+            _variantCompareActive = false;
+            {
+                std::lock_guard<std::mutex> lk(_imgMutex);
+                _variantCompareJpeg = nil;
+            }
+#ifdef KOMA_USE_METAL_CANVAS
+            _canvasComparePhotoId.clear();
+            _canvasCompareGeomKey.clear();
+            if (_activePreview && _engine && pid.length && _activePreview->photoId == pid.UTF8String) {
+                if ([self ensureGpuDarkroomReadyForPhoto:pid.UTF8String]) {
+                    if (!_lastGrading.enabled || cf_engine_apply_grading(_engine, &_lastGrading, nullptr, nullptr, nullptr) == 0) {
+                        [self updateMetalCanvasTextureUseGraded:_lastGrading.enabled ? 1 : 0 photoId:pid.UTF8String];
+                    }
+                }
+            }
+#endif
+            [self callJS:@"onVariantCompareReady" withDict:@{@"active": @NO, @"photoId": pid ?: @""}];
+        });
         return;
     }
 
@@ -3394,8 +3812,13 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
         BOOL holdOrig = [body[@"holdOriginal"] boolValue];
         BOOL comparing = [body[@"comparing"] boolValue] || holdOrig;
         float split = holdOrig ? 1.0f : (body[@"split"] ? [body[@"split"] floatValue] : 0.5f);
+        float zoom = body[@"zoom"] ? [body[@"zoom"] floatValue] : 1.0f;
+        double panX = body[@"panX"] ? [body[@"panX"] doubleValue] : 0.0;
+        double panY = body[@"panY"] ? [body[@"panY"] doubleValue] : 0.0;
         self.metalCanvas.compareEnabled = comparing;
         self.metalCanvas.splitRatio = std::clamp(split, 0.0f, 1.0f);
+        self.metalCanvas.zoomScale = std::clamp(zoom, 1.0f, 8.0f);
+        self.metalCanvas.panOffset = CGPointMake(panX, panY);
         [self applyMetalCanvasPresentation];
 #endif
         return;
@@ -3437,7 +3860,8 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
             }
             NSString* refName = panel.URL.lastPathComponent ?: @"参考图";
             dispatch_async(_gpuQueue, ^{
-                NSData* srcData = _activePreview ? _activePreview->origJpeg : nil;
+                auto entry = _activePreview;
+                NSData* srcData = entry ? entry->origJpeg : nil;
                 if (!srcData.length) {
                     [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"请先打开一张要调色的照片"}];
                     return;
@@ -3448,7 +3872,8 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
                 NSString* dataUrl = thumb.length
                     ? [@"data:image/jpeg;base64," stringByAppendingString:[thumb base64EncodedStringWithOptions:0]]
                     : @"";
-                NSDictionary* res = KomaReferenceMatch::build_proposals(refStats, srcStats, dataUrl);
+                NSDictionary* res = [self runClosedLoopReferenceMatch:refStats srcStats:srcStats
+                                                                entry:*entry thumbDataUrl:dataUrl forAgent:NO];
                 if (!res) {
                     [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"参考图解码失败，请换一张常见图片格式"}];
                     return;
@@ -3479,7 +3904,8 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
             return;
         }
         dispatch_async(_gpuQueue, ^{
-            NSData* srcData = _activePreview ? _activePreview->origJpeg : nil;
+            auto entry = _activePreview;
+            NSData* srcData = entry ? entry->origJpeg : nil;
             if (!srcData.length) {
                 [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"请先打开一张要调色的照片"}];
                 return;
@@ -3490,7 +3916,8 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
             NSString* dataUrl = thumb.length
                 ? [@"data:image/jpeg;base64," stringByAppendingString:[thumb base64EncodedStringWithOptions:0]]
                 : @"";
-            NSDictionary* res = KomaReferenceMatch::build_proposals(refStats, srcStats, dataUrl);
+            NSDictionary* res = [self runClosedLoopReferenceMatch:refStats srcStats:srcStats
+                                                            entry:*entry thumbDataUrl:dataUrl forAgent:NO];
             if (!res) {
                 [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"参考图解码失败，请尝试 JPG / PNG / HEIC 格式"}];
                 return;
@@ -3501,6 +3928,441 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
         });
         return;
     }
+
+    if ([action isEqualToString:@"mountExternalCatalog"]) {
+        [self presentExternalCatalogDialog];
+        return;
+    }
+
+    if ([action isEqualToString:@"previewDiptych"]) {
+        NSString* leftId = [body[@"leftPhotoId"] isKindOfClass:NSString.class] ? body[@"leftPhotoId"] : nil;
+        NSString* rightId = [body[@"rightPhotoId"] isKindOfClass:NSString.class] ? body[@"rightPhotoId"] : nil;
+        int style = [body[@"style"] intValue];
+        double septum = body[@"septum"] ? [body[@"septum"] doubleValue] : 0.022;
+        BOOL crop34 = body[@"crop34"] ? [body[@"crop34"] boolValue] : YES;
+        if (!leftId.length || !rightId.length) return;
+        dispatch_async(_gpuQueue, ^{
+            float fmtL = 18.f, fmtR = 18.f;
+            std::string ridL, codeL;
+            CGImageRef imgL = [self renderPhotoImageForId:leftId fullRes:NO bits16:NO outFormatMm:&fmtL outRecipeId:&ridL outFilmCode:&codeL];
+            CGImageRef imgR = [self renderPhotoImageForId:rightId fullRes:NO bits16:NO outFormatMm:&fmtR outRecipeId:nullptr outFilmCode:nullptr];
+            if (!imgL || !imgR) {
+                if (imgL) CGImageRelease(imgL);
+                if (imgR) CGImageRelease(imgR);
+                [self callJS:@"onDiptychPreview" withDict:@{@"ok": @NO, @"message": @"无法渲染半格双联预览"}];
+                return;
+            }
+            CFFilmFrameOptions fopt{};
+            fopt.recipe_id = ridL.empty() ? "portra400_documentary" : ridL;
+            fopt.film_code = codeL.empty() ? "KOMA HALF-FRAME" : codeL;
+            fopt.frame_number = 24;
+            CGImageRef composed = cf_compose_half_frame_diptych(imgL, imgR, fopt, false, septum, style, crop34);
+            CGImageRelease(imgL);
+            CGImageRelease(imgR);
+            NSData* jpg = composed ? encode_cgimage_to_jpeg(composed, 0.88f) : nil;
+            if (composed) CGImageRelease(composed);
+            if (!jpg.length) {
+                [self callJS:@"onDiptychPreview" withDict:@{@"ok": @NO, @"message": @"双联预览编码失败"}];
+                return;
+            }
+            NSString* dataUrl = [@"data:image/jpeg;base64," stringByAppendingString:[jpg base64EncodedStringWithOptions:0]];
+            [self callJS:@"onDiptychPreview" withDict:@{@"ok": @YES, @"dataUrl": dataUrl}];
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"exportDiptych"]) {
+        NSString* leftId = [body[@"leftPhotoId"] isKindOfClass:NSString.class] ? body[@"leftPhotoId"] : nil;
+        NSString* rightId = [body[@"rightPhotoId"] isKindOfClass:NSString.class] ? body[@"rightPhotoId"] : nil;
+        int style = [body[@"style"] intValue];
+        double septum = body[@"septum"] ? [body[@"septum"] doubleValue] : 0.022;
+        BOOL crop34 = body[@"crop34"] ? [body[@"crop34"] boolValue] : YES;
+        if (!leftId.length || !rightId.length) return;
+        NSSavePanel* panel = [NSSavePanel savePanel];
+        panel.title = @"导出半格双联拼图";
+        panel.nameFieldStringValue = @"Koma_HalfFrame_Diptych.jpg";
+        panel.allowedContentTypes = @[UTTypeJPEG, UTTypePNG, UTTypeTIFF];
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse resp) {
+            if (resp != NSModalResponseOK || !panel.URL) return;
+            NSURL* targetURL = panel.URL;
+            NSString* ext = targetURL.pathExtension.lowercaseString;
+            NSString* fmtTag = [ext isEqualToString:@"png"] ? @"png"
+                             : (([ext isEqualToString:@"tif"] || [ext isEqualToString:@"tiff"]) ? @"tiff16" : @"jpg");
+            BOOL bits16 = [fmtTag isEqualToString:@"tiff16"];
+            [self callJS:@"onToast" withDict:@{@"message": @"正在高分辨率冲印半格双联…"}];
+            dispatch_async(_gpuQueue, ^{
+                std::string ridL, codeL;
+                CGImageRef imgL = [self renderPhotoImageForId:leftId fullRes:YES bits16:bits16 outFormatMm:nullptr outRecipeId:&ridL outFilmCode:&codeL];
+                CGImageRef imgR = [self renderPhotoImageForId:rightId fullRes:YES bits16:bits16 outFormatMm:nullptr outRecipeId:nullptr outFilmCode:nullptr];
+                if (!imgL || !imgR) {
+                    if (imgL) CGImageRelease(imgL);
+                    if (imgR) CGImageRelease(imgR);
+                    [self callJS:@"onToast" withDict:@{@"message": @"半格双联渲染失败，请检查原片是否在线"}];
+                    return;
+                }
+                CFFilmFrameOptions fopt{};
+                fopt.recipe_id = ridL.empty() ? "portra400_documentary" : ridL;
+                fopt.film_code = codeL.empty() ? "KOMA HALF-FRAME" : codeL;
+                fopt.frame_number = 24;
+                CGImageRef composed = cf_compose_half_frame_diptych(imgL, imgR, fopt, bits16, septum, style, crop34);
+                CGImageRelease(imgL);
+                CGImageRelease(imgR);
+                NSURL* saved = nil;
+                ExportDestination dest(targetURL.URLByDeletingLastPathComponent);
+                bool ok = composed && save_cgimage_to_url(composed, targetURL, fmtTag, &saved, &dest, 0.95);
+                if (composed) CGImageRelease(composed);
+                [self callJS:@"onToast" withDict:@{@"message": ok
+                    ? [NSString stringWithFormat:@"已导出半格双联：%@", saved.lastPathComponent]
+                    : dest.message()}];
+            });
+        }];
+        return;
+    }
+
+    if ([action isEqualToString:@"exportContactSheet"]) {
+        NSArray* pids = [body[@"photoIds"] isKindOfClass:NSArray.class] ? body[@"photoIds"] : nil;
+        NSString* title = [body[@"title"] isKindOfClass:NSString.class] ? body[@"title"] : @"KOMA LIGHT TABLE · CONTACT SHEET";
+        int theme = [body[@"theme"] intValue];
+        if (!pids.count) return;
+        NSSavePanel* panel = [NSSavePanel savePanel];
+        panel.title = @"导出物理比例灯箱接触印相表";
+        panel.nameFieldStringValue = @"Koma_ContactSheet.jpg";
+        panel.allowedContentTypes = @[UTTypeJPEG, UTTypePNG, UTTypeTIFF];
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse resp) {
+            if (resp != NSModalResponseOK || !panel.URL) return;
+            NSURL* targetURL = panel.URL;
+            NSString* ext = targetURL.pathExtension.lowercaseString;
+            NSString* fmtTag = [ext isEqualToString:@"png"] ? @"png"
+                             : (([ext isEqualToString:@"tif"] || [ext isEqualToString:@"tiff"]) ? @"tiff16" : @"jpg");
+            BOOL bits16 = [fmtTag isEqualToString:@"tiff16"];
+            NSArray* capped = pids.count > 48 ? [pids subarrayWithRange:NSMakeRange(0, 48)] : pids;
+            [self callJS:@"onToast" withDict:@{@"message": [NSString stringWithFormat:@"正在冲印 %lu 张接触印相表…", (unsigned long)capped.count]}];
+            dispatch_async(_gpuQueue, ^{
+                NSMutableArray* items = [NSMutableArray arrayWithCapacity:capped.count];
+                std::vector<CGImageRef> owned;
+                owned.reserve(capped.count);
+                for (NSUInteger i = 0; i < capped.count; ++i) @autoreleasepool {
+                    NSString* pid = capped[i];
+                    if (![pid isKindOfClass:NSString.class]) continue;
+                    float fmtMm = 36.f;
+                    std::string code;
+                    CGImageRef img = [self renderPhotoImageForId:pid fullRes:NO bits16:bits16 outFormatMm:&fmtMm outRecipeId:nullptr outFilmCode:&code];
+                    if (!img) continue;
+                    owned.push_back(img);
+                    [items addObject:@{
+                        @"image": (__bridge id)img,
+                        @"formatMm": @(fmtMm),
+                        @"frameNum": @(i + 1),
+                        @"label": code.empty() ? @"KOMA" : [NSString stringWithUTF8String:code.c_str()],
+                    }];
+                }
+                CGImageRef sheet = cf_render_contact_sheet(items, title, theme, bits16);
+                for (CGImageRef r : owned) CGImageRelease(r);
+                NSURL* saved = nil;
+                ExportDestination dest(targetURL.URLByDeletingLastPathComponent);
+                bool ok = sheet && save_cgimage_to_url(sheet, targetURL, fmtTag, &saved, &dest, 0.95);
+                if (sheet) CGImageRelease(sheet);
+                [self callJS:@"onToast" withDict:@{@"message": ok
+                    ? [NSString stringWithFormat:@"已导出灯箱接触印相表：%@", saved.lastPathComponent]
+                    : dest.message()}];
+            });
+        }];
+        return;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Closed-Loop GPU Reference Matching, External Catalog Mount & Composition Helpers
+// ---------------------------------------------------------------------------
+
+// GPU queue only: runs analytical 35-stock prediction followed by 3-round real Metal
+// closed-loop refinement on a fast ~320px downsampled linear buffer (~30-80ms total).
+- (NSDictionary*)runClosedLoopReferenceMatch:(const KomaReferenceMatch::ImageStats&)refStats
+                                    srcStats:(const KomaReferenceMatch::ImageStats&)srcStats
+                                       entry:(const DecodedPreviewEntry&)entry
+                                thumbDataUrl:(NSString*)dataUrl
+                                    forAgent:(BOOL)forAgent {
+    if (!refStats.valid || !srcStats.valid) return nil;
+    if (!_engine || entry.linearRgba.empty() || !entry.width || !entry.height) {
+        return forAgent
+            ? KomaReferenceMatch::build_agent_match(refStats, srcStats)
+            : KomaReferenceMatch::build_proposals(refStats, srcStats, dataUrl);
+    }
+
+    // Build a fast ~320px box-downsampled linear RGBA copy once for all Metal trial iterations
+    const uint32_t maxDim = std::max(entry.width, entry.height);
+    const uint32_t step = std::max<uint32_t>(1, maxDim / 320);
+    const uint32_t tw = std::max<uint32_t>(1, entry.width / step);
+    const uint32_t th = std::max<uint32_t>(1, entry.height / step);
+    std::vector<float> smallLin(size_t(tw) * th * 4, 0.f);
+    for (uint32_t y = 0; y < th; ++y) {
+        uint32_t sy = std::min(y * step, entry.height - 1);
+        for (uint32_t x = 0; x < tw; ++x) {
+            uint32_t sx = std::min(x * step, entry.width - 1);
+            const float* sp = entry.linearRgba.data() + (size_t(sy) * entry.width + sx) * 4;
+            float* dp = smallLin.data() + (size_t(y) * tw + x) * 4;
+            dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = 1.f;
+        }
+    }
+
+    std::string cachedNegKey;
+    std::vector<float> outBuf(size_t(tw) * th * 4, 0.f);
+    auto renderTrial = [&](NSDictionary* edit) -> KomaReferenceMatch::ImageStats {
+        if (!edit || !_engine) return {};
+        NSMutableDictionary* p = [edit mutableCopy];
+        p[@"renderVersion"] = @(CF_RENDER_VERSION);
+        p[@"filmDisabled"] = @NO;
+        std::string rid = profile_for_edit(p);
+        KomaDevelopOptions dev = develop_options(p, entry.autoEv);
+        dev.enable_grain = 0; // Deterministic grain-free trial for clean residual optimization
+        CFDarkroomOptions dark = darkroom_options(p);
+        KomaGradeOptions grade{};
+        parse_grading_options([p[@"grading"] isKindOfClass:NSDictionary.class] ? p[@"grading"] : nil, &grade);
+
+        char err[256]{};
+        if (_loadedRecipeId != rid) {
+            if (cf_engine_load_recipe(_engine, rid.c_str(), err, sizeof(err)) != 0) return {};
+            _loadedRecipeId = rid;
+            cachedNegKey.clear();
+        }
+        std::string negKey = rid + "|" + std::to_string(int(std::lround(dev.user_exposure_ev * 100))) + "|" +
+                             std::to_string(int(std::lround(dark.user_warmth * 100))) + "|" +
+                             std::to_string(dark.output_mode);
+        if (cachedNegKey != negKey) {
+            cf_engine_set_source(_engine, CF_RENDER_VERSION, entry.isRaw ? 0.f : entry.jpegStrength);
+            std::vector<float> work = smallLin;
+            if (entry.isRaw && dev.adjustRaw(entry.highlightTrim)) {
+                dev.applyRaw(work.data(), size_t(tw) * th, entry.highlightTrim);
+            }
+            if (cf_engine_develop_negative(_engine, work.data(), tw, th, &dev, nullptr) != 0) return {};
+            if (cf_engine_output_darkroom(_engine, &dark, nullptr, nullptr, nullptr) != 0) return {};
+            cachedNegKey = negKey;
+        }
+        if (render_grade_to_srgb(_engine, CF_RENDER_VERSION, &grade, outBuf.data(), nullptr, nullptr) != 0) return {};
+        return KomaReferenceMatch::analyze_float_rgba(outBuf.data(), tw, th, false);
+    };
+
+    NSDictionary* out = nil;
+    if (forAgent) {
+        out = KomaReferenceMatch::build_agent_match(refStats, srcStats, renderTrial);
+    } else {
+        NSDictionary* base = KomaReferenceMatch::build_proposals(refStats, srcStats, dataUrl);
+        out = KomaReferenceMatch::refine_proposals_closed_loop(base, refStats, renderTrial, 3);
+    }
+    // Always invalidate live preview GPU cache after temporary 320px trial renders
+    _gpuNegativePhotoId.clear();
+    _gpuDarkroomPhotoId.clear();
+    return out;
+}
+
+// GPU queue only: render any library photo with its own saved non-destructive edit into a CGImageRef
+// for Half-Frame Diptych or Light Table Contact Sheet composition.
+- (CGImageRef)renderPhotoImageForId:(NSString*)pid
+                            fullRes:(BOOL)fullRes
+                             bits16:(BOOL)bits16
+                        outFormatMm:(float*)outFmt
+                        outRecipeId:(std::string*)outRid
+                        outFilmCode:(std::string*)outCode {
+    if (!pid.length || !_engine) return nullptr;
+    __block NSDictionary* row = nil;
+    __block NSString* editJson = nil;
+    dispatch_sync(_libQueue, ^{
+        row = [self.library photoById:pid];
+        editJson = _pendingWrites[pid] ?: row[@"editJson"];
+    });
+    if (!row || ![row[@"exists"] boolValue]) return nullptr;
+    NSString* srcPath = row[@"path"];
+    NSDictionary* params = @{@"recipeId": @"portra400_documentary", @"renderVersion": @(CF_RENDER_VERSION), @"stockCalibration": @"statusM1"};
+    if (editJson.length && ![editJson isEqualToString:@"{}"]) {
+        id parsed = [NSJSONSerialization JSONObjectWithData:[editJson dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        if (valid_catalog_edit(parsed) && [parsed count]) params = parsed;
+    }
+
+    auto preview = [self acquirePreviewAtPath:srcPath photoId:pid hitCache:nullptr];
+    if (!preview || !preview->matches(srcPath)) return nullptr;
+
+    float* linBuf = nullptr;
+    uint32_t w = 0, h = 0;
+    int isRaw = preview->isRaw;
+    bool ownedLin = false;
+    if (fullRes) {
+        int rc = cf_load_image_linear(srcPath.UTF8String, 0, &linBuf, &w, &h, &isRaw);
+        if (isRaw && rc != 0) rc = koma_raw(srcPath, 0, &linBuf, &w, &h);
+        if (rc != 0 || !linBuf || !w || !h) { cf_free_image(linBuf); return nullptr; }
+        ownedLin = true;
+    } else {
+        w = preview->width;
+        h = preview->height;
+        linBuf = static_cast<float*>(malloc(size_t(w) * h * 4 * sizeof(float)));
+        if (!linBuf) return nullptr;
+        memcpy(linBuf, preview->linearRgba.data(), size_t(w) * h * 4 * sizeof(float));
+        ownedLin = true;
+    }
+
+    const int version = render_version(params);
+    const float baseEv = preview->meteredEv(version == 1);
+    std::string recipeId = profile_for_edit(params);
+    const bool direct = (recipeId == originalProfile);
+    float jpegStrength = direct ? 0.f : preview->jpegStrength;
+    cf_engine_set_source(_engine, version, (isRaw || jpeg_disabled(params)) ? 0.f : jpegStrength);
+    _gpuNegativePhotoId.clear();
+    _gpuDarkroomPhotoId.clear();
+
+    char err[256]{};
+    if (!direct && _loadedRecipeId != recipeId) {
+        if (cf_engine_load_recipe(_engine, recipeId.c_str(), err, sizeof(err)) != 0) {
+            if (ownedLin) cf_free_image(linBuf);
+            return nullptr;
+        }
+        _loadedRecipeId = recipeId;
+    }
+
+    KomaDevelopOptions dev = develop_options(params, baseEv);
+    if (isRaw && ((!direct && dev.adjustRaw(preview->highlightTrim)) || (direct && (dev.hasRawWb() || dev.rawHighlightMode != 0)))) {
+        dev.applyRaw(linBuf, size_t(w) * h, preview->highlightTrim, !direct);
+    }
+    CFDarkroomOptions dark = darkroom_options(params);
+    KomaGradeOptions grade{};
+    parse_grading_options([params[@"grading"] isKindOfClass:NSDictionary.class] ? params[@"grading"] : nil, &grade);
+
+    NSDictionary* corrections = params[@"corrections"];
+    if (KomaPhoto::valid(corrections) && KomaPhoto::hasCorrections(corrections)) {
+        KomaPhoto::correct(linBuf, int(w), int(h), corrections);
+    }
+
+    const size_t bpp = bits16 ? 8 : 4;
+    const size_t bytes = size_t(w) * h * bpp;
+    void* outMem = malloc(bytes);
+    if (!outMem) { if (ownedLin) cf_free_image(linBuf); return nullptr; }
+    CFColorSpace targetSpace = (version >= 8) ? CF_COLOR_SPACE_DISPLAY_P3 : CF_COLOR_SPACE_SRGB;
+    CFStringRef cgSpace = KomaOutput::cgColorSpaceName(targetSpace);
+    int rc = 0;
+    if (version >= 8) {
+        rc = direct ? cf_engine_render_original_packed_ex(_engine, linBuf, w, h, 1024, isRaw, baseEv, &grade, targetSpace, outMem, bits16 ? 16 : 8, bytes)
+                    : cf_engine_render_packed_ex(_engine, linBuf, w, h, 1024, &dev, &dark, &grade, targetSpace, outMem, bits16 ? 16 : 8, bytes);
+    } else {
+        rc = direct ? cf_engine_render_original_packed(_engine, linBuf, w, h, 1024, isRaw, baseEv, &grade, outMem, bits16 ? 16 : 8, bytes)
+                    : cf_engine_render_packed(_engine, linBuf, w, h, 1024, &dev, &dark, &grade, outMem, bits16 ? 16 : 8, bytes);
+    }
+    if (ownedLin) cf_free_image(linBuf);
+    if (rc != 0) { free(outMem); return nullptr; }
+
+    KomaPhoto::Plane plane(int(w), int(h), corrections);
+    if (!plane.identity()) {
+        void* mapped = bits16 ? static_cast<void*>(KomaPhoto::project(static_cast<uint16_t*>(outMem), plane))
+                              : static_cast<void*>(KomaPhoto::project(static_cast<uint8_t*>(outMem), plane));
+        free(outMem);
+        if (!mapped) return nullptr;
+        outMem = mapped;
+        w = uint32_t(plane.width);
+        h = uint32_t(plane.height);
+    }
+
+    CGDataProviderRef prov = CGDataProviderCreateWithData(nullptr, outMem, size_t(w) * h * bpp,
+        [](void*, const void* d, size_t){ free(const_cast<void*>(d)); });
+    if (!prov) { free(outMem); return nullptr; }
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(cgSpace);
+    CGBitmapInfo bi = (bits16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrderDefault) | kCGImageAlphaNoneSkipLast;
+    CGImageRef cg = CGImageCreate(w, h, bits16 ? 16 : 8, bpp * 8, w * bpp, cs, bi, prov, nullptr, false, kCGRenderingIntentDefault);
+    CGDataProviderRelease(prov);
+    CGColorSpaceRelease(cs);
+
+    // Preserve individual Quartz Date Back if enabled on that photo (skip outer mount/border so Diptych/Sheet owns framing)
+    if (cg && [params[@"dateBack"] intValue] != 0) {
+        std::string dateYmd = cf_extract_photo_date_ymd(srcPath, row[@"capturedAt"]);
+        CFFilmFrameOptions df{};
+        cf_parse_film_frame_options(params, [NSString stringWithUTF8String:dateYmd.c_str()], pid, &df, nil);
+        df.enable_film_border = false;
+        df.mount = nil;
+        df.enable_date_back = true;
+        df.recipe_id = frame_stock_id(recipeId);
+        CGImageRef dated = cf_apply_film_frame(cg, df, bits16, nullptr);
+        CGImageRelease(cg);
+        cg = dated;
+    }
+
+    if (outFmt) *outFmt = dev.format_width_mm;
+    if (outRid) *outRid = frame_stock_id(recipeId);
+    if (outCode) {
+        NSString* fc = [params[@"filmCode"] isKindOfClass:NSString.class] ? params[@"filmCode"] : @"KOMA";
+        *outCode = direct ? "ORIGINAL" : fc.UTF8String;
+    }
+    return cg;
+}
+
+// Read-only Lightroom Classic (.lrcat) & Capture One (.cocatalog/.cocatalogdb/.cosessiondb) mount dialog
+- (void)presentExternalCatalogDialog {
+    if (_migrating || _batchActive || _singleActive || _switching) {
+        [self callJS:@"onToast" withDict:@{@"message": @"请等待当前任务完成"}];
+        return;
+    }
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.title = @"只读挂载 Lightroom / Capture One 目录";
+    panel.message = @"选择 .lrcat、.cocatalog、.cocatalogdb 或 .cosessiondb。Koma 仅只读复制快照，绝不修改原目录或原片。";
+    panel.canChooseFiles = YES;
+    panel.canChooseDirectories = NO;
+    panel.treatsFilePackagesAsDirectories = NO;
+    panel.allowsMultipleSelection = NO;
+    NSMutableArray<UTType*>* types = [NSMutableArray array];
+    for (NSString* ext in @[@"lrcat", @"cocatalog", @"cocatalogdb", @"cosessiondb"]) {
+        UTType* t = [UTType typeWithFilenameExtension:ext];
+        if (t) [types addObject:t];
+    }
+    if (types.count) panel.allowedContentTypes = types;
+
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse resp) {
+        if (resp != NSModalResponseOK || !panel.URL) return;
+        NSString* path = panel.URL.path;
+        [self callJS:@"onToast" withDict:@{@"message": @"正在只读解析外部图库快照…"}];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSDictionary* info = KomaExternalCatalog::inspect_readonly(path, cf_supported_extensions());
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (![info[@"ok"] boolValue]) {
+                    [self libraryError:info[@"error"] ?: @"无法解析该外部目录"];
+                    return;
+                }
+                NSArray* entries = info[@"entries"];
+                NSArray* collections = info[@"collections"];
+                NSUInteger online = [info[@"onlineCount"] unsignedIntegerValue];
+                NSUInteger offline = [info[@"offlineCount"] unsignedIntegerValue];
+                if (online == 0) {
+                    [self libraryError:[NSString stringWithFormat:@"检测到 %@ 目录「%@」，但磁盘上未找到可读取的在线原片（%lu 张离线）。",
+                        info[@"kind"], info[@"name"], (unsigned long)offline]];
+                    return;
+                }
+                NSAlert* alert = [NSAlert new];
+                alert.messageText = [NSString stringWithFormat:@"只读挂载 %@ 目录「%@」？", info[@"kind"], info[@"name"]];
+                alert.informativeText = [NSString stringWithFormat:
+                    @"找到 %lu 张在线原片（%lu 张离线已跳过）、%lu 个收藏集/相册。\n\n"
+                    @"Koma 将以非破坏方式引用磁盘原片，并同步星标、色标与相册，不会修改原 %@ 目录或移动任何照片文件。",
+                    (unsigned long)online, (unsigned long)offline, (unsigned long)collections.count, info[@"kind"]];
+                [alert addButtonWithTitle:@"确认挂载"];
+                [alert addButtonWithTitle:@"取消"];
+                [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+                    if (r != NSAlertFirstButtonReturn) return;
+                    dispatch_async(self->_libQueue, ^{
+                        NSDictionary* res = [self.library importExternalEntries:entries
+                                                                    collections:collections
+                                                                     sourceName:info[@"name"]];
+                        if (res[@"error"]) {
+                            dispatch_async(dispatch_get_main_queue(), ^{ [self libraryError:res[@"error"]]; });
+                            return;
+                        }
+                        self.lastLibraryFilter = @{@"scope": @"all", @"sortBy": @"imported"};
+                        NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
+                        [self callJS:@"onLibraryData" withDict:snap];
+                        NSString* msg = [NSString stringWithFormat:@"已挂载 %@：%@ 张照片，%@ 个相册",
+                            info[@"kind"], res[@"importedCount"], res[@"albumsCreated"]];
+                        [self callJS:@"onToast" withDict:@{@"message": msg}];
+                        NSString* firstId = res[@"firstPhotoId"];
+                        if (firstId.length > 0 && !self.currentPhotoId.length) {
+                            [self loadPhotoById:firstId];
+                        }
+                    });
+                }];
+            });
+        });
+    }];
 }
 
 // ---------------------------------------------------------------------------
@@ -3551,16 +4413,17 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
     }
 
     KomaDevelopOptions dev = develop_options(params, baseEv);
-    if (isRaw && !direct && (dev.hasCard() || dev.balanceDaylight)) {
+    if (isRaw && ((!direct && dev.adjustRaw(preview ? preview->highlightTrim : KomaRawLight::trim(fullLin, size_t(fw)*fh, baseEv))) ||
+                  (direct && (dev.hasRawWb() || dev.rawHighlightMode != 0)))) {
         float trim=preview ? preview->highlightTrim : KomaRawLight::trim(fullLin,size_t(fw)*fh,baseEv);
-        if (dev.adjustRaw(trim)) dev.applyRaw(fullLin,size_t(fw)*fh,trim);
+        dev.applyRaw(fullLin,size_t(fw)*fh,trim,!direct);
     }
     CFDarkroomOptions dark = darkroom_options(params);
 
     KomaGradeOptions grade{};
     parse_grading_options([params[@"grading"] isKindOfClass:[NSDictionary class]] ? params[@"grading"] : nil, &grade);
 
-    const bool bits16 = [fmtTag isEqualToString:@"tiff16"];
+    const bool bits16 = [fmtTag isEqualToString:@"tiff16"] || [fmtTag isEqualToString:@"heic"];
     bool withMat = [params[@"withMat"] intValue] != 0;
     NSDictionary* corrections=params[@"corrections"];
     if (!KomaPhoto::valid(corrections)) { cf_free_image(fullLin); return false; }
@@ -3630,7 +4493,9 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
         CGImageRelease(cg);cg=result;
     }
     double quality=settings[@"jpegQuality"]?[settings[@"jpegQuality"] doubleValue]/100.:.95;
-    bool ok = cg && (!preview || preview->matches(srcPath)) && save_cgimage_to_url(cg, targetURL, fmtTag, saved,outputDir,quality);
+    BOOL keepMetadata = settings[@"keepMetadata"] ? [settings[@"keepMetadata"] boolValue] : YES;
+    BOOL stripGPS = settings[@"stripGPS"] ? [settings[@"stripGPS"] boolValue] : YES;
+    bool ok = cg && (!preview || preview->matches(srcPath)) && save_cgimage_to_url(cg, targetURL, fmtTag, saved, outputDir, quality, srcPath, keepMetadata, stripGPS);
     if (cg) CGImageRelease(cg);
     return ok;
 }

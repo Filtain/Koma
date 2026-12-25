@@ -1,6 +1,7 @@
 // Included after ChromaFilmAppDelegate so headless sessions use the same
 // preview state, metering, recipe routing and full export path as the editor.
 #import "KomaAgent.hpp"
+#import "KomaVisualProof.hpp"
 
 // Measure only requested regions of the graded, projected sRGB preview.
 // Use the same 8-bit bins as the clipping histogram, before JPEG artifacts.
@@ -119,7 +120,8 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                     NSMutableArray* syncedIds=[NSMutableArray array];
                     NSArray* filmKeys=@[@"recipeId",@"stockCalibration",@"renderVersion",@"filmDisabled",
                         @"userExposureEv",@"pushStops",@"formatMm",@"enableGrain",@"jpegDisabled",
-                        @"userWarmth",@"printExposureEv",@"outputMode",@"scannerHead",@"filmCode",@"filmMood"];
+                        @"userWarmth",@"printExposureEv",@"outputMode",@"scannerHead",@"filmCode",@"filmMood",
+                        @"rawTemp",@"rawTint",@"rawHighlightMode"];
                     for (NSString* pid in pids) @autoreleasepool {
                         NSDictionary* row=[self.library photoById:pid];
                         if (!row) continue;
@@ -177,6 +179,254 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                     result[@"photoIds"]=syncedIds;
                     if (self->_saveFailed) result[@"savePending"]=@YES;
                     reply(result);
+                });
+                return;
+            }
+            if (result[@"metaPayload"]) {
+                NSDictionary* mp=result[@"metaPayload"];
+                [result removeObjectForKey:@"metaPayload"];
+                NSString* act=mp[@"action"];
+                dispatch_async(self->_libQueue,^{
+                    if ([act isEqual:@"listAlbums"]) {
+                        NSDictionary* snap=[self.library queryLibrary:self.lastLibraryFilter];
+                        result[@"albums"]=snap[@"albums"] ?: @[];
+                        reply(result);
+                        return;
+                    }
+                    if ([act isEqual:@"createAlbum"]) {
+                        NSString* name=[mp[@"albumName"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                        if (!name.length) { reply(failure(@"invalid_arguments",@"albumName is required.")); return; }
+                        NSDictionary* alb=[self.library createAlbumWithName:name];
+                        if (!alb) { reply(failure(@"album_failed",@"Could not create album.")); return; }
+                        NSDictionary* snap=[self.library queryLibrary:self.lastLibraryFilter];
+                        dispatch_async(dispatch_get_main_queue(),^{ [self callJS:@"onLibraryData" withDict:snap]; });
+                        result[@"album"]=alb;
+                        reply(result);
+                        return;
+                    }
+                    if ([act isEqual:@"addToAlbum"] || [act isEqual:@"removeFromAlbum"]) {
+                        NSArray* pids=mp[@"photoIds"];
+                        NSString* aid=mp[@"albumId"];
+                        if (!pids.count || !aid.length) { reply(failure(@"invalid_arguments",@"photoIds and albumId are required.")); return; }
+                        BOOL ok=[act isEqual:@"addToAlbum"]
+                            ? [self.library addPhotoIds:pids toAlbum:aid]
+                            : [self.library removePhotoIds:pids fromAlbum:aid];
+                        if (!ok) { reply(failure(@"album_failed",@"Album update failed.")); return; }
+                        NSDictionary* snap=[self.library queryLibrary:self.lastLibraryFilter];
+                        dispatch_async(dispatch_get_main_queue(),^{ [self callJS:@"onLibraryData" withDict:snap]; });
+                        result[@"albumId"]=aid;
+                        result[@"count"]=@(pids.count);
+                        reply(result);
+                        return;
+                    }
+                    // action == "update"
+                    NSArray* pids=mp[@"photoIds"];
+                    if (!pids.count) { reply(failure(@"invalid_arguments",@"photoIds is required for update.")); return; }
+                    NSNumber* rating=mp[@"rating"];
+                    NSNumber* colorTag=mp[@"colorTag"];
+                    NSNumber* favorite=mp[@"favorite"];
+                    if (!rating && !colorTag && !favorite) {
+                        reply(failure(@"invalid_arguments",@"Provide at least one of rating, colorTag, or favorite.")); return;
+                    }
+                    BOOL ok=[self.library updateMetaForPhotoIds:pids rating:rating colorTag:colorTag favorite:favorite];
+                    if (!ok) { reply(failure(@"meta_failed",@"Could not update photo metadata.")); return; }
+                    NSDictionary* snap=[self.library queryLibrary:self.lastLibraryFilter];
+                    dispatch_async(dispatch_get_main_queue(),^{ [self callJS:@"onLibraryData" withDict:snap]; });
+                    result[@"updatedCount"]=@(pids.count);
+                    result[@"photoIds"]=pids;
+                    reply(result);
+                });
+                return;
+            }
+            if (result[@"exifPayload"]) {
+                NSString* pid=result[@"exifPayload"][@"photoId"];
+                [result removeObjectForKey:@"exifPayload"];
+                dispatch_async(self->_libQueue,^{
+                    NSDictionary* row=[self.library photoById:pid];
+                    NSString* pPath=row[@"path"];
+                    if (!pPath.length) { reply(failure(@"photo_unavailable",@"Photo path not found.")); return; }
+                    NSDictionary* meta=cf_photo_metadata(pPath) ?: @{};
+                    NSNumber* w=@0, *h=@0;
+                    NSString* profileName=@"";
+                    CGImageSourceRef src=CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:pPath],nullptr);
+                    if (src) {
+                        NSDictionary* props=CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src,0,nullptr));
+                        CFRelease(src);
+                        if ([props isKindOfClass:NSDictionary.class]) {
+                            w=props[(__bridge NSString*)kCGImagePropertyPixelWidth] ?: @0;
+                            h=props[(__bridge NSString*)kCGImagePropertyPixelHeight] ?: @0;
+                            if ([props[(__bridge NSString*)kCGImagePropertyProfileName] isKindOfClass:NSString.class])
+                                profileName=props[(__bridge NSString*)kCGImagePropertyProfileName];
+                        }
+                    }
+                    NSMutableDictionary* exif=[meta mutableCopy];
+                    NSDictionary* lensProfile=exif[@"lensProfile"];
+                    [exif removeObjectForKey:@"lensProfile"];
+                    result[@"targetPhotoId"]=pid;
+                    result[@"targetFilename"]=row[@"filename"] ?: pPath.lastPathComponent;
+                    result[@"isRaw"]=row[@"isRaw"] ?: @NO;
+                    result[@"width"]=w;
+                    result[@"height"]=h;
+                    result[@"colorProfile"]=profileName;
+                    result[@"exif"]=exif;
+                    if (lensProfile) result[@"lensProfile"]=lensProfile;
+                    reply(result);
+                });
+                return;
+            }
+            if (result[@"variantPayload"]) {
+                NSDictionary* vp=result[@"variantPayload"];
+                [result removeObjectForKey:@"variantPayload"];
+                NSString* act=vp[@"action"];
+                NSString* pid=vp[@"photoId"];
+                // Synchronously notify WebView on main queue before returning IPC reply (eliminates async race)
+                auto syncVariantsAndReply = ^(NSDictionary* updateMsg, NSDictionary* finalResult) {
+                    dispatch_async(dispatch_get_main_queue(),^{
+                        NSData* udata=[NSJSONSerialization dataWithJSONObject:updateMsg options:0 error:nil];
+                        NSString* ujson=udata ? [[NSString alloc] initWithData:udata encoding:NSUTF8StringEncoding] : @"{}";
+                        if (self.webView) {
+                            [self.webView callAsyncJavaScript:@"window.ChromaNative?.onVariantsUpdated(JSON.parse(u)); return 'ok';"
+                                arguments:@{@"u":ujson} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+                                completionHandler:^(id _v, NSError* _e){ reply(finalResult); }];
+                        } else {
+                            reply(finalResult);
+                        }
+                    });
+                };
+                dispatch_async(self->_libQueue,^{
+                    if ([act isEqual:@"create"]) {
+                        // Preserve original edit as Primary variant when creating the first virtual copy
+                        NSArray* existing=[self.library variantsForPhotoId:pid];
+                        NSDictionary* curEdit=vp[@"currentEdit"];
+                        if (existing.count == 0 && [curEdit isKindOfClass:NSDictionary.class] && valid_catalog_edit(curEdit)) {
+                            NSData* cd=[NSJSONSerialization dataWithJSONObject:curEdit options:0 error:nil];
+                            NSString* cj=cd ? [[NSString alloc] initWithData:cd encoding:NSUTF8StringEncoding] : @"{}";
+                            NSString* primaryName=[vp[@"primaryName"] isKindOfClass:NSString.class] && [vp[@"primaryName"] length]
+                                ? vp[@"primaryName"] : @"主方案";
+                            [self.library createVariantForPhotoId:pid name:primaryName editJSON:cj];
+                        }
+                        NSString* name=vp[@"name"];
+                        NSDictionary* editObj=vp[@"edit"] ?: @{};
+                        NSData* ed=[NSJSONSerialization dataWithJSONObject:editObj options:0 error:nil];
+                        NSString* ej=ed ? [[NSString alloc] initWithData:ed encoding:NSUTF8StringEncoding] : @"{}";
+                        NSDictionary* created=[self.library createVariantForPhotoId:pid name:name editJSON:ej];
+                        if (created) [self.library saveEditJSON:ej forPhotoId:pid];
+                        NSArray* list=[self.library variantsForPhotoId:pid] ?: @[];
+                        result[@"variant"]=@{@"variantId":created[@"id"] ?: @"",@"name":created[@"name"] ?: @""};
+                        result[@"variantCount"]=@(list.count);
+                        syncVariantsAndReply(@{@"photoId":pid,@"variants":list,@"activeVariantId":created[@"id"] ?: @""}, result);
+                        return;
+                    }
+                    if ([act isEqual:@"rename"]) {
+                        BOOL ok=[self.library renameVariantId:vp[@"variantId"] toName:vp[@"name"]];
+                        if (!ok) { reply(failure(@"variant_failed",@"Could not rename variant.")); return; }
+                        NSArray* list=[self.library variantsForPhotoId:pid] ?: @[];
+                        result[@"variantId"]=vp[@"variantId"];
+                        result[@"name"]=vp[@"name"];
+                        syncVariantsAndReply(@{@"photoId":pid,@"variants":list}, result);
+                        return;
+                    }
+                    if ([act isEqual:@"delete"]) {
+                        BOOL ok=[self.library deleteVariantId:vp[@"variantId"]];
+                        if (!ok) { reply(failure(@"variant_failed",@"Could not delete variant.")); return; }
+                        NSArray* list=[self.library variantsForPhotoId:pid] ?: @[];
+                        result[@"deletedVariantId"]=vp[@"variantId"];
+                        result[@"variantCount"]=@(list.count);
+                        syncVariantsAndReply(@{@"photoId":pid,@"variants":list,@"deletedId":vp[@"variantId"]}, result);
+                        return;
+                    }
+                    reply(failure(@"invalid_arguments",@"Unknown variant operation."));
+                });
+                return;
+            }
+            if (result[@"batchExportPayload"]) {
+                NSDictionary* bp=result[@"batchExportPayload"];
+                [result removeObjectForKey:@"batchExportPayload"];
+                NSArray* pids=bp[@"photoIds"];
+                dispatch_async(self->_libQueue,^{
+                    NSMutableArray* items=[NSMutableArray arrayWithCapacity:pids.count];
+                    for (NSString* pid in pids) @autoreleasepool {
+                        NSDictionary* row=[self.library photoById:pid];
+                        if (!row || ![row[@"path"] isKindOfClass:NSString.class]) continue;
+                        NSString* json=self->_pendingWrites[pid] ?: row[@"editJson"];
+                        NSDictionary* saved=json.length ? [NSJSONSerialization JSONObjectWithData:
+                            [json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : @{};
+                        if (!valid_catalog_edit(saved)) saved=@{};
+                        [items addObject:@{
+                            @"photoId":pid,
+                            @"filename":row[@"filename"] ?: [row[@"path"] lastPathComponent],
+                            @"path":row[@"path"],
+                            @"edit":saved
+                        }];
+                    }
+                    result[@"batchExportItems"]=items;
+                    result[@"batchExportConfig"]=@{
+                        @"format":bp[@"format"] ?: @"jpg",
+                        @"prefix":bp[@"prefix"] ?: @"",
+                        @"suffix":bp[@"suffix"] ?: @"",
+                        @"exportOptions":bp[@"exportOptions"] ?: @{}
+                    };
+                    reply(result);
+                });
+                return;
+            }
+            if (result[@"cullPayload"]) {
+                NSDictionary* cp=result[@"cullPayload"];
+                [result removeObjectForKey:@"cullPayload"];
+                NSArray* pids=cp[@"photoIds"];
+                BOOL applyRatings=[cp[@"applyRatings"] boolValue];
+                NSInteger minFav=[cp[@"minStarToFavorite"] integerValue];
+                dispatch_async(self->_libQueue,^{
+                    NSMutableArray* rows=[NSMutableArray arrayWithCapacity:pids.count];
+                    for (NSString* pid in pids) {
+                        NSDictionary* row=[self.library photoById:pid];
+                        if (row && [row[@"path"] isKindOfClass:NSString.class]) [rows addObject:row];
+                    }
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+                        NSMutableArray* scored=[NSMutableArray arrayWithCapacity:rows.count];
+                        for (NSDictionary* row in rows) @autoreleasepool {
+                            NSString* pPath=row[@"path"];
+                            KomaReferenceMatch::ImageStats st=KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:pPath],nullptr);
+                            if (!st.valid) {
+                                auto entry=[self acquirePreviewAtPath:pPath photoId:row[@"id"] hitCache:nullptr];
+                                if (entry && entry->origJpeg.length)
+                                    st=KomaReferenceMatch::analyze_image_data(entry->origJpeg,nullptr);
+                            }
+                            if (!st.valid) continue;
+                            double shClip=(st.chClipLow[0]+st.chClipLow[1]+st.chClipLow[2])/3.0;
+                            double hiClip=(st.chClipHigh[0]+st.chClipHigh[1]+st.chClipHigh[2])/3.0;
+                            NSMutableDictionary* item=[KomaReferenceMatch::cull_score_dict(st,shClip,hiClip) mutableCopy];
+                            item[@"photoId"]=row[@"id"];
+                            item[@"filename"]=row[@"filename"] ?: pPath.lastPathComponent;
+                            item[@"isRaw"]=row[@"isRaw"] ?: @NO;
+                            item[@"p50"]=@(KomaReferenceMatch::rd3(st.p50));
+                            item[@"contrast"]=@(KomaReferenceMatch::rd3(st.contrast));
+                            [scored addObject:item];
+                        }
+                        [scored sortUsingComparator:^NSComparisonResult(NSDictionary* a, NSDictionary* b) {
+                            return [b[@"overallScore"] compare:a[@"overallScore"]];
+                        }];
+                        if (applyRatings && scored.count) {
+                            dispatch_async(self->_libQueue,^{
+                                for (NSDictionary* item in scored) {
+                                    NSNumber* r=item[@"recommendedRating"];
+                                    NSNumber* fav=(minFav>0) ? @([r integerValue]>=minFav) : nil;
+                                    [self.library updateMetaForPhotoIds:@[item[@"photoId"]] rating:r colorTag:nil favorite:fav];
+                                }
+                                NSDictionary* snap=[self.library queryLibrary:self.lastLibraryFilter];
+                                dispatch_async(dispatch_get_main_queue(),^{ [self callJS:@"onLibraryData" withDict:snap]; });
+                                result[@"ranked"]=scored;
+                                result[@"evaluatedCount"]=@(scored.count);
+                                result[@"appliedRatings"]=@YES;
+                                reply(result);
+                            });
+                            return;
+                        }
+                        result[@"ranked"]=scored;
+                        result[@"evaluatedCount"]=@(scored.count);
+                        result[@"appliedRatings"]=@NO;
+                        reply(result);
+                    });
                 });
                 return;
             }
@@ -302,11 +552,14 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
 
 - (void)menuEditorControl:(id)sender {
     if (self.editorListener || [self editorControlGranted]) { [self rememberEditorControl:NO]; return; }
+    const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
     NSAlert* alert=[NSAlert new];
-    alert.messageText=@"允许 Agent 控制编辑窗口并记住授权？";
-    alert.informativeText=@"本机同一账户下的程序可读取当前列表、切换照片、调色并导出，包括输入目录以外的图库照片。编辑会保存到图库。切换图库和下次启动时自动开启。再次点击此菜单即可撤销授权。";
-    [alert addButtonWithTitle:@"允许并记住"];
-    [alert addButtonWithTitle:@"取消"];
+    alert.messageText=en ? @"Allow Agent to Control Editor Window & Remember?" : @"允许 Agent 控制编辑窗口并记住授权？";
+    alert.informativeText=en
+        ? @"Local programs under your macOS account can read the current catalog list, switch photos, edit, manage variants/metadata, cull, and export. Changes are saved to your catalog. Click this menu item again anytime to revoke."
+        : @"本机同一账户下的程序可读取当前列表、切换照片、调色、选片管理副本并导出，包括输入目录以外的图库照片。编辑会保存到图库。切换图库和下次启动时自动开启。再次点击此菜单即可撤销授权。";
+    [alert addButtonWithTitle:(en ? @"Allow & Remember" : @"允许并记住")];
+    [alert addButtonWithTitle:(en ? @"Cancel" : @"取消")];
     if ([alert runModal]==NSAlertFirstButtonReturn) [self rememberEditorControl:YES];
 }
 
@@ -314,7 +567,8 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                      samples:(NSArray*)samples
                       target:(NSURL*)target
                  destination:(ExportDestination*)dest jpeg:(NSData* __autoreleasing*)jpeg
-                    outStats:(KomaReferenceMatch::ImageStats*)outStats {
+                    outStats:(KomaReferenceMatch::ImageStats*)outStats
+                  visualOpts:(NSDictionary*)visualOpts {
     using namespace KomaAgent;
     auto entry=[self acquirePreviewAtPath:path photoId:path hitCache:nullptr];
     if (!entry || !entry->matches(path)) return failure(@"decode_failed",@"Cannot decode the input photo.");
@@ -356,13 +610,88 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
     uint64_t sum=0;
     for (int i=0;i<256;i++) sum+=uint64_t(hist.luma[i])*i;
     result[@"meanLuma"]=@(double(sum)/(255.*hist.total_pixels));
+
+    // Track A: Full quantitative diagnostics (curves, RGB histograms, OkLab casts, sharpness, anomalies)
     KomaReferenceMatch::ImageStats stats=KomaReferenceMatch::analyze_float_rgba(outputPixels,plane.width,plane.height,false);
+    // Enrich with TRUE wide-gamut (Display P3 / Rec.2020) measurement from v8 engine GPU output
+    // Project through active crop/rotation plane when geometry corrections are present.
+    if (_renderVersion>=8 && stats.valid) {
+        std::vector<float> wideP3(size_t(_prevW)*_prevH*4);
+        int useGraded = _lastGrading.enabled ? 1 : 0;
+        if (cf_engine_output_transform_hist(_engine, useGraded, CF_COLOR_SPACE_EXTENDED_LINEAR_P3,
+                                            CF_SOFT_PROOF_NONE, wideP3.data(), nullptr, nullptr)==0) {
+            if (!plane.identity()) {
+                std::unique_ptr<float,decltype(&free)> wideProj(KomaPhoto::project_extended(wideP3.data(), plane), &free);
+                if (wideProj) {
+                    KomaReferenceMatch::enrich_wide_gamut_from_ext_p3(wideProj.get(), plane.width, plane.height, stats);
+                } else {
+                    KomaReferenceMatch::enrich_wide_gamut_from_ext_p3(wideP3.data(), _prevW, _prevH, stats);
+                }
+            } else {
+                KomaReferenceMatch::enrich_wide_gamut_from_ext_p3(wideP3.data(), _prevW, _prevH, stats);
+            }
+        }
+    }
     if (outStats) *outStats=stats;
     if (stats.valid) result[@"diagnostics"]=KomaReferenceMatch::diagnostics_dict(stats,hist.luma,hist.total_pixels);
     if (samples.count) result[@"samples"]=agentSamples(samples,outputPixels,plane);
+
+    NSString* visualMode=[visualOpts[@"visualMode"] isKindOfClass:NSString.class] ? visualOpts[@"visualMode"] : @"current";
+    BOOL includeDelta=[visualOpts[@"includeDelta"] boolValue] || [visualMode isEqual:@"compare"];
+    if (includeDelta && stats.valid && entry->origJpeg.length) {
+        KomaReferenceMatch::ImageStats origStats=KomaReferenceMatch::analyze_image_data(entry->origJpeg,nullptr);
+        if (origStats.valid) result[@"deltaFromOriginal"]=KomaReferenceMatch::delta_dict(stats,origStats);
+    }
+
+    size_t proofW=plane.width, proofH=plane.height;
+    // Track B: Real-time visual proof rendering (current / compare / crop / scopes)
     if (jpeg || target) {
-        CGImageRef image=create_cgimage_from_srgb_float(outputPixels,plane.width,plane.height,false);
-        if (!image) return failure(@"preview_failed",@"Cannot create preview image.");
+        CGImageRef baseImg=create_cgimage_from_srgb_float(outputPixels,plane.width,plane.height,false);
+        if (!baseImg) return failure(@"preview_failed",@"Cannot create preview image.");
+        size_t reqMaxEdge=[visualOpts[@"maxEdge"] unsignedIntegerValue];
+        CGImageRef image=nil;
+        if ([visualMode isEqual:@"compare"] && entry->origJpeg.length) {
+            CGImageRef origCg=nullptr;
+            if (!plane.identity() && !entry->linearRgba.empty()) {
+                // Project original linear preview through the exact same crop/rotation plane so L/R align 1:1
+                std::vector<float> origSrgb(size_t(_prevW)*_prevH*4);
+                const float gain = _isRaw ? std::exp2(entry->autoEv) : 1.0f;
+                auto toSrgb = [](float v) {
+                    v = std::clamp(v, 0.f, 1.f);
+                    return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+                };
+                const size_t nPix = size_t(_prevW) * _prevH;
+                for (size_t i = 0; i < nPix; ++i) {
+                    const float* s = entry->linearRgba.data() + 4 * i;
+                    float* d = origSrgb.data() + 4 * i;
+                    d[0] = toSrgb(s[0] * gain);
+                    d[1] = toSrgb(s[1] * gain);
+                    d[2] = toSrgb(s[2] * gain);
+                    d[3] = 1.f;
+                }
+                std::unique_ptr<float,decltype(&free)> origProj(KomaPhoto::project(origSrgb.data(), plane), &free);
+                if (origProj) origCg = create_cgimage_from_srgb_float(origProj.get(), plane.width, plane.height, false);
+            }
+            if (!origCg) {
+                CGImageSourceRef osrc=CGImageSourceCreateWithData((__bridge CFDataRef)entry->origJpeg,nullptr);
+                origCg=osrc ? CGImageSourceCreateImageAtIndex(osrc,0,nullptr) : nullptr;
+                if (osrc) CFRelease(osrc);
+            }
+            if (origCg) {
+                image=KomaVisualProof::render_side_by_side(origCg,baseImg,@"ORIGINAL",@"GRADED",reqMaxEdge ?: 1600);
+                CGImageRelease(origCg);
+            }
+        } else if ([visualMode isEqual:@"crop"]) {
+            image=KomaVisualProof::render_crop(baseImg,visualOpts[@"roi"],reqMaxEdge ?: 1600);
+        } else if ([visualMode isEqual:@"scopes"] && stats.valid) {
+            image=KomaVisualProof::render_with_scopes_hud(baseImg,stats,hist.shadow_clip_pct,hist.highlight_clip_pct,reqMaxEdge ?: 1600);
+        }
+        if (!image) {
+            image=reqMaxEdge ? KomaVisualProof::resize_if_needed(baseImg,reqMaxEdge) : CGImageRetain(baseImg);
+        }
+        CGImageRelease(baseImg);
+        proofW=CGImageGetWidth(image);
+        proofH=CGImageGetHeight(image);
         // Keep the inline proof and the local JPEG at the same quality.
         if (jpeg) *jpeg=encode_cgimage_to_jpeg(image,.95f);
         if (jpeg && ![*jpeg length]) {
@@ -375,6 +704,13 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         if (!ok) return failure(@"write_failed",dest->message());
         if (target) result[@"output"]=saved.lastPathComponent;
     }
+    result[@"dualTrack"]=@{
+        @"dataTrack":@(stats.valid),
+        @"visualTrack":@(jpeg != nullptr || target != nil),
+        @"visualMode":visualMode,
+        @"previewWidth":@(proofW),
+        @"previewHeight":@(proofH)
+    };
     return result;
 }
 
@@ -420,7 +756,12 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             NSMutableDictionary* info=[@{@"ok":@YES,@"apiVersion":@1,@"renderVersion":@(CF_RENDER_VERSION),
                 @"profiles":catalog,@"includeImages":@(images),@"editor":@(editor),
                 @"previewEdit":@(editor),@"maxColorSamples":@(images ? maxColorSamples : 0),
-                @"capabilities":@{@"diagnostics":@YES,@"referenceMatch":@YES,@"presets":@(editor),@"batchSync":@(editor)}} mutableCopy];
+                @"capabilities":@{
+                    @"diagnostics":@YES,@"dualTrack":@YES,@"referenceMatch":@YES,@"culling":@YES,
+                    @"visualModes":@[@"current",@"compare",@"crop",@"scopes"],
+                    @"presets":@(editor),@"batchSync":@(editor),@"metadata":@(editor),
+                    @"exif":@(editor),@"variants":@(editor),@"batchExport":@(editor)
+                }} mutableCopy];
             NSDictionary* bundle=NSBundle.mainBundle.infoDictionary;
             info[@"appName"]=bundle[@"CFBundleDisplayName"] ?: @"Koma";
             info[@"appVersion"]=bundle[@"CFBundleShortVersionString"] ?: @"";
@@ -433,19 +774,97 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         bool live=[name hasPrefix:@"koma_editor_"];
         bool analyze=[name isEqual:@"koma_analyze"];
         bool preview=[name isEqual:@"koma_preview"] || [name isEqual:@"koma_editor_preview"];
+        bool batchExport=[name isEqual:@"koma_editor_batch_export"];
         NSDictionary* snapshot=nil;
         if (live) {
-            // Samples belong to this client, not the window or the saved edit.
+            // Samples and visual-only options belong to this client, not the window or saved edit.
             NSMutableDictionary* command=[args mutableCopy];
-            [command removeObjectForKey:@"samples"];
+            [command removeObjectsForKeys:@[@"samples",@"visualMode",@"roi",@"maxEdge",@"includeDelta"]];
             snapshot=KomaEditor::request(name,command);
-            if (![snapshot[@"ok"] boolValue] || (!preview && ![name isEqual:@"koma_editor_export"])) return snapshot;
+            if (![snapshot[@"ok"] boolValue] || (!preview && ![name isEqual:@"koma_editor_export"] && !batchExport)) return snapshot;
+            if (batchExport) {
+                NSArray* items=snapshot[@"batchExportItems"];
+                NSDictionary* cfg=snapshot[@"batchExportConfig"] ?: @{};
+                if (![items isKindOfClass:NSArray.class]) return failure(@"editor_error",@"Invalid batch export snapshot.");
+                auto dest=outputIdentity;
+                if (!dest.available(output)) return failure(@"output_unavailable",dest.message());
+                if (!self->_engine) {
+                    char err[512]{};
+                    [self initializeEngine:err capacity:sizeof(err)];
+                    if (!self->_engine) return failure(@"engine_unavailable",@(err));
+                }
+                NSString* fmt=cfg[@"format"] ?: @"jpg";
+                NSString* ext=@{@"jpg":@"jpg",@"png":@"png",@"tiff16":@"tif",@"heic":@"heic"}[fmt] ?: @"jpg";
+                NSString* prefix=cfg[@"prefix"] ?: @"";
+                NSString* suffix=cfg[@"suffix"] ?: @"";
+                NSDictionary* expOpts=cfg[@"exportOptions"] ?: @{};
+                NSMutableArray* exported=[NSMutableArray array];
+                NSMutableArray* failed=[NSMutableArray array];
+                self->_activePreview.reset();
+                for (NSDictionary* item in items) @autoreleasepool {
+                    NSString* pPath=item[@"path"];
+                    NSString* fname=item[@"filename"] ?: pPath.lastPathComponent;
+                    NSString* stem=fname.stringByDeletingPathExtension;
+                    NSString* outName=[NSString stringWithFormat:@"%@%@%@.%@",prefix,stem,suffix,ext];
+                    if (!filename(outName)) outName=[NSString stringWithFormat:@"%@.%@",item[@"photoId"],ext];
+                    NSURL* dstUrl=[output URLByAppendingPathComponent:outName isDirectory:NO];
+                    NSMutableDictionary* p=[item[@"edit"] isKindOfClass:NSDictionary.class] ? [item[@"edit"] mutableCopy] : [NSMutableDictionary dictionary];
+                    if (expOpts.count) p[@"exportOptions"]=expOpts;
+                    ExportDestination itemDest=outputIdentity;
+                    NSURL* saved=nil;
+                    if ([self exportPhoto:pPath photoId:item[@"photoId"] params:p formatTag:fmt targetURL:dstUrl savedURL:&saved destination:&itemDest]) {
+                        [exported addObject:@{
+                            @"photoId":item[@"photoId"],@"filename":fname,@"output":saved.lastPathComponent,
+                            @"format":fmt,@"width":@(itemDest.width),@"height":@(itemDest.height),
+                            @"bitsPerChannel":@(itemDest.bitsPerChannel),
+                            @"colorSpace":expOpts[@"colorSpace"] ?: @"sRGB"
+                        }];
+                    } else {
+                        [failed addObject:@{@"photoId":item[@"photoId"],@"filename":fname,@"error":itemDest.message()}];
+                    }
+                }
+                return @{@"ok":@YES,@"revision":snapshot[@"revision"] ?: @"",
+                         @"exportedCount":@(exported.count),@"failedCount":@(failed.count),
+                         @"items":exported,@"failed":failed};
+            }
             if (!valid_catalog_edit(snapshot[@"snapshot"]) || ![snapshot[@"path"] isKindOfClass:NSString.class])
                 return failure(@"editor_error",@"Invalid render snapshot.");
         } else {
             auto src=sourceIdentity;
             if (!src.available(input)) return failure(@"input_unavailable",@"Input folder unavailable or replaced.");
             if ([name isEqual:@"koma_list_photos"]) return photos(input,[args[@"offset"] unsignedIntegerValue]);
+            if ([name isEqual:@"koma_cull"]) {
+                NSArray* requested=args[@"inputs"];
+                if (!requested.count) {
+                    NSDictionary* listed=photos(input,0);
+                    if (![listed[@"ok"] boolValue]) return listed;
+                    NSArray* all=listed[@"photos"] ?: @[];
+                    requested=all.count>50 ? [all subarrayWithRange:NSMakeRange(0,50)] : all;
+                }
+                NSMutableArray* scored=[NSMutableArray arrayWithCapacity:requested.count];
+                for (NSString* fname in requested) @autoreleasepool {
+                    if (!photo(input,fname)) return failure(@"invalid_input",@"All inputs must be regular image files in the input folder.");
+                    NSURL* url=[input URLByAppendingPathComponent:fname isDirectory:NO];
+                    KomaReferenceMatch::ImageStats st=KomaReferenceMatch::analyze_image_url(url,nullptr);
+                    if (!st.valid) {
+                        auto entry=[self acquirePreviewAtPath:url.path photoId:url.path hitCache:nullptr];
+                        if (entry && entry->origJpeg.length)
+                            st=KomaReferenceMatch::analyze_image_data(entry->origJpeg,nullptr);
+                    }
+                    if (!st.valid) continue;
+                    double shClip=(st.chClipLow[0]+st.chClipLow[1]+st.chClipLow[2])/3.0;
+                    double hiClip=(st.chClipHigh[0]+st.chClipHigh[1]+st.chClipHigh[2])/3.0;
+                    NSMutableDictionary* item=[KomaReferenceMatch::cull_score_dict(st,shClip,hiClip) mutableCopy];
+                    item[@"input"]=fname;
+                    item[@"p50"]=@(KomaReferenceMatch::rd3(st.p50));
+                    item[@"contrast"]=@(KomaReferenceMatch::rd3(st.contrast));
+                    [scored addObject:item];
+                }
+                [scored sortUsingComparator:^NSComparisonResult(NSDictionary* a, NSDictionary* b) {
+                    return [b[@"overallScore"] compare:a[@"overallScore"]];
+                }];
+                return @{@"ok":@YES,@"evaluatedCount":@(scored.count),@"ranked":scored};
+            }
         }
         NSString* file=args[@"input"];
         NSString* out=args[@"output"];
@@ -458,9 +877,9 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         if (!live && !photo(input,file)) return failure(@"invalid_input",@"Expected a regular image file directly in the input folder.");
         if (!live && [edit[@"rawGray"] count] && ![cf_raw_extensions() containsObject:file.pathExtension.lowercaseString])
             return failure(@"invalid_edit",@"A gray card sample requires a RAW source.");
-        NSString* format=@{@"jpg":@"jpg",@"jpeg":@"jpg",@"png":@"png",@"tif":@"tiff16",@"tiff":@"tiff16"}[out.pathExtension.lowercaseString ?: @""];
-        if (out && (!filename(out) || !format || (preview && ![format isEqual:@"jpg"])))
-            return failure(@"invalid_output",preview ? @"Expected a JPEG filename." : @"Expected a JPEG, PNG or TIFF filename.");
+        NSString* format=@{@"jpg":@"jpg",@"jpeg":@"jpg",@"png":@"png",@"tif":@"tiff16",@"tiff":@"tiff16",@"heic":@"heic",@"heif":@"heic"}[out.pathExtension.lowercaseString ?: @""];
+        if (out && (!filename(out) || !format || ((preview || analyze) && ![format isEqual:@"jpg"])))
+            return failure(@"invalid_output",(preview || analyze) ? @"Expected a JPEG filename." : @"Expected a JPEG, PNG, TIFF or HEIC filename.");
         auto dest=outputIdentity;
         if (out && !dest.available(output)) return failure(@"output_unavailable",dest.message());
         NSURL* target=out ? [output URLByAppendingPathComponent:out isDirectory:NO] : nil;
@@ -492,41 +911,91 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         }
         if (self->_pressure.load() & DISPATCH_MEMORYPRESSURE_CRITICAL)
             return failure(@"memory_pressure",@"Free memory and retry.");
+        NSMutableDictionary* visualOpts=[NSMutableDictionary dictionary];
+        if (args[@"visualMode"]) visualOpts[@"visualMode"]=args[@"visualMode"];
+        if (args[@"roi"]) visualOpts[@"roi"]=args[@"roi"];
+        if (args[@"maxEdge"]) visualOpts[@"maxEdge"]=args[@"maxEdge"];
+        if (args[@"includeDelta"]) visualOpts[@"includeDelta"]=args[@"includeDelta"];
+
         if (analyze) {
             KomaReferenceMatch::ImageStats srcStats{};
+            NSString* refFile=args[@"reference"];
+            BOOL wantVisual=(images || target != nil);
+            NSData* targetJpeg=nil;
             NSDictionary* srcResp=[self agentPreview:path params:params lastBase:&lastBase samples:nil
-                target:nil destination:&dest jpeg:nullptr outStats:&srcStats];
+                target:(refFile.length ? nil : target) destination:&dest
+                jpeg:wantVisual ? &targetJpeg : nullptr outStats:&srcStats visualOpts:visualOpts];
             if (![srcResp[@"ok"] boolValue]) return srcResp;
             NSMutableDictionary* outDict=[srcResp mutableCopy];
             outDict[@"input"]=file;
-            NSString* refFile=args[@"reference"];
             if (refFile.length) {
                 if (!photo(input,refFile))
                     return failure(@"invalid_input",@"Expected a regular reference image file directly in the input folder.");
                 NSURL* refUrl=[input URLByAppendingPathComponent:refFile isDirectory:NO];
-                NSData* refData=[NSData dataWithContentsOfURL:refUrl];
-                KomaReferenceMatch::ImageStats refStats=KomaReferenceMatch::analyze_image_data(refData,nullptr);
+                KomaReferenceMatch::ImageStats refStats=KomaReferenceMatch::analyze_image_url(refUrl,nullptr);
                 if (!refStats.valid) {
                     // Fallback through the native RAW/image preview decoder for RAW references
                     NSDictionary* refResp=[self agentPreview:refUrl.path params:@{@"renderVersion":@(CF_RENDER_VERSION),@"filmDisabled":@YES}
-                        lastBase:&lastBase samples:nil target:nil destination:&dest jpeg:nullptr outStats:&refStats];
+                        lastBase:&lastBase samples:nil target:nil destination:&dest jpeg:nullptr outStats:&refStats visualOpts:nil];
                     if (![refResp[@"ok"] boolValue] || !refStats.valid)
                         return failure(@"decode_failed",@"Cannot decode the reference image.");
                 }
                 outDict[@"reference"]=refFile;
                 outDict[@"referenceDiagnostics"]=KomaReferenceMatch::diagnostics_dict(refStats);
-                NSDictionary* matched=KomaReferenceMatch::build_agent_match(refStats,srcStats);
+                NSDictionary* matched = self->_activePreview
+                    ? [self runClosedLoopReferenceMatch:refStats srcStats:srcStats
+                                                  entry:*self->_activePreview thumbDataUrl:nil forAgent:YES]
+                    : KomaReferenceMatch::build_agent_match(refStats,srcStats);
                 if (matched) {
                     outDict[@"summary"]=matched[@"summary"];
                     outDict[@"delta"]=matched[@"delta"];
                     outDict[@"proposals"]=matched[@"proposals"];
                 }
+                // Dual-Track Reference Visual: side-by-side TARGET | REFERENCE image
+                if (wantVisual && targetJpeg.length) {
+                    CGImageSourceRef tSrc=CGImageSourceCreateWithData((__bridge CFDataRef)targetJpeg,nullptr);
+                    CGImageRef tCg=tSrc ? CGImageSourceCreateImageAtIndex(tSrc,0,nullptr) : nullptr;
+                    if (tSrc) CFRelease(tSrc);
+                    CGImageSourceRef rSrc=CGImageSourceCreateWithURL((__bridge CFURLRef)refUrl,nullptr);
+                    CGImageRef rCg=rSrc ? CGImageSourceCreateThumbnailAtIndex(rSrc,0,(__bridge CFDictionaryRef)@{
+                        (id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                        (id)kCGImageSourceCreateThumbnailWithTransform:@YES,
+                        (id)kCGImageSourceThumbnailMaxPixelSize:@1600
+                    }) : nullptr;
+                    if (rSrc) CFRelease(rSrc);
+                    if (tCg && rCg) {
+                        size_t maxW=[visualOpts[@"maxEdge"] unsignedIntegerValue] ?: 1600;
+                        CGImageRef side=KomaVisualProof::render_side_by_side(tCg,rCg,@"TARGET",@"REFERENCE",maxW);
+                        if (side) {
+                            if (jpeg && images) *jpeg=encode_cgimage_to_jpeg(side,.92f);
+                            if (target) {
+                                NSURL* saved=nil;
+                                if (!save_cgimage_to_url(side,target,@"jpg",&saved,&dest)) {
+                                    CGImageRelease(side); CGImageRelease(tCg); CGImageRelease(rCg);
+                                    return failure(@"write_failed",dest.message());
+                                }
+                                outDict[@"output"]=saved.lastPathComponent;
+                            }
+                            outDict[@"dualTrack"]=@{
+                                @"dataTrack":@YES,@"visualTrack":@YES,@"visualMode":@"reference_compare",
+                                @"previewWidth":@(CGImageGetWidth(side)),@"previewHeight":@(CGImageGetHeight(side))
+                            };
+                            CGImageRelease(side);
+                        }
+                    } else if (jpeg && images) {
+                        *jpeg=targetJpeg;
+                    }
+                    if (tCg) CGImageRelease(tCg);
+                    if (rCg) CGImageRelease(rCg);
+                }
+            } else if (jpeg && images && targetJpeg.length) {
+                *jpeg=targetJpeg;
             }
             return outDict;
         }
         if (preview) {
             NSDictionary* response=[self agentPreview:path params:params lastBase:&lastBase samples:args[@"samples"]
-                target:target destination:&dest jpeg:images ? jpeg : nullptr outStats:nullptr];
+                target:target destination:&dest jpeg:images ? jpeg : nullptr outStats:nullptr visualOpts:visualOpts];
             if (live && [response[@"ok"] boolValue] && (args[@"edit"] || [args[@"resetGrading"] boolValue])) {
                 NSMutableDictionary* trial=[response mutableCopy];
                 trial[@"previewOnly"]=@YES;

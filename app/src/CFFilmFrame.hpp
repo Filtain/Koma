@@ -59,6 +59,25 @@ CGImageRef cf_apply_film_frame(CGImageRef srcPhoto,
                                bool bits16,
                                CFFrameInset* outInset);
 
+// Compose two independently developed/graded half-frame exposures side-by-side into
+// a single 36x24mm frame with an authentic emulsion septum divider.
+// style: 0 = 135 sprocket film border, 1 = darkroom matte border, 2 = archival gallery white.
+CGImageRef cf_compose_half_frame_diptych(CGImageRef leftPhoto,
+                                         CGImageRef rightPhoto,
+                                         const CFFilmFrameOptions& opt,
+                                         bool bits16,
+                                         double septumPct,
+                                         int style,
+                                         bool crop34);
+
+// Render a physical-scale Darkroom Contact Sheet / Light Table export.
+// items: array of @{@"image": (__bridge id)CGImageRef, @"formatMm": @(36), @"frameNum": @(1), @"label": @"..."}
+// theme: 0 = 5000K backlit light table, 1 = 3200K warm light table, 2 = darkroom charcoal contact paper.
+CGImageRef cf_render_contact_sheet(NSArray<NSDictionary*>* items,
+                                   NSString* title,
+                                   int theme,
+                                   bool bits16);
+
 // Shared ColorSync-safe helpers for mount & film-frame canvas rendering.
 // Inherits photo's RGB output color space (falling back to kCGColorSpaceSRGB if null, non-RGB,
 // indexed, or unsupported for integer bitmap contexts). Caller must CGColorSpaceRelease.

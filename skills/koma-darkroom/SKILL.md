@@ -15,16 +15,24 @@ Your job is to act like a **master darkroom printer + colorist**: diagnose quant
 
 Always follow this strict layer order to prevent conflicting/stacked edits:
 
-### Stage 0 — Quantitative Diagnosis (Before touching any slider!)
-1. In live editor mode, call `koma_editor_state` to inspect `photoId`, `revision`, `renderVersion`, and current `edit`.
-2. Call `koma_editor_preview(revision=...)` (or `koma_analyze(input=...)` in headless mode) to obtain **quantitative scopes (`diagnostics`)**:
-   - `tones`: `p02`, `p10`, `p25`, `p50` (midtone), `p75`, `p90`, `p98`, `contrast`, `dynamicRange`
-   - `zones`: OkLab `(a, b)` ambient cast in `shadows`, `midtones`, `highlights` (`+a` magenta / `-a` green, `+b` warm yellow / `-b` cool blue)
+### Stage 0 — Dual-Track Diagnosis (Quantitative Data + Real-Time Visuals — Before touching any slider!)
+Always inspect **BOTH tracks simultaneously** so numerical colorimetry and direct visual perception cross-check each other:
+
+1. Read state & optics: call `koma_editor_state` and `koma_editor_exif` (inspects camera, lens, focal length, aperture, shutter, ISO, RAW flag, and `KomaLensDB` optical profile).
+2. **Track A — Quantitative Telemetry (`diagnostics`)** via `koma_editor_preview(revision=..., includeDelta=true)` or `koma_analyze(input=...)`:
+   - `toneCurve` (`p00`–`p100`) & `rgbCurves` (per-channel R/G/B `p05/p25/p50/p75/p95`) + `histogram16` & `rgbHistogram16`
+   - `gamut`: true wide-gamut `outOfSrgbPct`, `outOfP3Pct`, `srgbCoveragePct`, per-channel `channelClipPct` (`rHigh/gHigh/bHigh/rLow/gLow/bLow`), `saturationDist`, and 8-sector OkLCH `hueSectors`
+   - `zones`: OkLab `(a, b)` ambient cast in `shadows`, `midtones`, `highlights`
    - `skin`: `fraction`, `meanLuma`, `warmthB`
-   - `framing`: `centerLuma`, `outerLuma`, `darkOuterFrac`, `brightFrac`
-   - `histogram16`: 16-bin normalized luminance distribution
-   - `shadowClipPct` & `highlightClipPct`
-3. **Reference Matching**: If the user supplies a reference image in the input folder, call `koma_analyze(input=target, reference=ref)` first. It returns exact tonal/color-cast `delta` plus **3 schema-valid starting proposals** (`balanced`, `atmosphere`, `film_pure`) that you can trial and refine.
+   - `quality`: `sharpnessScore` (0–100) & `focusVerdict` (`sharp | acceptable | soft`)
+   - `anomalies`: machine-readable flags (`red_channel_clip`, `highlight_clip`, `shadow_crush`, `skin_too_dark`, `oversaturated_gamut`, `soft_focus`, etc.)
+   - `deltaFromOriginal`: exact numerical shift vs original
+3. **Track B — Real-Time Visual Proof** (enable `--include-images` or pass `output="proof.jpg"`):
+   - `visualMode="current"`: inspect full rendered aesthetics, skin naturalness, halation, and atmosphere directly
+   - `visualMode="compare"`: inspect **ORIGINAL | GRADED** side-by-side in one frame
+   - `visualMode="crop"` + `roi=[x, y, w, h]`: inspect 1:1 focus sharpness, physical grain, skin texture, and mask edges
+   - `visualMode="scopes"`: inspect the rendered image + live RGB histogram, tone/RGB curves, and gamut HUD strip together
+4. **Reference Matching**: Call `koma_analyze(input=target, reference=ref)` — returns BOTH side-by-side **TARGET | REFERENCE** visual proof AND exact tonal/color deltas + **3 closed-loop refined proposals across all 35 physical stocks**.
 
 ### Stage 1 — Geometry & Cleanup (`corrections`, pre-develop)
 Fix framing before judging exposure/color:
@@ -62,15 +70,19 @@ Use masks to shape depth rather than over-processing globally:
 - `kind: 6` (**AI Sky**, on-device Core ML, macOS 15+): recover bright skies (`ev: -0.25..-0.55`, `highlights: -0.20`, subtle cool `temp: -0.05`).
 - `kind: 2` (**Radial**) / `kind: 1` (**Linear**): subtle vignette/light-falloff sculpting when AI masks aren't needed.
 
-### Stage 5 — Trial, Verify, Commit, Harmonize & Export
-1. **Always trial first**: Call `koma_editor_preview(revision, edit=candidate, samples=[...])` — this renders non-destructively without touching UI, history, or library.
-2. Compare `diagnostics` & `samples` (and visual preview if `--include-images` is enabled). Iterate until clean.
-3. **Commit once**: Call `koma_editor_apply(revision, edit=chosen)` — creates a single clean undo step (`⌘Z`).
-4. **Show the user**: Call `koma_editor_view(revision, compare=true, split=0.5)` so the user immediately sees Before/After.
+### Stage 5 — Dual-Track Verify, Commit, Variants, Cull, Harmonize & Batch Deliver
+1. **Always trial & dual-track verify first**: Call `koma_editor_preview(revision, edit=candidate, visualMode="compare", includeDelta=true, samples=[...])` — verify BOTH Track A (curves, gamut, per-channel clipping, OkLab casts, anomalies) AND Track B (live Before|After image + optional `visualMode="crop"` on faces/highlights) without touching history or library.
+2. **Commit once**: Call `koma_editor_apply(revision, edit=chosen)` — creates a single clean undo step (`⌘Z`).
+3. **Explore multiple styles non-destructively (Virtual Copies)**: Use `koma_editor_variant(revision, action="create", name="Portra RA-4", edit=...)` to create multiple looks on the same RAW, then `koma_editor_variant(revision, action="compare", variantId=...)` for live A/B split comparison.
+4. **Cull & Organize shoots**:
+   - Auto-rank sharpness, exposure & clipping: `koma_cull` (headless) or `koma_editor_cull(revision, photoIds=[...], applyRatings=true, minStarToFavorite=4)`.
+   - Manage stars, color tags, favorites & albums: `koma_editor_meta(revision, action="update"|"createAlbum"|"addToAlbum", ...)`.
 5. **Save or Batch-Sync when requested**:
    - Save reusable look: `koma_editor_presets(revision, action="save", name="...")` or apply a look: `koma_editor_presets(revision, action="apply", name="...", strength=0.8)`.
    - Harmonize an entire shoot: list photos with `koma_editor_photos`, then call `koma_editor_sync(revision, photoIds=[...], includeMasks=false)` — preserves every photo's crop, straighten, heal/clone spots, and RAW 18% gray card automatically!
-6. **Export**: Call `koma_editor_export(revision, output="final.tiff", exportOptions={"colorSpace": "displayP3"})` (omit sizing for full resolution; use `.tiff` for 16-bit archival or `.jpg` with `jpegQuality: 95` for web).
+6. **Single or Batch Export**:
+   - Single photo: `koma_editor_export(revision, output="final.heic", exportOptions={"colorSpace": "displayP3"})` (supports `.jpg`, `.png`, 10-bit `.heic`, 16-bit `.tiff`; preserves EXIF with GPS stripped by default).
+   - Entire batch: `koma_editor_batch_export(revision, photoIds=[...], format="heic", suffix="_koma", exportOptions={"colorSpace": "displayP3"})`.
 
 ---
 

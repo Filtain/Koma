@@ -1,4 +1,5 @@
 #import "CFFilmFrame.hpp"
+#import "KomaLensDB.hpp"
 #import <Cocoa/Cocoa.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
@@ -31,8 +32,15 @@ NSDictionary* cf_photo_metadata(NSString* path) {
     double time = [e[@"ExposureTime"] doubleValue];
     id iso = e[@"ISOSpeedRatings"] ?: e[@"PhotographicSensitivity"];
     if ([iso isKindOfClass:NSArray.class]) iso = [iso firstObject];
-    if (mm > 0) data[@"focal"] = [NSString stringWithFormat:@"%.4gmm", mm];
-    if (f > 0) data[@"aperture"] = [NSString stringWithFormat:@"f/%.1f", f];
+    if (mm > 0) {
+        data[@"focal"] = [NSString stringWithFormat:@"%.4gmm", mm];
+        data[@"focalMm"] = @(mm);
+    }
+    if (f > 0) {
+        data[@"aperture"] = [NSString stringWithFormat:@"f/%.1f", f];
+        data[@"fNumber"] = @(f);
+    }
+    data[@"lensProfile"] = KomaLensDB::match(data[@"camera"], data[@"lens"], mm, f);
     if (time > 0) data[@"shutter"] = time <= .25 && fabs(1/time-round(1/time)) < .05
         ? [NSString stringWithFormat:@"1/%.0fs", 1/time] : [NSString stringWithFormat:@"%.3gs", time];
     if ([iso integerValue] > 0) data[@"iso"] = [NSString stringWithFormat:@"ISO %ld", (long)[iso integerValue]];

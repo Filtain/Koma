@@ -1041,3 +1041,386 @@ CGImageRef cf_apply_film_frame(CGImageRef srcPhoto,
     }
     return framed ? framed : CGImageRetain(srcPhoto);
 }
+
+// ---------------------------------------------------------------------------
+// Half-Frame Diptych Compositor (Two 18x24mm Exposures in One 36x24mm Frame)
+// ---------------------------------------------------------------------------
+
+static CGImageRef center_crop_to_aspect(CGImageRef img, double targetAspect) {
+    if (!img) return nullptr;
+    const size_t w = CGImageGetWidth(img);
+    const size_t h = CGImageGetHeight(img);
+    if (!w || !h || targetAspect <= 0.0) return CGImageRetain(img);
+    const double curAspect = double(w) / double(h);
+    if (std::fabs(curAspect - targetAspect) < 0.01) return CGImageRetain(img);
+    CGRect cropRect;
+    if (curAspect > targetAspect) {
+        double nw = std::max(1.0, std::round(double(h) * targetAspect));
+        double x0 = std::floor((double(w) - nw) * 0.5);
+        cropRect = CGRectMake(x0, 0, nw, double(h));
+    } else {
+        double nh = std::max(1.0, std::round(double(w) / targetAspect));
+        double y0 = std::floor((double(h) - nh) * 0.5);
+        cropRect = CGRectMake(0, y0, double(w), nh);
+    }
+    CGImageRef cropped = CGImageCreateWithImageInRect(img, cropRect);
+    return cropped ? cropped : CGImageRetain(img);
+}
+
+CGImageRef cf_compose_half_frame_diptych(CGImageRef leftPhoto,
+                                         CGImageRef rightPhoto,
+                                         const CFFilmFrameOptions& opt,
+                                         bool bits16,
+                                         double septumPct,
+                                         int style,
+                                         bool crop34) {
+    if (!leftPhoto || !rightPhoto) return nullptr;
+    CGImageRef leftSrc = crop34 ? center_crop_to_aspect(leftPhoto, 0.75) : CGImageRetain(leftPhoto);
+    CGImageRef rightSrc = crop34 ? center_crop_to_aspect(rightPhoto, 0.75) : CGImageRetain(rightPhoto);
+    if (!leftSrc || !rightSrc) {
+        if (leftSrc) CGImageRelease(leftSrc);
+        if (rightSrc) CGImageRelease(rightSrc);
+        return nullptr;
+    }
+
+    const double wL0 = double(CGImageGetWidth(leftSrc));
+    const double hL0 = double(CGImageGetHeight(leftSrc));
+    const double wR0 = double(CGImageGetWidth(rightSrc));
+    const double hR0 = double(CGImageGetHeight(rightSrc));
+
+    // Match both half-frames to a shared crisp height (capped to 4200px to keep memory safe)
+    const size_t targetH = static_cast<size_t>(std::clamp(std::max(hL0, hR0), 320.0, 4200.0));
+    const size_t wL = std::max<size_t>(1, static_cast<size_t>(std::lround(targetH * (wL0 / std::max(1.0, hL0)))));
+    const size_t wR = std::max<size_t>(1, static_cast<size_t>(std::lround(targetH * (wR0 / std::max(1.0, hR0)))));
+    const double clampedSeptum = std::clamp(septumPct, 0.006, 0.06);
+    const size_t septumPx = std::max<size_t>(4, static_cast<size_t>(std::lround((wL + wR) * clampedSeptum)));
+
+    const size_t innerW = wL + septumPx + wR;
+    const size_t innerH = targetH;
+
+    // Step 1: Composite side-by-side inner gate with authentic emulsion septum
+    CGContextRef innerCtx = cf_create_canvas_context(innerW, innerH, bits16, leftSrc);
+    if (!innerCtx) {
+        CGImageRelease(leftSrc);
+        CGImageRelease(rightSrc);
+        return nullptr;
+    }
+    CGContextSetInterpolationQuality(innerCtx, kCGInterpolationHigh);
+    if (style == 2) {
+        // Archival warm white paper septum
+        cf_set_srgb_fill(innerCtx, 248.0 / 255.0, 247.0 / 255.0, 244.0 / 255.0, 1.0);
+    } else {
+        // Deep matte film emulsion septum
+        cf_set_srgb_fill(innerCtx, 0.035, 0.032, 0.030, 1.0);
+    }
+    CGContextFillRect(innerCtx, CGRectMake(0, 0, innerW, innerH));
+
+    CGRect leftRect = CGRectMake(0, 0, wL, innerH);
+    CGRect rightRect = CGRectMake(wL + septumPx, 0, wR, innerH);
+    CGContextDrawImage(innerCtx, leftRect, leftSrc);
+    CGContextDrawImage(innerCtx, rightRect, rightSrc);
+
+    // Subtle organic gate edge shadow along septum for film/darkroom styles
+    if (style != 2) {
+        CGFloat edgeW = std::max<CGFloat>(1.5, septumPx * 0.14);
+        cf_set_srgb_fill(innerCtx, 0.01, 0.01, 0.01, 0.45);
+        CGContextFillRect(innerCtx, CGRectMake(wL - edgeW * 0.5, 0, edgeW, innerH));
+        CGContextFillRect(innerCtx, CGRectMake(wL + septumPx - edgeW * 0.5, 0, edgeW, innerH));
+    }
+
+    CGImageRef joined = CGBitmapContextCreateImage(innerCtx);
+    CGContextRelease(innerCtx);
+    CGImageRelease(leftSrc);
+    CGImageRelease(rightSrc);
+    if (!joined) return nullptr;
+
+    // Style 0: Classic 135 sprocket border wrapping the 36x24mm half-frame pair!
+    if (style == 0) {
+        CFFilmFrameOptions fopt = opt;
+        fopt.enable_film_border = true;
+        fopt.enable_date_back = false; // Individual frames already carry their own date backs if enabled
+        fopt.mount = nil;
+        fopt.format_width_mm = 36.0f;  // Two 18mm half-frames fill one standard 36mm 135 frame
+        CGImageRef framed = cf_apply_film_frame(joined, fopt, bits16, nullptr);
+        CGImageRelease(joined);
+        return framed;
+    }
+
+    // Style 1 (Darkroom Matte) or Style 2 (Archival Gallery White)
+    const size_t shortSide = std::min(innerW, innerH);
+    const size_t padSide = std::max<size_t>(24, static_cast<size_t>(std::lround(shortSide * 0.07)));
+    const size_t padTop = padSide;
+    const size_t padBot = padSide + std::max<size_t>(30, static_cast<size_t>(std::lround(shortSide * 0.055)));
+    const size_t cw = innerW + padSide * 2;
+    const size_t ch = innerH + padTop + padBot;
+
+    CGContextRef ctx = cf_create_canvas_context(cw, ch, bits16, joined);
+    if (!ctx) return joined;
+
+    const bool light = (style == 2);
+    if (light) {
+        cf_set_srgb_fill(ctx, 248.0 / 255.0, 247.0 / 255.0, 244.0 / 255.0, 1.0);
+    } else {
+        cf_set_srgb_fill(ctx, 20.0 / 255.0, 19.0 / 255.0, 18.0 / 255.0, 1.0);
+    }
+    CGContextFillRect(ctx, CGRectMake(0, 0, cw, ch));
+
+    CGRect photoBox = CGRectMake(padSide, padBot, innerW, innerH);
+    CGContextDrawImage(ctx, photoBox, joined);
+    CGImageRelease(joined);
+
+    if (light) {
+        cf_set_srgb_stroke(ctx, 215.0 / 255.0, 212.0 / 255.0, 205.0 / 255.0, 1.0);
+        CGContextSetLineWidth(ctx, std::max<CGFloat>(1.0, shortSide * 0.0012));
+        CGContextStrokeRect(ctx, CGRectMake(padSide, padBot, wL, innerH));
+        CGContextStrokeRect(ctx, CGRectMake(padSide + wL + septumPx, padBot, wR, innerH));
+    }
+
+    // Bottom darkroom/gallery caption
+    NSGraphicsContext* nsCtx = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:nsCtx];
+
+    CGFloat fontSize = std::max<CGFloat>(shortSide * 0.020, 13.0);
+    NSString* leftCap = opt.film_code.empty() ? @"KOMA HALF-FRAME" : [NSString stringWithUTF8String:opt.film_code.c_str()];
+    NSString* rightCap = [NSString stringWithFormat:@"HALF-FRAME DIPTYCH · %02d / %02dA", opt.frame_number, opt.frame_number];
+    NSColor* primaryInk = light
+        ? [NSColor colorWithSRGBRed:48/255.0 green:46/255.0 blue:43/255.0 alpha:1.0]
+        : [NSColor colorWithSRGBRed:228/255.0 green:185/255.0 blue:118/255.0 alpha:0.92];
+    NSColor* secondaryInk = light
+        ? [NSColor colorWithSRGBRed:132/255.0 green:128/255.0 blue:121/255.0 alpha:1.0]
+        : [NSColor colorWithSRGBRed:166/255.0 green:160/255.0 blue:152/255.0 alpha:0.78];
+
+    NSDictionary* attrL = @{
+        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:fontSize weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: primaryInk,
+        NSKernAttributeName: @(fontSize * 0.08),
+    };
+    NSDictionary* attrR = @{
+        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:fontSize * 0.86 weight:NSFontWeightRegular],
+        NSForegroundColorAttributeName: secondaryInk,
+        NSKernAttributeName: @(fontSize * 0.06),
+    };
+    NSSize szL = [leftCap sizeWithAttributes:attrL];
+    NSSize szR = [rightCap sizeWithAttributes:attrR];
+    CGFloat textY = (padBot - szL.height) * 0.50;
+    [leftCap drawAtPoint:NSMakePoint(padSide, textY) withAttributes:attrL];
+    [rightCap drawAtPoint:NSMakePoint(padSide + innerW - szR.width, textY) withAttributes:attrR];
+
+    [NSGraphicsContext restoreGraphicsState];
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Physical-Scale Light Table / Contact Sheet Exporter
+// ---------------------------------------------------------------------------
+
+static void physical_gate_mm(float formatMm, double imgAspect, double& outWmm, double& outHmm) {
+    double a = std::clamp(imgAspect, 0.35, 3.0);
+    if (formatMm <= 20.0f) {
+        // Half-frame: 18x24mm (short side 18mm, long side 24mm)
+        if (a <= 1.0) { outWmm = 18.0; outHmm = 18.0 / a; }
+        else { outHmm = 18.0; outWmm = 18.0 * a; }
+    } else if (formatMm <= 42.0f) {
+        // 135 film: 36x24mm
+        if (a >= 1.0) { outWmm = 36.0; outHmm = 36.0 / a; }
+        else { outHmm = 36.0; outWmm = 36.0 * a; }
+    } else if (formatMm <= 75.0f) {
+        // 120 medium format: 56mm roll height (6x4.5, 6x6, 6x7)
+        if (a >= 1.0) { outHmm = 56.0; outWmm = std::clamp(56.0 * a, 42.0, 84.0); }
+        else { outWmm = 56.0; outHmm = std::clamp(56.0 / a, 42.0, 84.0); }
+    } else {
+        // 4x5 large format sheet: ~100x125mm
+        if (a >= 1.0) { outHmm = 100.0; outWmm = std::clamp(100.0 * a, 90.0, 140.0); }
+        else { outWmm = 100.0; outHmm = std::clamp(100.0 / a, 90.0, 140.0); }
+    }
+}
+
+CGImageRef cf_render_contact_sheet(NSArray<NSDictionary*>* items,
+                                   NSString* title,
+                                   int theme,
+                                   bool bits16) {
+    if (!items.count) return nullptr;
+    CGImageRef firstImg = (__bridge CGImageRef)items.firstObject[@"image"];
+    if (!firstImg) return nullptr;
+
+    // 240mm physical sheet width mapped to 3000px (12.5 px/mm)
+    const double sheetWmm = 240.0;
+    const double marginMm = 14.0;
+    const double gapMm = 8.0;
+    const double headerMm = 18.0;
+    const double footerMm = 14.0;
+    const double rebateMm = 2.6;
+    const double captionMm = 5.0;
+    const double usableWmm = sheetWmm - 2.0 * marginMm;
+
+    struct PlacedTile {
+        CGImageRef img;
+        double xMm, yMm, wMm, hMm;
+        int frameNum;
+        float formatMm;
+        NSString* label;
+    };
+
+    // Shelf-pack items in order using true relative millimeter dimensions
+    std::vector<PlacedTile> placed;
+    placed.reserve(items.count);
+    double curX = marginMm;
+    double curY = marginMm + headerMm;
+    double rowH = 0.0;
+
+    for (NSUInteger i = 0; i < items.count; ++i) {
+        NSDictionary* it = items[i];
+        CGImageRef img = (__bridge CGImageRef)it[@"image"];
+        if (!img) continue;
+        float fmt = it[@"formatMm"] ? [it[@"formatMm"] floatValue] : 36.0f;
+        int fnum = it[@"frameNum"] ? [it[@"frameNum"] intValue] : int(i + 1);
+        NSString* lbl = [it[@"label"] isKindOfClass:NSString.class] ? it[@"label"] : @"";
+        double aspect = double(CGImageGetWidth(img)) / std::max(1.0, double(CGImageGetHeight(img)));
+        double wMm = 36.0, hMm = 24.0;
+        physical_gate_mm(fmt, aspect, wMm, hMm);
+
+        double boxW = wMm + rebateMm * 2.0;
+        double boxH = hMm + rebateMm * 2.0 + captionMm;
+        if (boxW > usableWmm) {
+            double sc = usableWmm / boxW;
+            wMm *= sc; hMm *= sc;
+            boxW = wMm + rebateMm * 2.0;
+            boxH = hMm + rebateMm * 2.0 + captionMm;
+        }
+        if (curX > marginMm && curX + boxW > sheetWmm - marginMm + 0.01) {
+            curX = marginMm;
+            curY += rowH + gapMm;
+            rowH = 0.0;
+        }
+        placed.push_back({img, curX, curY, wMm, hMm, fnum, fmt, lbl});
+        curX += boxW + gapMm;
+        rowH = std::max(rowH, boxH);
+    }
+    if (placed.empty()) return nullptr;
+
+    const double totalHmm = std::max(160.0, curY + rowH + footerMm + marginMm);
+    const double pxPerMm = std::min(12.5, 4200.0 / std::max(sheetWmm, totalHmm));
+    const size_t cw = static_cast<size_t>(std::lround(sheetWmm * pxPerMm));
+    const size_t ch = static_cast<size_t>(std::lround(totalHmm * pxPerMm));
+
+    CGContextRef ctx = cf_create_canvas_context(cw, ch, bits16, firstImg);
+    if (!ctx) return nullptr;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+
+    // Background theme: 0=5000K Light Table, 1=3200K Warm Light Table, 2=Darkroom Contact Paper
+    const bool isDark = (theme == 2);
+    if (theme == 1) {
+        cf_set_srgb_fill(ctx, 246.0/255.0, 238.0/255.0, 224.0/255.0, 1.0);
+    } else if (theme == 2) {
+        cf_set_srgb_fill(ctx, 18.0/255.0, 18.0/255.0, 20.0/255.0, 1.0);
+    } else {
+        cf_set_srgb_fill(ctx, 244.0/255.0, 245.0/255.0, 247.0/255.0, 1.0);
+    }
+    CGContextFillRect(ctx, CGRectMake(0, 0, cw, ch));
+
+    // Subtle millimeter ruler marks along top border
+    cf_set_srgb_stroke(ctx, isDark ? 0.35 : 0.72, isDark ? 0.35 : 0.72, isDark ? 0.38 : 0.75, 0.55);
+    CGContextSetLineWidth(ctx, 1.0);
+    const double ruleY = double(ch) - (marginMm * 0.55) * pxPerMm;
+    for (int mm = int(marginMm); mm <= int(sheetWmm - marginMm); mm += 5) {
+        double rx = mm * pxPerMm;
+        double tickH = (mm % 10 == 0) ? 3.0 * pxPerMm : 1.5 * pxPerMm;
+        CGContextMoveToPoint(ctx, rx, ruleY);
+        CGContextAddLineToPoint(ctx, rx, ruleY - tickH);
+    }
+    CGContextStrokePath(ctx);
+
+    NSGraphicsContext* nsCtx = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:nsCtx];
+
+    NSColor* titleInk = isDark
+        ? [NSColor colorWithSRGBRed:232/255.0 green:228/255.0 blue:220/255.0 alpha:0.92]
+        : [NSColor colorWithSRGBRed:34/255.0 green:34/255.0 blue:36/255.0 alpha:0.92];
+    NSColor* subInk = isDark
+        ? [NSColor colorWithSRGBRed:164/255.0 green:160/255.0 blue:154/255.0 alpha:0.80]
+        : [NSColor colorWithSRGBRed:110/255.0 green:110/255.0 blue:116/255.0 alpha:0.85];
+
+    CGFloat headerFont = static_cast<CGFloat>(4.0 * pxPerMm);
+    NSString* headerText = title.length ? title : @"KOMA LIGHT TABLE · CONTACT SHEET";
+    NSString* metaRight = [NSString stringWithFormat:@"%zu FRAMES · TRUE PHYSICAL MM SCALE (1:1)", placed.size()];
+    NSDictionary* hAttr = @{
+        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:headerFont weight:NSFontWeightBold],
+        NSForegroundColorAttributeName: titleInk,
+        NSKernAttributeName: @(headerFont * 0.08),
+    };
+    NSDictionary* sAttr = @{
+        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:headerFont * 0.68 weight:NSFontWeightRegular],
+        NSForegroundColorAttributeName: subInk,
+        NSKernAttributeName: @(headerFont * 0.05),
+    };
+    CGFloat headerY = static_cast<CGFloat>(double(ch) - (marginMm + headerMm * 0.68) * pxPerMm);
+    [headerText drawAtPoint:NSMakePoint(marginMm * pxPerMm, headerY) withAttributes:hAttr];
+    NSSize rSz = [metaRight sizeWithAttributes:sAttr];
+    [metaRight drawAtPoint:NSMakePoint((sheetWmm - marginMm) * pxPerMm - rSz.width, headerY + headerFont * 0.14) withAttributes:sAttr];
+
+    // Draw each tile with authentic film rebate frame and millimeter-accurate proportions
+    CGFloat capFont = static_cast<CGFloat>(2.4 * pxPerMm);
+    NSDictionary* capAttr = @{
+        NSFontAttributeName: [NSFont monospacedSystemFontOfSize:capFont weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName: subInk,
+    };
+
+    for (const auto& t : placed) {
+        double bx = t.xMm * pxPerMm;
+        double bw = (t.wMm + rebateMm * 2.0) * pxPerMm;
+        double bh = (t.hMm + rebateMm * 2.0) * pxPerMm;
+        // Convert top-down mm coordinate to CoreGraphics bottom-up Y
+        double by = double(ch) - (t.yMm * pxPerMm) - bh;
+
+        // Soft backlit drop shadow on light table themes
+        if (!isDark) {
+            CGContextSaveGState(ctx);
+            CGColorRef sh = cf_create_srgb_color(0, 0, 0, 0.16);
+            CGContextSetShadowWithColor(ctx, CGSizeMake(0, -1.2 * pxPerMm), 2.8 * pxPerMm, sh);
+            CGColorRelease(sh);
+            cf_set_srgb_fill(ctx, 0.06, 0.06, 0.06, 1.0);
+            CGContextFillRect(ctx, CGRectMake(bx, by, bw, bh));
+            CGContextRestoreGState(ctx);
+        } else {
+            cf_set_srgb_fill(ctx, 0.03, 0.03, 0.03, 1.0);
+            CGContextFillRect(ctx, CGRectMake(bx, by, bw, bh));
+            cf_set_srgb_stroke(ctx, 0.24, 0.24, 0.26, 0.6);
+            CGContextSetLineWidth(ctx, 1.0);
+            CGContextStrokeRect(ctx, CGRectMake(bx, by, bw, bh));
+        }
+
+        CGRect imgRect = CGRectMake(bx + rebateMm * pxPerMm, by + rebateMm * pxPerMm,
+                                    t.wMm * pxPerMm, t.hMm * pxPerMm);
+        CGContextDrawImage(ctx, imgRect, t.img);
+
+        NSString* fmtStr = t.formatMm <= 20.f ? @"HALF" : (t.formatMm <= 42.f ? @"135" : (t.formatMm <= 75.f ? @"120" : @"4×5"));
+        NSString* cap = t.label.length
+            ? [NSString stringWithFormat:@"%02d · %@ · %@", t.frameNum, fmtStr, t.label]
+            : [NSString stringWithFormat:@"%02d · %@ (%.0f×%.0fmm)", t.frameNum, fmtStr, t.wMm, t.hMm];
+        [cap drawAtPoint:NSMakePoint(bx, by - captionMm * 0.78 * pxPerMm) withAttributes:capAttr];
+    }
+
+    // Bottom scale bar (50 mm physical reference)
+    double barY = marginMm * 0.65 * pxPerMm;
+    double barX = marginMm * pxPerMm;
+    double barW = 50.0 * pxPerMm;
+    cf_set_srgb_stroke(ctx, isDark ? 0.55 : 0.35, isDark ? 0.55 : 0.35, isDark ? 0.58 : 0.38, 0.85);
+    CGContextSetLineWidth(ctx, 1.5);
+    CGContextMoveToPoint(ctx, barX, barY);
+    CGContextAddLineToPoint(ctx, barX + barW, barY);
+    CGContextMoveToPoint(ctx, barX, barY - 2.0 * pxPerMm);
+    CGContextAddLineToPoint(ctx, barX, barY + 2.0 * pxPerMm);
+    CGContextMoveToPoint(ctx, barX + barW, barY - 2.0 * pxPerMm);
+    CGContextAddLineToPoint(ctx, barX + barW, barY + 2.0 * pxPerMm);
+    CGContextStrokePath(ctx);
+    [@"50 mm SCALE" drawAtPoint:NSMakePoint(barX + barW + 3.0 * pxPerMm, barY - capFont * 0.55) withAttributes:capAttr];
+
+    [NSGraphicsContext restoreGraphicsState];
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return out;
+}

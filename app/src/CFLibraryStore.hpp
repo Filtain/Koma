@@ -21,6 +21,12 @@ NSSet<NSString*>* cf_raw_extensions(void);
 // Returns dict: {importedCount, skippedCount, firstPhotoId, photoIds, batchId}
 - (NSDictionary*)importURLs:(NSArray<NSURL*>*)urls;
 
+// Read-only mount import from Lightroom Classic / Capture One parsed metadata
+// Preserves existing Koma edits while syncing ratings, color tags, favorites and collections.
+- (NSDictionary*)importExternalEntries:(NSArray<NSDictionary*>*)entries
+                           collections:(NSArray<NSDictionary*>*)collections
+                            sourceName:(NSString*)sourceName;
+
 // Query full sidebar summary + filtered photo list
 // filter: {scope: "all"|"recent"|"favorites"|"edited"|"folder"|"album",
 //          format?: "all"|"raw"|"jpg"|"heic", folderPath?, albumId?, minRating?, colorTag?, search?, sortBy?}
@@ -52,6 +58,13 @@ NSSet<NSString*>* cf_raw_extensions(void);
 
 // Non-destructive remove from catalog (never deletes original files on disk)
 - (BOOL)removePhotoIdsFromLibrary:(NSArray<NSString*>*)photoIds;
+
+// Virtual Copies (Variants) per photo
+- (NSArray<NSDictionary*>*)variantsForPhotoId:(NSString*)photoId;
+- (NSDictionary*)createVariantForPhotoId:(NSString*)photoId name:(NSString*)name editJSON:(NSString*)jsonStr;
+- (BOOL)saveVariantEditJSON:(NSString*)jsonStr forVariantId:(NSString*)variantId;
+- (BOOL)renameVariantId:(NSString*)variantId toName:(NSString*)name;
+- (BOOL)deleteVariantId:(NSString*)variantId;
 
 // Fast 2-tier thumbnail lookup/generation (graded thumb preferred over original thumb)
 - (NSData*)thumbnailDataForPhotoId:(NSString*)photoId preferOriginal:(BOOL)preferOriginal;
