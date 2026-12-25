@@ -1495,7 +1495,9 @@ static ChromaFilmAppDelegate* activeController;
 
 - (void)applyLanguage:(NSString*)lang notifyWeb:(BOOL)notifyWeb {
     NSString* normalized = [lang isEqualToString:@"en"] ? @"en" : @"zh";
-    [NSUserDefaults.standardUserDefaults setObject:normalized forKey:@"koma.lang"];
+    if (!getenv("CHROMAFILM_SNAPSHOT_OUT") && !getenv("KOMA_LANG")) {
+        [NSUserDefaults.standardUserDefaults setObject:normalized forKey:@"koma.lang"];
+    }
     [self buildMainMenu];
     if (self.editorMenu) {
         self.editorMenu.state = self.editorListener ? NSControlStateValueOn :
@@ -2498,11 +2500,17 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
     }
 }
 
-- (std::shared_ptr<DecodedPreviewEntry>)decodePreviewSyncAtPath:(NSString*)path photoId:(NSString*)photoId {
+- (std::shared_ptr<DecodedPreviewEntry>)decodePreviewSyncAtPath:(NSString*)path
+                                                        photoId:(NSString*)photoId
+                                                        maxEdge:(uint32_t)maxEdge {
     if (path.length == 0) return nullptr;
+    const uint32_t targetEdge = maxEdge > 0 ? maxEdge : 1600u;
+    const bool isHD = targetEdge > 1600u;
     std::string pidStr = photoId ? photoId.UTF8String : path.UTF8String;
-    if (auto hit = [self cachedPreviewForPhotoId:pidStr]) {
-        if (hit->matches(path)) return hit;
+    if (!isHD) {
+        if (auto hit = [self cachedPreviewForPhotoId:pidStr]) {
+            if (hit->matches(path)) return hit;
+        }
     }
 
     float* lin = nullptr;
@@ -2512,15 +2520,16 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
     NSDictionary* attr=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
     if (!attr) return nullptr;
     int rc = -1;
-    NSString* cachePath = [self rawPreviewCachePathForPhotoId:photoId];
-    if (cachePath.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:cachePath]) {
+    NSString* cachePath = isHD ? nil : [self rawPreviewCachePathForPhotoId:photoId];
+    if (!isHD && cachePath.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:cachePath]) {
         isRaw = 1;
         rc = raw_preview(path, cachePath, true, &lin, &w, &h);
     }
     if (rc != 0 || !lin) {
-        rc = cf_load_image_linear(path.UTF8String, 1600, &lin, &w, &h, &isRaw);
+        rc = cf_load_image_linear(path.UTF8String, targetEdge, &lin, &w, &h, &isRaw);
         if (isRaw && (rc != 0 || !lin)) {
-            rc = raw_preview(path, cachePath, false, &lin, &w, &h);
+            if (isHD) rc = koma_raw(path, targetEdge, &lin, &w, &h);
+            else rc = raw_preview(path, cachePath, false, &lin, &w, &h);
         }
     }
     if (rc != 0 || !lin || w == 0 || h == 0) {
@@ -2550,8 +2559,12 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
     entry->linearRgba.assign(lin, lin + static_cast<size_t>(w) * h * 4);
     cf_free_image(lin);
 
-    [self storePreviewEntry:entry];
+    if (!isHD) [self storePreviewEntry:entry];
     return entry;
+}
+
+- (std::shared_ptr<DecodedPreviewEntry>)decodePreviewSyncAtPath:(NSString*)path photoId:(NSString*)photoId {
+    return [self decodePreviewSyncAtPath:path photoId:photoId maxEdge:1600u];
 }
 
 // Coalesced preview acquisition: joins an already-running prefetch/decode instead of decoding twice!
@@ -3122,6 +3135,96 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
             NSArray* updated = [self.library variantsForPhotoId:pid] ?: @[];
             [self callJS:@"onVariantsUpdated" withDict:@{@"photoId": pid, @"variants": updated}];
         });
+        return;
+    }
+
+    if ([action isEqualToString:@"upgradePreviewHD"]) {
+        NSString* pid = [body[@"photoId"] isKindOfClass:[NSString class]] ? body[@"photoId"] : self.currentPhotoId;
+        uint32_t reqEdge = body[@"maxEdge"] ? std::clamp<uint32_t>([body[@"maxEdge"] unsignedIntValue], 1800u, 3200u) : 3200u;
+        NSString* path = self.currentPhotoPath;
+        if (!pid.length || !path.length || ![pid isEqualToString:self.currentPhotoId] || _pressure.load()) return;
+        dispatch_async(_decodeQueue, ^{
+            if (_pressure.load()) return;
+            dispatch_semaphore_wait(_decodeSem, DISPATCH_TIME_FOREVER);
+            std::shared_ptr<DecodedPreviewEntry> hdEntry;
+            @autoreleasepool {
+                hdEntry = [self decodePreviewSyncAtPath:path photoId:pid maxEdge:reqEdge];
+            }
+            dispatch_semaphore_signal(_decodeSem);
+            if (!hdEntry) return;
+            dispatch_async(_gpuQueue, ^{
+                if (!_activePreview || _activePreview->photoId != pid.UTF8String) return;
+                if (std::max(hdEntry->width, hdEntry->height) <= std::max(_prevW, _prevH)) return;
+                _activePreview = hdEntry;
+                _prevW = hdEntry->width;
+                _prevH = hdEntry->height;
+                _gpuNegativePhotoId.clear();
+                _gpuDarkroomPhotoId.clear();
+                {
+                    std::lock_guard<std::mutex> lk(_imgMutex);
+                    _origJpeg = hdEntry->origJpeg;
+                }
+                [self callJS:@"onPreviewHDReady" withDict:@{
+                    @"photoId": pid,
+                    @"width": @(hdEntry->width),
+                    @"height": @(hdEntry->height),
+                }];
+            });
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"exportAllVariants"]) {
+        NSString* pid = [body[@"photoId"] isKindOfClass:[NSString class]] ? body[@"photoId"] : self.currentPhotoId;
+        NSString* path = self.currentPhotoPath;
+        if (!pid.length || !path.length || _batchActive || _singleActive) return;
+        const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
+        NSOpenPanel* panel = [NSOpenPanel openPanel];
+        panel.canChooseFiles = NO;
+        panel.canChooseDirectories = YES;
+        panel.canCreateDirectories = YES;
+        panel.title = en ? @"Export All Virtual Copies" : @"导出当前照片的全部虚拟副本";
+        panel.prompt = en ? @"Export All" : @"全部导出";
+        KomaOutputView* accessory = [[KomaOutputView alloc] initWithPanel:panel];
+        panel.accessoryView = accessory;
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse resp) {
+            if (resp != NSModalResponseOK || !panel.URL) return;
+            NSURL* dirURL = panel.URL;
+            NSString* fmt = [accessory tagName];
+            NSString* ext = [accessory fileExtension];
+            NSDictionary* expOpts = [accessory settings];
+            dispatch_async(self->_libQueue, ^{
+                NSArray* variants = [self.library variantsForPhotoId:pid];
+                if (!variants.count) return;
+                NSString* stem = path.lastPathComponent.stringByDeletingPathExtension;
+                self->_batchActive = true;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    int okCnt = 0;
+                    int total = (int)variants.count;
+                    for (int idx = 0; idx < total; ++idx) @autoreleasepool {
+                        NSDictionary* v = variants[idx];
+                        NSString* vname = [v[@"name"] isKindOfClass:NSString.class] ? v[@"name"] : [NSString stringWithFormat:@"v%d", idx + 1];
+                        NSMutableCharacterSet* bad = [NSMutableCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|"];
+                        [bad formUnionWithCharacterSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                        NSString* safe = [[vname componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
+                        if (!safe.length) safe = [NSString stringWithFormat:@"v%d", idx + 1];
+                        NSURL* target = [dirURL URLByAppendingPathComponent:[NSString stringWithFormat:@"%@_%@.%@", stem, safe, ext]];
+                        NSMutableDictionary* p = [v[@"edit"] isKindOfClass:NSDictionary.class] ? [v[@"edit"] mutableCopy] : [NSMutableDictionary dictionary];
+                        if (expOpts.count) p[@"exportOptions"] = expOpts;
+                        ExportDestination dest(dirURL);
+                        NSURL* saved = nil;
+                        if ([self exportPhoto:path photoId:pid params:p formatTag:fmt targetURL:target savedURL:&saved destination:&dest]) {
+                            ++okCnt;
+                        }
+                    }
+                    self->_batchActive = false;
+                    NSString* msg = en
+                        ? [NSString stringWithFormat:@"Exported %d/%d virtual copies", okCnt, total]
+                        : [NSString stringWithFormat:@"已导出 %d/%d 个虚拟副本", okCnt, total];
+                    [self callJS:@"onToast" withDict:@{@"message": msg}];
+                });
+            });
+        }];
         return;
     }
 

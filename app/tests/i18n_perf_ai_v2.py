@@ -189,38 +189,62 @@ def verify_i18n_and_editor_tools(app: Path):
         make_sharp_photo(p1)
         make_blurry_dark_photo(p2)
 
-        # 1. Verify English i18n mode via KOMA_LANG=en + live language toggle with zero JS errors
+        # 1. Verify English i18n incremental MutationObserver, clientToImageUV under zoom, and on-demand HD 3200px zoom decode
+        p_hires = src / "c_hires.jpg"
+        Image.new("RGB", (2400, 1600), (140, 118, 96)).save(p_hires, format="JPEG", quality=90)
         snap_en = root / "en_ui.png"
         cmd_en = r"""
         (() => {
           window.ChromaUI.openCatalog();
           const firstTagline = document.querySelector('#catalog-grid .vault-tagline')?.textContent || '';
           window.ChromaUI.closeCatalog();
-          const out = {
-            lang1: window.ChromaUI.getLanguage(),
-            expTxt: document.getElementById('export-label')?.textContent || '',
-            tabTxt: document.querySelector('#tabs-inspector-mode [data-val="film"]')?.textContent || '',
-            libTxt: document.querySelector('#btn-library span')?.textContent || '',
-            langBtn: document.getElementById('btn-lang')?.textContent || '',
-            firstTagline,
-          };
-          window.ChromaUI.setLanguage('zh');
-          out.backZh = document.getElementById('export-label')?.textContent || '';
-          window.ChromaUI.setLanguage('en');
-          out.backEn = document.getElementById('export-label')?.textContent || '';
-          window.webkit?.messageHandlers?.chromafilm?.postMessage({action:'debugLog', level:'I18N', msg: JSON.stringify(out)});
+          // Verify incremental MutationObserver: 20 rapid numeric slider updates cause 0 full DOM scans
+          const stBefore = window.KomaI18n.stats();
+          const evEl = document.getElementById('val-exposure');
+          for (let i = 1; i <= 20; i++) {
+            if (evEl) evEl.textContent = `+${(i * 0.05).toFixed(2)} EV`;
+          }
+          // Verify unified clientToImageUV at 1x and zoomed 2x
+          const img = document.getElementById('film-photo');
+          const r1 = img.getBoundingClientRect();
+          const uv1 = window.KomaGeometry.clientToImageUV(r1.left + r1.width * 0.5, r1.top + r1.height * 0.5, {});
+          const uvOut = window.KomaGeometry.clientToImageUV(r1.left - 20, r1.top - 20, {});
+          // Trigger zoom >= 1.5x to kick off on-demand HD 3200px decode on 2400x1600 photo
+          document.getElementById('btn-zoom-fit')?.click();
+          setTimeout(() => {
+            const stAfter = window.KomaI18n.stats();
+            const r2 = img.getBoundingClientRect();
+            const uv2 = window.KomaGeometry.clientToImageUV(r2.left + r2.width * 0.5, r2.top + r2.height * 0.5, {});
+            const out = {
+              lang1: window.ChromaUI.getLanguage(),
+              expTxt: document.getElementById('export-label')?.textContent || '',
+              tabTxt: document.querySelector('#tabs-inspector-mode [data-val="film"]')?.textContent || '',
+              libTxt: document.querySelector('#btn-library span')?.textContent || '',
+              langBtn: document.getElementById('btn-lang')?.textContent || '',
+              firstTagline,
+              fullScanDelta: stAfter.fullScans - stBefore.fullScans,
+              skippedNumeric: stAfter.skippedNumeric - stBefore.skippedNumeric,
+              uv1, uv2, uvOut,
+              hdBadgeVisible: !document.getElementById('zoom-hd-badge')?.hidden,
+            };
+            window.ChromaUI.setLanguage('zh');
+            out.backZh = document.getElementById('export-label')?.textContent || '';
+            window.ChromaUI.setLanguage('en');
+            out.backEn = document.getElementById('export-label')?.textContent || '';
+            window.webkit?.messageHandlers?.chromafilm?.postMessage({action:'debugLog', level:'I18N', msg: JSON.stringify(out)});
+          }, 1800);
         })();
         """
         env_en = dict(
             os.environ,
             CHROMAFILM_LIBRARY_DIR=str(store),
             CHROMAFILM_SNAPSHOT_OUT=str(snap_en),
-            CHROMAFILM_WAIT_MS="4500",
+            CHROMAFILM_WAIT_MS="6500",
             CHROMAFILM_UI_CMD=cmd_en,
             KOMA_LANG="en",
         )
         res_en = subprocess.run(
-            [str(exe), str(p1)],
+            [str(exe), str(p_hires)],
             env=env_en, capture_output=True, text=True, timeout=45
         )
         combined = (res_en.stdout or "") + "\n" + (res_en.stderr or "")
@@ -238,7 +262,12 @@ def verify_i18n_and_editor_tools(app: Path):
         assert ires["backZh"] == "导出成片", ires
         assert ires["backEn"] == "Export", ires
         assert ires["firstTagline"] and not any("\u4e00" <= ch <= "\u9fff" for ch in ires["firstTagline"]), ires
-        print("PASS Bilingual i18n (KOMA_LANG=en DOM + 35-stock English taglines, live en->zh->en toggle, zero JS errors)")
+        assert ires["fullScanDelta"] == 0, f"Expected 0 full DOM scans on numeric updates, got {ires}"
+        assert ires["uv1"]["inside"] and abs(ires["uv1"]["x"] - 0.5) < 0.02 and abs(ires["uv1"]["y"] - 0.5) < 0.02, ires
+        assert ires["uv2"]["inside"] and abs(ires["uv2"]["x"] - 0.5) < 0.02 and abs(ires["uv2"]["y"] - 0.5) < 0.02, ires
+        assert ires["uvOut"]["inside"] is False, ires
+        assert ires["hdBadgeVisible"] is True, f"Expected HD 3200px zoom preview badge visible, got {ires}"
+        print("PASS Bilingual i18n (incremental MutationObserver 0 full scans, 35-stock English taglines), unified clientToImageUV under zoom, and on-demand HD 3200px zoom preview")
 
         # 2. Launch live editor with --editor to verify all 5 new editor MCP tools
         env_live = dict(os.environ, CHROMAFILM_LIBRARY_DIR=str(store))
@@ -319,7 +348,14 @@ def verify_i18n_and_editor_tools(app: Path):
                 assert cull_res["ok"] and cull_res["evaluatedCount"] == len(pids) and cull_res["appliedRatings"] is True
                 assert "sharp" in cull_res["ranked"][0]["filename"], cull_res["ranked"]
 
-                # F. koma_editor_batch_export (HEIC 10-bit Display P3 with prefix/suffix)
+                # F. koma_editor_batch_export (includeAllVariants exports every virtual copy with _<variantName>!)
+                # Currently sharp_pid has 2 remaining variants (Primary + Portra RA-4); verify both export!
+                bvar = k.batch_export(rev, [state["photoId"]], format="jpg", include_all_variants=True)
+                assert bvar["ok"] and bvar["exportedCount"] == 2 and bvar["failedCount"] == 0, bvar
+                assert all("variantId" in it and "variantName" in it for it in bvar["items"]), bvar
+                assert len({it["output"] for it in bvar["items"]}) == 2, bvar
+
+                # Also verify multi-photo HEIC 10-bit Display P3 batch export
                 bexp = k.batch_export(rev, pids, format="heic", prefix="koma_", suffix="_p3",
                                       export_options={"colorSpace": "displayP3", "jpegQuality": 92})
                 assert bexp["ok"] and bexp["exportedCount"] == len(pids) and bexp["failedCount"] == 0, bexp

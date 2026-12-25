@@ -80,5 +80,19 @@ window.KomaGeometry = (() => {
     if(stored?.key!==key){stored={key,plane:plane(w,h,c,full)};cache.set(state,stored)}
     return stored.plane;
   }
-  return {defaults,normalize,serialized,fit,plane,current,clamp};
+  // Unified pointer -> inner-photo normalized UV [0..1] accounting for CSS zoom/pan & mount frameInset.
+  function clientToImageUV(clientX, clientY, state) {
+    const img = document.getElementById("film-photo");
+    if (!img) return {x: -1, y: -1, inside: false};
+    const rect = img.getBoundingClientRect();
+    if (!rect.width || !rect.height) return {x: -1, y: -1, inside: false};
+    const ins = state?.frameInset || {};
+    const l = ins.left || 0, r = ins.right || 0, t = ins.top || 0, b = ins.bottom || 0;
+    const iw = Math.max(1e-5, 1 - l - r);
+    const ih = Math.max(1e-5, 1 - t - b);
+    const x = ((clientX - rect.left) / rect.width - l) / iw;
+    const y = ((clientY - rect.top) / rect.height - t) / ih;
+    return {x, y, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1};
+  }
+  return {defaults,normalize,serialized,fit,plane,current,clamp,clientToImageUV};
 })();

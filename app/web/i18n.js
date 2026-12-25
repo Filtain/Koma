@@ -118,6 +118,8 @@
     "方案副本": "Virtual Copies",
     "A/B 对比": "A/B Split",
     "退出 A/B": "Exit A/B",
+    "导出全部": "Export All",
+    "导出此照片的全部虚拟副本": "Export all virtual copies of this photo",
     "与另一方案进行 A/B 分屏对比": "Live A/B split compare against another copy",
     "+ 新建副本": "+ New Copy",
     "基于当前参数创建独立虚拟副本（不复制原片）": "Create independent virtual copy (no file duplication)",
@@ -560,10 +562,14 @@
 
   let rafPending = false;
   let applying = false;
+  const pendingNodes = new Set();
+  const perfStats = { fullScans: 0, incrementalBatches: 0, skippedNumeric: 0 };
+
   function translateTree(root = document.body) {
     if (!root || applying) return;
     applying = true;
     try {
+      if (root === document.body) perfStats.fullScans++;
       document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
       document.title = currentLang === "en" ? "Koma — Physical Film Darkroom" : "Koma — 物理胶片暗房";
       applyNode(root);
@@ -578,18 +584,46 @@
     }
   }
 
-  function scheduleTranslate() {
-    if (currentLang !== "en" || rafPending || applying) return;
-    rafPending = true;
-    requestAnimationFrame(() => {
-      rafPending = false;
-      translateTree(document.body);
-    });
+  function flushPendingNodes() {
+    rafPending = false;
+    if (currentLang !== "en" || applying || pendingNodes.size === 0) {
+      pendingNodes.clear();
+      return;
+    }
+    const batch = Array.from(pendingNodes);
+    pendingNodes.clear();
+    applying = true;
+    perfStats.incrementalBatches++;
+    try {
+      for (const node of batch) {
+        if (!node || !node.isConnected) continue;
+        // Skip node if an ancestor is already in the batch
+        let p = node.parentNode;
+        let covered = false;
+        while (p) {
+          if (batch.includes(p)) { covered = true; break; }
+          p = p.parentNode;
+        }
+        if (!covered) applyNode(node);
+      }
+    } finally {
+      applying = false;
+    }
+  }
+
+  function enqueueNode(node) {
+    if (!node || currentLang !== "en" || applying) return;
+    pendingNodes.add(node);
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(flushPendingNodes);
+    }
   }
 
   function setLang(lang, notifyNative = true) {
     const next = lang === "en" ? "en" : "zh";
     currentLang = next;
+    pendingNodes.clear();
     try { localStorage.setItem("koma.lang", next); } catch (_) {}
     translateTree(document.body);
     window.dispatchEvent(new CustomEvent("koma-lang-change", { detail: { lang: next } }));
@@ -602,8 +636,25 @@
   }
 
   function init() {
-    const obs = new MutationObserver(() => {
-      if (currentLang === "en" && !applying) scheduleTranslate();
+    const obs = new MutationObserver((records) => {
+      if (currentLang !== "en" || applying) return;
+      for (const rec of records) {
+        if (rec.type === "characterData") {
+          const v = rec.target?.nodeValue || "";
+          if (/[\u4e00-\u9fff]/.test(v)) enqueueNode(rec.target);
+          else perfStats.skippedNumeric++;
+        } else if (rec.type === "childList" && rec.addedNodes.length) {
+          for (const n of rec.addedNodes) {
+            if (n.nodeType === Node.ELEMENT_NODE) {
+              enqueueNode(n);
+            } else if (n.nodeType === Node.TEXT_NODE) {
+              const v = n.nodeValue || "";
+              if (/[\u4e00-\u9fff]/.test(v)) enqueueNode(n);
+              else perfStats.skippedNumeric++;
+            }
+          }
+        }
+      }
     });
     if (document.body) {
       obs.observe(document.body, { childList: true, subtree: true, characterData: true });
@@ -623,6 +674,7 @@
     toggle(notifyNative = true) { return setLang(currentLang === "en" ? "zh" : "en", notifyNative); },
     t,
     translateTree,
+    stats() { return { ...perfStats }; },
     dict: ZH_TO_EN,
   };
 })();

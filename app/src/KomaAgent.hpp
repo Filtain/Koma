@@ -222,13 +222,15 @@ static NSArray* makeTools(bool images, bool editor=false) {
             @"name":@{@"type":@"string",@"maxLength":@48},
             @"edit":object(patch)
           },@[@"revision",@"action"])},
-        @{@"name":@"koma_editor_batch_export",@"description":@"Batch-export up to 100 online library photos in full resolution (JPG, PNG, 10-bit HEIC, or 16-bit TIFF with EXIF preservation) using each photo's saved edit and mount.",
+        @{@"name":@"koma_editor_batch_export",@"description":@"Batch-export up to 100 online library photos in full resolution (JPG, PNG, 10-bit HEIC, or 16-bit TIFF with EXIF preservation) using each photo's saved edit and mount. Set includeAllVariants=true (or pass variantIds) to export multiple virtual copies of the same photo with automatic _<variantName> naming.",
           @"inputSchema":object(@{
             @"revision":rev,
             @"photoIds":array(@{@"type":@"string"},1,100,@"Target online photo IDs from koma_editor_photos."),
             @"format":choices(@[@"jpg",@"png",@"tiff16",@"heic"],@"Output file format. Defaults to jpg."),
             @"prefix":@{@"type":@"string",@"maxLength":@32},
             @"suffix":@{@"type":@"string",@"maxLength":@32},
+            @"includeAllVariants":boolean,
+            @"variantIds":array(@{@"type":@"string"},1,100,@"Optional specific virtual copy IDs to export."),
             @"exportOptions":options
           },@[@"revision",@"photoIds"])},
         @{@"name":@"koma_editor_cull",@"description":@"AI culling & quality ranking over up to 50 online library photos: scores sharpness/focus, exposure, clipping and dynamic range, optionally auto-applying recommended star ratings/favorites to the library.",

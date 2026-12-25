@@ -1,8 +1,8 @@
 # 用自己的 Agent 调用 Koma
 
-使用 [Koma 1.1.0](../build/release/Koma.app)。后台模式提供 **6 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、批量智能选片、试调并导出文件（含 10-bit HEIC 与 EXIF 保留）。启用窗口控制后另有 **16 个工具**（共 **22 个工具**），完整覆盖窗口实时调色、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
+使用 [Koma 1.1.1](../build/release/Koma.app)。后台模式提供 **6 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、批量智能选片、试调并导出文件（含 10-bit HEIC 与 EXIF 保留）。启用窗口控制后另有 **16 个工具**（共 **22 个工具**），完整覆盖窗口实时调色、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
 
-已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.1.0`、`build = 115`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
+已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.1.1`、`build = 116`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
 ## 连接自己的 Agent
 
@@ -56,7 +56,7 @@
 | `koma_editor_meta` | 资产管理与选片标记：`action` 支持 `update`（批量写 `rating` 0–5、`colorTag` 0–7、`favorite`）、`listAlbums`、`createAlbum`、`addToAlbum`、`removeFromAlbum`（网格视图下亦可直接调用） |
 | `koma_editor_exif` | 读取当前照片或指定 `photoId` 的完整 EXIF/TIFF 拍摄信息（机身/镜头/焦距/光圈/快门/ISO/拍摄日期/RAW/分辨率）与 `KomaLensDB` 自动匹配的镜头光学配置 |
 | `koma_editor_variant` | 非破坏虚拟副本管理：`action` 支持 `list`、`create`（首次自动保留原编辑为主方案，可附带新 `edit`）、`select`、`rename`、`delete`、`compare`（拉起画布实时 A/B 分屏对比）与 `clearCompare` |
-| `koma_editor_batch_export` | 批量全分辨率导出 1–100 张在线图库照片，支持 `format`（`jpg`/`png`/`tiff16`/`heic`）、文件名前缀/后缀 `prefix`/`suffix` 与 `exportOptions`（含 EXIF/GPS 开关） |
+| `koma_editor_batch_export` | 批量全分辨率导出 1–100 张在线图库照片，支持 `format`（`jpg`/`png`/`tiff16`/`heic`）、文件名前缀/后缀 `prefix`/`suffix`、`includeAllVariants` / `variantIds`（按 `<原名>_<副本名>` 批量导出同一原片的全部或指定虚拟副本）与 `exportOptions`（含 EXIF/GPS 开关） |
 | `koma_editor_cull` | 对 1–50 张在线图库照片进行 AI 技术选片打分（锐度/对焦、曝光、裁切与动态范围），支持 `applyRatings: true` 与 `minStarToFavorite` 自动写回星标与收藏 |
 
 ## 显影版本与 RAW 灰卡

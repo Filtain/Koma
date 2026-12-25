@@ -58,6 +58,7 @@
         <div class="glass-zoom-pill" id="zoom-pill" data-glass-host data-glass-gl="true" hidden title="画布缩放 (Z 切换 100% / 适应 · ⌘+/- · 双指捏合)">
           <button type="button" class="zoom-step-btn" id="btn-zoom-out" aria-label="缩小" title="缩小 (⌘-)">−</button>
           <button type="button" class="zoom-readout-btn" id="btn-zoom-fit" title="点击切换 适应 / 100% (Z · ⌘0 复位)">适应</button>
+          <span class="zoom-hd-badge" id="zoom-hd-badge" hidden title="已按需解码 3200px 高清预览">HD</span>
           <button type="button" class="zoom-step-btn" id="btn-zoom-in" aria-label="放大" title="放大 (⌘+)">+</button>
         </div>
 
@@ -301,6 +302,7 @@
         <div class="variant-bar-head">
           <span class="variant-bar-title">方案副本</span>
           <div class="variant-bar-actions">
+            <button type="button" class="mini-pill variant-export-all-btn" id="btn-variant-export-all" hidden title="导出此照片的全部虚拟副本">导出全部</button>
             <button type="button" class="mini-pill variant-ab-btn" id="btn-variant-ab" hidden title="与另一方案进行 A/B 分屏对比">A/B 对比</button>
             <button type="button" class="mini-pill variant-add-btn" id="btn-variant-add" title="基于当前参数创建独立虚拟副本（不复制原片）">+ 新建副本</button>
           </div>

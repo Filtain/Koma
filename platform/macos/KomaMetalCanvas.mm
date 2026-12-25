@@ -276,23 +276,34 @@ fragment float4 koma_canvas_fs(
 
     _commandQueue = [_metalDevice newCommandQueue];
 
-    NSError *err = nil;
-    id<MTLLibrary> lib = [_metalDevice newLibraryWithSource:kKomaMetalCanvasShaderSource
-                                                    options:nil
-                                                      error:&err];
-    if (!lib) {
-        NSLog(@"[KomaMetalCanvasView] Failed to compile Metal viewport shader: %@", err);
-        return;
-    }
+    // Cache compiled render pipeline per Metal device so catalog switches never recompile shader source
+    static id<MTLDevice> cachedDev = nil;
+    static id<MTLRenderPipelineState> cachedPSO = nil;
+    @synchronized([KomaMetalCanvasView class]) {
+        if (cachedDev == _metalDevice && cachedPSO) {
+            _pipelineState = cachedPSO;
+        } else {
+            NSError *err = nil;
+            id<MTLLibrary> lib = [_metalDevice newLibraryWithSource:kKomaMetalCanvasShaderSource
+                                                            options:nil
+                                                              error:&err];
+            if (!lib) {
+                NSLog(@"[KomaMetalCanvasView] Failed to compile Metal viewport shader: %@", err);
+                return;
+            }
+            MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
+            desc.vertexFunction = [lib newFunctionWithName:@"koma_canvas_vs"];
+            desc.fragmentFunction = [lib newFunctionWithName:@"koma_canvas_fs"];
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
 
-    MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
-    desc.vertexFunction = [lib newFunctionWithName:@"koma_canvas_vs"];
-    desc.fragmentFunction = [lib newFunctionWithName:@"koma_canvas_fs"];
-    desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
-
-    _pipelineState = [_metalDevice newRenderPipelineStateWithDescriptor:desc error:&err];
-    if (!_pipelineState) {
-        NSLog(@"[KomaMetalCanvasView] Failed to create pipeline state: %@", err);
+            _pipelineState = [_metalDevice newRenderPipelineStateWithDescriptor:desc error:&err];
+            if (!_pipelineState) {
+                NSLog(@"[KomaMetalCanvasView] Failed to create pipeline state: %@", err);
+            } else {
+                cachedDev = _metalDevice;
+                cachedPSO = _pipelineState;
+            }
+        }
     }
 
     MTLSamplerDescriptor *sd = [[MTLSamplerDescriptor alloc] init];

@@ -131,12 +131,17 @@ class Koma:
     def variant(self, revision, action, **arguments):
         return self.call("koma_editor_variant", revision=revision, action=action, **arguments)
 
-    def batch_export(self, revision, photo_ids, *, format="jpg", prefix="", suffix="", export_options=None):
+    def batch_export(self, revision, photo_ids, *, format="jpg", prefix="", suffix="",
+                     include_all_variants=False, variant_ids=None, export_options=None):
         args = {"revision": revision, "photoIds": list(photo_ids), "format": format}
         if prefix:
             args["prefix"] = prefix
         if suffix:
             args["suffix"] = suffix
+        if include_all_variants:
+            args["includeAllVariants"] = True
+        if variant_ids is not None:
+            args["variantIds"] = list(variant_ids)
         if export_options is not None:
             args["exportOptions"] = export_options
         return self.call("koma_editor_batch_export", **args)

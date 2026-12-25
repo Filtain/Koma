@@ -1,6 +1,6 @@
-# Koma 1.1.0 使用与升级指南
+# Koma 1.1.1 使用与升级指南
 
-**Koma 1.1.0（构建 115 · 显影 v8 · Agent API v1）** 是 Koma 首个重大功能与性能升级版本：全面解锁桌面端 35 款实测胶片库、画布 1:1–400% 缩放平移与裁图后 16-bit Display P3 Metal 真视口、虚拟副本与实时 A/B 分屏、EXIF 元数据保留与 10-bit 广色域 HEIC 导出、多核并发 RAW 线性色温/色调与高光重建、内置光学镜头库与 35 款胶片闭环仿色、半格双联拼图与物理毫米灯箱看片台、Lightroom/Capture One 只读挂载、中英双语界面、Metal 二进制管线缓存（冷启动提速 ~10×），以及 **6 无头 / 22 窗口工具的双路并行（数据 + 实图）AI 暗房能力**。
+**Koma 1.1.1（构建 116 · 显影 v8 · Agent API v1）** 在 1.1.0 的基础上进一步完成了 5 项深度体验与工程优化：增量式 `i18n.js` 观察器（英文模式 60fps 拖滑杆零全树重扫）、缩放 `≥ 1.5×` 按需解码 **HD 3200px** 高清预览（含 `KomaMetalCanvas` 管线静态复用）、Lightroom / Capture One 跨盘符与托管目录自动重定位、统一 `clientToImageUV` 缩放+装裱吸管坐标投影，以及桌面端与 AI MCP（`koma_editor_batch_export`）多虚拟副本一键批量导出。
 
 ## 快速开始
 
@@ -13,7 +13,7 @@
 - **自动无缝接续主图库**：正式版 `Koma.app` 默认使用 `~/Library/Application Support/Koma/`；如果本机尚未创建该目录，但检测到旧版主线图库 `~/Library/Application Support/Koma P7/library.sqlite`，Koma 会**自动沿用旧主图库**，原有照片记录、编辑、预设与历史备份全部保留。
 - **升级建议**：打开新版前，建议先在旧版执行一次「文件 → 立即备份图库记录」并正常退出；请勿同时打开新旧两个应用写入同一图库。
 - **从更早测试版导入预设**：随时可通过「文件 → 导入旧版预设…」从 `Koma P7`、`Color Lab`、`Agent` 或 `P4–P5` 导入调色与装裱预设。
-- **更新 Agent 客户端路径**：在 Koma 中点击「文件 → 复制 Agent 连接配置…」更新 MCP 配置中的 `Koma.app` 路径并重连；调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.1.0`、`build = 115`、`renderVersion = 8`、`apiVersion = 1`（6 无头 / 22 窗口工具）。
+- **更新 Agent 客户端路径**：在 Koma 中点击「文件 → 复制 Agent 连接配置…」更新 MCP 配置中的 `Koma.app` 路径并重连；调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.1.1`、`build = 116`、`renderVersion = 8`、`apiVersion = 1`（6 无头 / 22 窗口工具）。
 
 ## 核心功能速览（v1.1.0）
 

@@ -108,6 +108,8 @@
     zoom: 1.0,
     panX: 0.0,
     panY: 0.0,
+    hdPreviewReady: false,
+    hdPreviewPending: false,
     variants: [],
     activeVariantId: "",
     variantCompareId: "",
@@ -2125,8 +2127,10 @@
   const btnZoomIn = document.getElementById("btn-zoom-in");
   const btnZoomOut = document.getElementById("btn-zoom-out");
   const btnZoomFit = document.getElementById("btn-zoom-fit");
+  const zoomHdBadge = document.getElementById("zoom-hd-badge");
   const softProofWrap = document.getElementById("soft-proof-wrap");
   const softProofSelect = document.getElementById("soft-proof-select");
+  let hdUpgradeTimer = null;
 
   function clampPan(z, px, py) {
     if (z <= 1.001) return [0, 0];
@@ -2135,7 +2139,7 @@
   }
 
   function actualPixelZoom() {
-    const natW = filmImgEl?.naturalWidth || state.origWidth || 0;
+    const natW = state.sourceWidth > 1 ? state.sourceWidth : (filmImgEl?.naturalWidth || state.photoWidth || 0);
     const boxW = compareBox?.clientWidth || 0;
     if (natW > 0 && boxW > 0) {
       const ratio = natW / boxW;
@@ -2161,9 +2165,9 @@
       zoomPill.classList.toggle("zoomed", zoomed);
       if (btnZoomFit) {
         if (!zoomed) {
-          btnZoomFit.textContent = "适应";
+          btnZoomFit.textContent = (window.KomaI18n && window.KomaI18n.lang === "en") ? "Fit" : "适应";
         } else {
-          const natW = filmImgEl?.naturalWidth || state.origWidth || 0;
+          const natW = state.sourceWidth > 1 ? state.sourceWidth : (filmImgEl?.naturalWidth || state.photoWidth || 0);
           const boxW = compareBox?.clientWidth || 0;
           const pct = (natW > 0 && boxW > 0)
             ? Math.round((z * boxW / natW) * 100)
@@ -2171,6 +2175,22 @@
           btnZoomFit.textContent = `${pct}%`;
         }
       }
+      if (zoomHdBadge) zoomHdBadge.hidden = !(zoomed && state.hdPreviewReady);
+    }
+    // On-demand 3200px HD decode when zooming >= 1.5x on high-res photos
+    if (z >= 1.5 && state.hasPhoto && state.photoId && !state.hdPreviewReady && !state.hdPreviewPending &&
+        Math.max(state.sourceWidth || 0, state.sourceHeight || 0) > 1650) {
+      if (hdUpgradeTimer) clearTimeout(hdUpgradeTimer);
+      const targetPid = state.photoId;
+      hdUpgradeTimer = setTimeout(() => {
+        hdUpgradeTimer = null;
+        if (state.photoId !== targetPid || state.zoom < 1.5 || state.hdPreviewReady || state.hdPreviewPending) return;
+        state.hdPreviewPending = true;
+        postNative("upgradePreviewHD", { photoId: targetPid, maxEdge: 3200 });
+      }, 180);
+    } else if (z < 1.25 && hdUpgradeTimer) {
+      clearTimeout(hdUpgradeTimer);
+      hdUpgradeTimer = null;
     }
     scheduleMetalCanvasSync();
   }
@@ -2459,9 +2479,13 @@
     });
   }
 
+  const btnVariantExportAll = document.getElementById("btn-variant-export-all");
   function renderVariantBar() {
     if (!variantBar || !variantPills) return;
     variantBar.hidden = !state.hasPhoto || lib.gridMode;
+    if (btnVariantExportAll) {
+      btnVariantExportAll.hidden = state.variants.length < 2;
+    }
     if (btnVariantAB) {
       btnVariantAB.hidden = state.variants.length < 2;
       btnVariantAB.classList.toggle("active", !!state.variantCompareId);
@@ -2567,6 +2591,12 @@
       currentEdit: curEdit,
       edit: curEdit,
     });
+  });
+
+  btnVariantExportAll?.addEventListener("click", () => {
+    if (!state.hasPhoto || !state.photoId || state.variants.length < 2) return;
+    flushSaveEdit();
+    postNative("exportAllVariants", { photoId: state.photoId });
   });
 
   btnVariantAB?.addEventListener("click", () => {
@@ -2810,6 +2840,8 @@
           format: args.format || "jpg",
           prefix: args.prefix || "",
           suffix: args.suffix || "",
+          includeAllVariants: !!args.includeAllVariants,
+          variantIds: Array.isArray(args.variantIds) ? args.variantIds : null,
           exportOptions: args.exportOptions || {}
         }
       };
@@ -3181,6 +3213,13 @@
         gradeUI.sync();
       });
     },
+    onPreviewHDReady(info) {
+      if (!info || info.photoId !== state.photoId) return;
+      state.hdPreviewPending = false;
+      state.hdPreviewReady = true;
+      if (zoomHdBadge) zoomHdBadge.hidden = !(state.zoom > 1.001);
+      requestDevelop(true);
+    },
     onMetalCanvasState(info) {
       const active = !!(info && info.active);
       document.documentElement.classList.toggle("metal-canvas-active", active);
@@ -3292,6 +3331,9 @@
       document.getElementById("photo-title").textContent = `${info.fileName} · ${info.origWidth}×${info.origHeight}`;
       document.getElementById("dropzone").style.display = "none";
       document.getElementById("photo-stage").classList.add("visible");
+      state.hdPreviewReady = false;
+      state.hdPreviewPending = false;
+      if (zoomHdBadge) zoomHdBadge.hidden = true;
       resetZoom();
       clearVariantCompareUI(false);
       state.variants = Array.isArray(info.variants) ? info.variants : [];

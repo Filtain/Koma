@@ -343,18 +343,42 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                 NSDictionary* bp=result[@"batchExportPayload"];
                 [result removeObjectForKey:@"batchExportPayload"];
                 NSArray* pids=bp[@"photoIds"];
+                BOOL incAllVars=[bp[@"includeAllVariants"] boolValue];
+                NSSet* wantVarIds=[bp[@"variantIds"] isKindOfClass:NSArray.class] && [bp[@"variantIds"] count]
+                    ? [NSSet setWithArray:bp[@"variantIds"]] : nil;
                 dispatch_async(self->_libQueue,^{
                     NSMutableArray* items=[NSMutableArray arrayWithCapacity:pids.count];
                     for (NSString* pid in pids) @autoreleasepool {
                         NSDictionary* row=[self.library photoById:pid];
                         if (!row || ![row[@"path"] isKindOfClass:NSString.class]) continue;
+                        NSString* fname=row[@"filename"] ?: [row[@"path"] lastPathComponent];
+                        if (incAllVars || wantVarIds) {
+                            NSArray* vars=[self.library variantsForPhotoId:pid];
+                            BOOL addedVar=NO;
+                            for (NSDictionary* v in vars) {
+                                NSString* vid=v[@"id"] ?: @"";
+                                if (wantVarIds && ![wantVarIds containsObject:vid]) continue;
+                                NSDictionary* ve=[v[@"edit"] isKindOfClass:NSDictionary.class] ? v[@"edit"] : @{};
+                                if (!valid_catalog_edit(ve)) ve=@{};
+                                [items addObject:@{
+                                    @"photoId":pid,
+                                    @"filename":fname,
+                                    @"path":row[@"path"],
+                                    @"variantId":vid,
+                                    @"variantName":v[@"name"] ?: @"variant",
+                                    @"edit":ve
+                                }];
+                                addedVar=YES;
+                            }
+                            if (addedVar || wantVarIds) continue;
+                        }
                         NSString* json=self->_pendingWrites[pid] ?: row[@"editJson"];
                         NSDictionary* saved=json.length ? [NSJSONSerialization JSONObjectWithData:
                             [json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : @{};
                         if (!valid_catalog_edit(saved)) saved=@{};
                         [items addObject:@{
                             @"photoId":pid,
-                            @"filename":row[@"filename"] ?: [row[@"path"] lastPathComponent],
+                            @"filename":fname,
                             @"path":row[@"path"],
                             @"edit":saved
                         }];
@@ -805,20 +829,31 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                     NSString* pPath=item[@"path"];
                     NSString* fname=item[@"filename"] ?: pPath.lastPathComponent;
                     NSString* stem=fname.stringByDeletingPathExtension;
-                    NSString* outName=[NSString stringWithFormat:@"%@%@%@.%@",prefix,stem,suffix,ext];
-                    if (!filename(outName)) outName=[NSString stringWithFormat:@"%@.%@",item[@"photoId"],ext];
+                    NSString* vname=[item[@"variantName"] isKindOfClass:NSString.class] ? item[@"variantName"] : nil;
+                    NSString* vtag=@"";
+                    if (vname.length) {
+                        NSMutableCharacterSet* bad=[NSMutableCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|"];
+                        [bad formUnionWithCharacterSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                        NSString* safe=[[vname componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
+                        if (safe.length) vtag=[@"_" stringByAppendingString:safe];
+                    }
+                    NSString* outName=[NSString stringWithFormat:@"%@%@%@%@.%@",prefix,stem,vtag,suffix,ext];
+                    if (!filename(outName)) outName=[NSString stringWithFormat:@"%@%@.%@",item[@"photoId"],vtag,ext];
                     NSURL* dstUrl=[output URLByAppendingPathComponent:outName isDirectory:NO];
                     NSMutableDictionary* p=[item[@"edit"] isKindOfClass:NSDictionary.class] ? [item[@"edit"] mutableCopy] : [NSMutableDictionary dictionary];
                     if (expOpts.count) p[@"exportOptions"]=expOpts;
                     ExportDestination itemDest=outputIdentity;
                     NSURL* saved=nil;
                     if ([self exportPhoto:pPath photoId:item[@"photoId"] params:p formatTag:fmt targetURL:dstUrl savedURL:&saved destination:&itemDest]) {
-                        [exported addObject:@{
+                        NSMutableDictionary* rec=[@{
                             @"photoId":item[@"photoId"],@"filename":fname,@"output":saved.lastPathComponent,
                             @"format":fmt,@"width":@(itemDest.width),@"height":@(itemDest.height),
                             @"bitsPerChannel":@(itemDest.bitsPerChannel),
                             @"colorSpace":expOpts[@"colorSpace"] ?: @"sRGB"
-                        }];
+                        } mutableCopy];
+                        if (item[@"variantId"]) rec[@"variantId"]=item[@"variantId"];
+                        if (vname.length) rec[@"variantName"]=vname;
+                        [exported addObject:rec];
                     } else {
                         [failed addObject:@{@"photoId":item[@"photoId"],@"filename":fname,@"error":itemDest.message()}];
                     }

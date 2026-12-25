@@ -87,13 +87,105 @@ static inline NSString* resolve_db_file(NSString* inputPath, NSString* __autorel
     return nil;
 }
 
+static inline NSString* normalize_posix_path(NSString* p) {
+    if (!p.length) return @"";
+    NSString* s = [p stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+    // Strip Windows drive letter prefix like "C:/" or "D:/"
+    if (s.length >= 2 && [s characterAtIndex:1] == ':') {
+        s = [s substringFromIndex:2];
+    }
+    return s;
+}
+
+// Smart read-only fallback path locator for migrated/cross-volume/managed catalogs.
+// Never modifies source database or filesystem; returns readable path or original standardized path.
+static inline NSString* resolve_migrated_path(
+    NSString* primaryPath,
+    NSString* rootDir,
+    NSString* relDir,
+    NSString* filename,
+    NSString* catalogBaseDir,
+    bool* outRelocated
+) {
+    if (outRelocated) *outRelocated = false;
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* stdPrimary = primaryPath.length ? primaryPath.stringByStandardizingPath : @"";
+    if (stdPrimary.length && [fm isReadableFileAtPath:stdPrimary]) return stdPrimary;
+
+    NSString* normRoot = normalize_posix_path(rootDir);
+    NSString* normRel  = normalize_posix_path(relDir);
+    while ([normRel hasPrefix:@"/"]) normRel = [normRel substringFromIndex:1];
+    NSString* rootLeaf = normRoot.lastPathComponent;
+    if ([rootLeaf isEqualToString:@"/"] || [rootLeaf isEqualToString:@"."]) rootLeaf = @"";
+
+    auto tryCandidate = [&](NSString* cand) -> NSString* {
+        if (!cand.length) return nil;
+        NSString* s = cand.stringByStandardizingPath;
+        if ([fm isReadableFileAtPath:s]) {
+            if (outRelocated) *outRelocated = true;
+            return s;
+        }
+        return nil;
+    };
+
+    // 1. Catalog-relative & Capture One managed Originals/ fallbacks
+    if (catalogBaseDir.length && filename.length) {
+        if (normRel.length) {
+            if (NSString* hit = tryCandidate([[catalogBaseDir stringByAppendingPathComponent:normRel] stringByAppendingPathComponent:filename])) return hit;
+            if (NSString* hit = tryCandidate([[[catalogBaseDir stringByAppendingPathComponent:@"Originals"] stringByAppendingPathComponent:normRel] stringByAppendingPathComponent:filename])) return hit;
+        }
+        if (NSString* hit = tryCandidate([[catalogBaseDir stringByAppendingPathComponent:@"Originals"] stringByAppendingPathComponent:filename])) return hit;
+        if (rootLeaf.length) {
+            NSString* sub = [catalogBaseDir stringByAppendingPathComponent:rootLeaf];
+            if (normRel.length) sub = [sub stringByAppendingPathComponent:normRel];
+            if (NSString* hit = tryCandidate([sub stringByAppendingPathComponent:filename])) return hit;
+        }
+        // Also check parent of catalog folder (common when .lrcat sits inside a sibling folder of photos)
+        NSString* parentDir = catalogBaseDir.stringByDeletingLastPathComponent;
+        if (parentDir.length && rootLeaf.length) {
+            NSString* sub = [parentDir stringByAppendingPathComponent:rootLeaf];
+            if (normRel.length) sub = [sub stringByAppendingPathComponent:normRel];
+            if (NSString* hit = tryCandidate([sub stringByAppendingPathComponent:filename])) return hit;
+        }
+    }
+
+    // 2. Mounted external /Volumes/<Drive> tail match (e.g. drive renamed from /Volumes/OldSSD/... -> /Volumes/T7 Shield/...)
+    if (filename.length && (rootLeaf.length || normRel.length)) {
+        NSArray<NSString*>* vols = [fm contentsOfDirectoryAtPath:@"/Volumes" error:nil];
+        // Extract tail after /Volumes/<OldVol>/ if primaryPath pointed to another volume
+        NSString* volTail = nil;
+        if ([normRoot hasPrefix:@"/Volumes/"]) {
+            NSArray<NSString*>* parts = [normRoot componentsSeparatedByString:@"/"];
+            if (parts.count > 3) {
+                volTail = [[parts subarrayWithRange:NSMakeRange(3, parts.count - 3)] componentsJoinedByString:@"/"];
+            }
+        }
+        for (NSString* vol in vols) {
+            if ([vol hasPrefix:@"."]) continue;
+            NSString* vbase = [@"/Volumes" stringByAppendingPathComponent:vol];
+            if (volTail.length) {
+                NSString* p = [vbase stringByAppendingPathComponent:volTail];
+                if (normRel.length) p = [p stringByAppendingPathComponent:normRel];
+                if (NSString* hit = tryCandidate([p stringByAppendingPathComponent:filename])) return hit;
+            }
+            if (rootLeaf.length) {
+                NSString* p = [vbase stringByAppendingPathComponent:rootLeaf];
+                if (normRel.length) p = [p stringByAppendingPathComponent:normRel];
+                if (NSString* hit = tryCandidate([p stringByAppendingPathComponent:filename])) return hit;
+            }
+        }
+    }
+
+    return stdPrimary;
+}
+
 // Parse Lightroom Classic (.lrcat) strictly read-only
-static NSDictionary* parse_lightroom(sqlite3* db, NSString* catalogName, NSSet<NSString*>* supportedExts) {
+static NSDictionary* parse_lightroom(sqlite3* db, NSString* catalogName, NSSet<NSString*>* supportedExts, NSString* catalogBaseDir = nil) {
     NSFileManager* fm = NSFileManager.defaultManager;
     NSMutableArray<NSDictionary*>* entries = [NSMutableArray array];
     NSMutableDictionary<NSNumber*, NSString*>* imageIdToPath = [NSMutableDictionary dictionary];
     NSMutableSet<NSString*>* seenPaths = [NSMutableSet set];
-    NSUInteger online = 0, offline = 0;
+    NSUInteger online = 0, offline = 0, relocated = 0;
 
     const char* sql =
         "SELECT i.id_local, rf.absolutePath, f.pathFromRoot, fl.baseName, fl.extension, "
@@ -119,9 +211,14 @@ static NSDictionary* parse_lightroom(sqlite3* db, NSString* catalogName, NSSet<N
         if (!absRoot.length || !base.length || !ext.length) continue;
         if (![supportedExts containsObject:ext.lowercaseString]) continue;
 
-        NSString* full = absRoot;
-        if (relDir.length) full = [full stringByAppendingPathComponent:relDir];
-        full = [[full stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", base, ext]] stringByStandardizingPath];
+        NSString* filename = [NSString stringWithFormat:@"%@.%@", base, ext];
+        NSString* normAbs = normalize_posix_path(absRoot);
+        NSString* normRel = normalize_posix_path(relDir);
+        NSString* full = normAbs;
+        if (normRel.length) full = [full stringByAppendingPathComponent:normRel];
+        full = [[full stringByAppendingPathComponent:filename] stringByStandardizingPath];
+        bool wasRelocated = false;
+        full = resolve_migrated_path(full, absRoot, relDir, filename, catalogBaseDir, &wasRelocated);
         imageIdToPath[@(imgId)] = full;
 
         if ([seenPaths containsObject:full]) continue;
@@ -129,6 +226,7 @@ static NSDictionary* parse_lightroom(sqlite3* db, NSString* catalogName, NSSet<N
         BOOL exists = [fm isReadableFileAtPath:full];
         if (exists) {
             online++;
+            if (wasRelocated) relocated++;
             [entries addObject:@{
                 @"path": full,
                 @"rating": @(rating),
@@ -175,6 +273,7 @@ static NSDictionary* parse_lightroom(sqlite3* db, NSString* catalogName, NSSet<N
         @"entries": entries,
         @"collections": collections,
         @"onlineCount": @(online),
+        @"relocatedCount": @(relocated),
         @"offlineCount": @(offline),
     };
 }
@@ -227,7 +326,7 @@ static NSDictionary* parse_capture_one(sqlite3* db, NSString* catalogName, NSSet
     NSMutableArray<NSDictionary*>* entries = [NSMutableArray array];
     NSMutableDictionary<NSNumber*, NSString*>* imgIdToPath = [NSMutableDictionary dictionary];
     NSMutableSet<NSString*>* seenPaths = [NSMutableSet set];
-    NSUInteger online = 0, offline = 0;
+    NSUInteger online = 0, offline = 0, relocated = 0;
 
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) {
@@ -255,7 +354,8 @@ static NSDictionary* parse_capture_one(sqlite3* db, NSString* catalogName, NSSet
             full = [originals stringByAppendingPathComponent:fname];
         }
         if (!full.length) continue;
-        full = full.stringByStandardizingPath;
+        bool wasRelocated = false;
+        full = resolve_migrated_path(full, macRoot, relPath, fname, catalogBaseDir, &wasRelocated);
         imgIdToPath[@(iid)] = full;
 
         if ([seenPaths containsObject:full]) continue;
@@ -263,6 +363,7 @@ static NSDictionary* parse_capture_one(sqlite3* db, NSString* catalogName, NSSet
         BOOL exists = [fm isReadableFileAtPath:full];
         if (exists) {
             online++;
+            if (wasRelocated) relocated++;
             NSDictionary* vm = variantMeta[@(iid)];
             [entries addObject:@{
                 @"path": full,
@@ -313,6 +414,7 @@ static NSDictionary* parse_capture_one(sqlite3* db, NSString* catalogName, NSSet
         @"entries": entries,
         @"collections": collections,
         @"onlineCount": @(online),
+        @"relocatedCount": @(relocated),
         @"offlineCount": @(offline),
     };
 }
@@ -354,10 +456,10 @@ static NSDictionary* inspect_readonly(NSString* inputPath, NSSet<NSString*>* sup
         }
         sqlite3_exec(db, "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;", nullptr, nullptr, nullptr);
 
+        NSString* baseDir = dbPath.stringByDeletingLastPathComponent;
         if (has_table(db, "Adobe_images") && has_table(db, "AgLibraryFile") && has_table(db, "AgLibraryRootFolder")) {
-            result = parse_lightroom(db, catalogName, supportedExts);
+            result = parse_lightroom(db, catalogName, supportedExts, baseDir);
         } else if (has_table(db, "ZIMAGE") && has_table(db, "ZPATHLOCATION")) {
-            NSString* baseDir = dbPath.stringByDeletingLastPathComponent;
             result = parse_capture_one(db, catalogName, supportedExts, baseDir);
         } else {
             result = @{@"ok": @NO, @"error": @"未能识别为 Lightroom Classic (.lrcat) 或 Capture One (.cocatalogdb) 目录"};

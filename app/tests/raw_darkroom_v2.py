@@ -189,9 +189,11 @@ def test_native_modules_lensdb_external_catalog_diptych_contactsheet():
             CREATE TABLE AgLibraryCollectionImage (collection INTEGER, image INTEGER);
 
             INSERT INTO AgLibraryRootFolder VALUES (1, '{img_dir.as_posix()}');
+            INSERT INTO AgLibraryRootFolder VALUES (2, 'D:\\OldDrive\\{img_dir.name}');
             INSERT INTO AgLibraryFolder VALUES (10, 1, '');
+            INSERT INTO AgLibraryFolder VALUES (11, 2, '');
             INSERT INTO AgLibraryFile VALUES (100, 10, 'shot_01', 'jpg');
-            INSERT INTO AgLibraryFile VALUES (101, 10, 'shot_02', 'png');
+            INSERT INTO AgLibraryFile VALUES (101, 11, 'shot_02', 'png');
             INSERT INTO AgLibraryFile VALUES (102, 10, 'missing_03', 'arw');
             INSERT INTO Adobe_images VALUES (1000, 100, 5, 'Red', 1.0);
             INSERT INTO Adobe_images VALUES (1001, 101, 3, 'Green', 0.0);
@@ -204,9 +206,12 @@ def test_native_modules_lensdb_external_catalog_diptych_contactsheet():
         con.close()
         lrcat_sha_before = sha256_file(lrcat)
 
-        # 2. Build synthetic Capture One .cocatalog package with .cocatalogdb
+        # 2. Build synthetic Capture One .cocatalog package with .cocatalogdb (including Managed Originals/)
         c1_pkg = root / "Studio.cocatalog"
         c1_pkg.mkdir()
+        c1_orig = c1_pkg / "Originals" / "Roll1"
+        c1_orig.mkdir(parents=True)
+        shutil.copy2(img_dir / "shot_01.jpg", c1_orig / "managed_03.jpg")
         c1_db = c1_pkg / "Studio.cocatalogdb"
         con2 = sqlite3.connect(c1_db)
         con2.executescript(f"""
@@ -217,12 +222,16 @@ def test_native_modules_lensdb_external_catalog_diptych_contactsheet():
             CREATE TABLE ZCOLLECTIONIMAGE (ZCOLLECTION INTEGER, ZIMAGE INTEGER);
 
             INSERT INTO ZPATHLOCATION VALUES (1, '/', '{img_dir.as_posix().lstrip("/")}');
+            INSERT INTO ZPATHLOCATION VALUES (2, '', 'Roll1');
             INSERT INTO ZIMAGE VALUES (10, 1, 'shot_01.jpg');
             INSERT INTO ZIMAGE VALUES (11, 1, 'shot_02.png');
+            INSERT INTO ZIMAGE VALUES (12, 2, 'managed_03.jpg');
             INSERT INTO ZVARIANT VALUES (100, 10, 4, 1);
             INSERT INTO ZVARIANT VALUES (101, 11, 2, 4);
+            INSERT INTO ZVARIANT VALUES (102, 12, 5, 2);
             INSERT INTO ZCOLLECTION VALUES (20, 'Selects');
             INSERT INTO ZCOLLECTIONIMAGE VALUES (20, 10);
+            INSERT INTO ZCOLLECTIONIMAGE VALUES (20, 12);
         """)
         con2.commit()
         con2.close()
@@ -272,6 +281,7 @@ int main(int argc, char** argv) {
         NSDictionary* lr = KomaExternalCatalog::inspect_readonly(lrPath, exts);
         assert([lr[@"ok"] boolValue] && [lr[@"kind"] isEqual:@"Lightroom Classic"]);
         assert([lr[@"onlineCount"] unsignedIntegerValue] == 2 && [lr[@"offlineCount"] unsignedIntegerValue] == 1);
+        assert([lr[@"relocatedCount"] unsignedIntegerValue] == 1);
         assert([lr[@"collections"] count] == 1);
         assert([lr[@"collections"][0][@"name"] isEqual:@"Tokyo Street"]);
         assert([lr[@"entries"][0][@"rating"] intValue] == 5 && [lr[@"entries"][0][@"colorTag"] intValue] == 1);
@@ -279,7 +289,7 @@ int main(int argc, char** argv) {
         NSString* c1Path = [NSString stringWithUTF8String:argv[2]];
         NSDictionary* c1 = KomaExternalCatalog::inspect_readonly(c1Path, exts);
         assert([c1[@"ok"] boolValue] && [c1[@"kind"] isEqual:@"Capture One"]);
-        assert([c1[@"onlineCount"] unsignedIntegerValue] == 2 && [c1[@"offlineCount"] unsignedIntegerValue] == 0);
+        assert([c1[@"onlineCount"] unsignedIntegerValue] == 3 && [c1[@"offlineCount"] unsignedIntegerValue] == 0);
         assert([c1[@"collections"] count] == 1 && [c1[@"collections"][0][@"name"] isEqual:@"Selects"]);
 
         // 3. Half-Frame Diptych (all 3 styles, 8-bit & 16-bit)

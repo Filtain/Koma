@@ -384,12 +384,10 @@ window.KomaGrade = function({state, defaults, develop, render, post, toast, draw
   function cancelPick(){picker="";token++;$("compare-box").classList.remove("sampling")}
   $("compare-box").addEventListener("pointerdown",e=>{
     if(!picker || state.spaceHeld || state.loadingPhotoId)return;
-    const rect=$("film-photo").getBoundingClientRect(),ins=state.frameInset||{};
-    const x=((e.clientX-rect.left)/rect.width-(ins.left||0))/(1-(ins.left||0)-(ins.right||0));
-    const y=((e.clientY-rect.top)/rect.height-(ins.top||0))/(1-(ins.top||0)-(ins.bottom||0));
-    if(x<0||x>1||y<0||y>1){toast("请选择照片内部");return}
+    const uv=window.KomaGeometry.clientToImageUV(e.clientX,e.clientY,state);
+    if(!uv.inside){toast("请选择照片内部");return}
     const curveStage=state.activeCurveCh==="curveLuma"?3:state.activeCurveCh==="curveLight"?6:5;
-    const [u,v]=window.KomaGeometry.current(state).toSource([x,y]);
+    const [u,v]=window.KomaGeometry.current(state).toSource([uv.x,uv.y]);
     post("gradeSample",{stage:{wb:1,raw:9,mixer:2,curve:curveStage}[picker],token:++token,x:u,y:v,photoId:state.photoId,grading:g()});
   });
   function sample({rgb,photoId,token:id}){

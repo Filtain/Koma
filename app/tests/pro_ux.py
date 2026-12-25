@@ -192,7 +192,7 @@ def verify_desktop_ui_and_variants(app: Path):
         assert res["moreVisible"], res
         assert res["catalogCards"] == 35, res
         assert res["zoomLabelAfterIn"].endswith("%"), res
-        assert res["zoomLabelAfterReset"] == "适应", res
+        assert res["zoomLabelAfterReset"] in ("适应", "Fit"), res
         assert res["variantChips"] == 2, res
         assert res["abVisible"], res
         assert res["splitLeft"] != "数码原图" and len(res["splitLeft"]) > 0, res
