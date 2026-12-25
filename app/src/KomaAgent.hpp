@@ -71,6 +71,7 @@ static NSArray* makeTools(bool images, bool editor=false) {
         @"jpegQuality":@{@"type":@"integer",@"minimum":@1,@"maximum":@100},
         @"longEdge":px,@"shortEdge":px,@"width":px,@"height":px,@"allowUpscale":boolean,
         @"keepMetadata":boolean,@"stripGPS":boolean,
+        @"hdrGainMap":@{@"type":@"boolean",@"description":@"Embed an ISO 21496-1 / Apple HDR Gain Map (XDR optical highlight headroom) in HEIC or JPEG exports while keeping the SDR base image unchanged."},
         @"percent":@{@"type":@"integer",@"minimum":@1,@"maximum":@400}
     });
     NSDictionary* edit=object(@{
@@ -82,7 +83,10 @@ static NSArray* makeTools(bool images, bool editor=false) {
         @"rawHighlightMode":choices(@[@0,@1,@2,@3],@"Linear RAW highlight recovery mode: 0 physical protect (default), 1 soft roll-off, 2 deep channel reconstruction, 3 raw clip."),
         @"userExposureEv":range(-2,2), @"pushStops":choices(@[@-1,@0,@1,@2],@"Film push/pull"),
         @"formatMm":choices(@[@18,@36,@56,@120],@"Film width in mm. Default 36."),
-        @"enableGrain":boolean, @"jpegDisabled":boolean, @"userWarmth":unit, @"printExposureEv":unit,
+        @"enableGrain":boolean,
+        @"grainAmount":@{@"type":@"number",@"minimum":@0,@"maximum":@2,@"description":@"Independent dye-cloud film grain strength multiplier (0 = grain-free, 1 = calibrated stock default, 2 = pronounced grain)."},
+        @"halationAmount":@{@"type":@"number",@"minimum":@0,@"maximum":@2,@"description":@"Independent optical TIR halation & base scatter multiplier (0 = suppressed/remjet-restored, 1 = calibrated stock default, 2 = accentuated glow)."},
+        @"jpegDisabled":boolean, @"userWarmth":unit, @"printExposureEv":unit,
         @"outputMode":choices(@[@0,@1,@2,@3],@"0 scan (default), 1 glossy, 2 pearl, 3 matte"),
         @"scannerHead":choices(@[@"stock",@"narrow",@"broad",@"portraScan1"],@"Only for color negative scan. portraScan1 requires portra400_documentary."),
         @"grading":object(grading)
@@ -131,6 +135,20 @@ static NSArray* makeTools(bool images, bool editor=false) {
         @{@"name":@"koma_cull", @"description":@"Batch technical culling & ranking over up to 50 input photos: evaluates sharpness/focus, exposure balance, highlight/shadow/channel clipping, dynamic range and portrait skin, returning sorted overallScore (0-100), recommendedRating (1-5) and anomaly flags.",
           @"inputSchema":object(@{
               @"inputs":array(input,1,50,@"Optional list of up to 50 input filenames. Omit to cull the first 50 photos in the input folder.")
+          })},
+        @{@"name":@"koma_auto_grade", @"description":@"Proactive closed-loop baseline auto-grading: diagnoses tonal/clipping/color-cast anomalies and runs up to 3 damped GPU Metal render-verify-converge rounds toward a target style intent (natural, editorial_film, airy_jp, cinematic_night, vivid_slide, silver_bw), returning the converged edit, before/after telemetry, and optional BEFORE|AFTER visual proof.",
+          @"inputSchema":object(@{
+              @"input":input,
+              @"intent":choices(@[@"natural",@"editorial_film",@"airy_jp",@"cinematic_night",@"vivid_slide",@"silver_bw"],@"Target grading intent. Defaults to editorial_film."),
+              @"recipeId":@{@"type":@"string",@"description":@"Optional explicit film profile ID to constrain the auto-grade."},
+              @"output":output,
+              @"visualMode":visualMode,
+              @"maxEdge":maxEdge
+          },@[@"input"])},
+        @{@"name":@"koma_cluster", @"description":@"On-device Apple Vision burst similarity clustering & best-pick selector over up to 60 input photos: computes offline VNFeaturePrint perceptual distances to group burst/near-duplicate shots into stacks and picks the sharpest, best-exposed hero frame in each cluster.",
+          @"inputSchema":object(@{
+              @"inputs":array(input,1,60,@"Optional list of up to 60 input filenames. Omit to cluster the first 60 photos in the input folder."),
+              @"distanceThreshold":range(0.05,1.8)
           })}
     ];
     if (!editor) return tools;
@@ -239,6 +257,25 @@ static NSArray* makeTools(bool images, bool editor=false) {
             @"photoIds":array(@{@"type":@"string"},1,50,@"Target online photo IDs from koma_editor_photos."),
             @"applyRatings":boolean,
             @"minStarToFavorite":@{@"type":@"integer",@"minimum":@1,@"maximum":@5}
+          },@[@"revision",@"photoIds"])},
+        @{@"name":@"koma_editor_auto_grade",@"description":@"Proactive closed-loop baseline auto-grading on the active window photo: runs up to 3 damped GPU Metal render-verify-converge rounds toward a target style intent, commits the converged look in one undoable step (when apply!=false), and returns before/after diagnostics + optional BEFORE|AFTER visual proof.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"intent":choices(@[@"natural",@"editorial_film",@"airy_jp",@"cinematic_night",@"vivid_slide",@"silver_bw"],@"Target grading intent. Defaults to editorial_film."),
+            @"recipeId":@{@"type":@"string",@"description":@"Optional explicit film profile ID to constrain the auto-grade."},
+            @"apply":boolean,
+            @"output":output,
+            @"visualMode":visualMode,
+            @"maxEdge":maxEdge
+          },@[@"revision"])},
+        @{@"name":@"koma_editor_cluster",@"description":@"On-device Apple Vision burst similarity clustering & best-pick selector over up to 60 online library photos: groups visually similar burst stacks, picks the sharpest hero frame per stack, and optionally auto-rates/favorites all best picks in the catalog.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"photoIds":array(@{@"type":@"string"},1,60,@"Target online photo IDs from koma_editor_photos."),
+            @"distanceThreshold":range(0.05,1.8),
+            @"applyBestPickRatings":boolean,
+            @"bestPickRating":@{@"type":@"integer",@"minimum":@1,@"maximum":@5},
+            @"favoriteBestPicks":boolean
           },@[@"revision",@"photoIds"])}
     ]];
 }

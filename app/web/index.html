@@ -72,6 +72,10 @@
           </select>
         </div>
 
+        <button class="glass-btn" id="btn-edr" type="button" data-glass-host data-glass-gl="true" hidden title="Apple XDR / EDR 高动态高光预览（保留纸白肤色，高光突破 SDR 上限）">
+          <span>XDR</span>
+        </button>
+
         <div class="glass-badge" id="gpu-badge" data-glass-host data-glass-gl="true">
           <span class="pulse-dot"></span>
           <span id="gpu-badge-text">Apple M3 Metal 3 就绪</span>
@@ -460,6 +464,22 @@
           <span class="slider-name">连续空间染料云颗粒</span>
           <div class="glass-switch on" id="sw-grain" role="switch" aria-checked="true"></div>
         </div>
+
+        <div class="slider-group" id="grain-amount-group">
+          <div class="slider-head">
+            <span class="slider-name">颗粒强度</span>
+            <span class="slider-val" id="val-grain-amount">100%</span>
+          </div>
+          <input type="range" class="glass-slider" id="sl-grain-amount" min="0" max="2" step="0.05" value="1" />
+        </div>
+
+        <div class="slider-group" id="halation-amount-group">
+          <div class="slider-head">
+            <span class="slider-name">光学光晕</span>
+            <span class="slider-val" id="val-halation-amount">100%</span>
+          </div>
+          <input type="range" class="glass-slider" id="sl-halation-amount" min="0" max="2" step="0.05" value="1" />
+        </div>
         </div>
 
         <div class="toggle-row">
@@ -729,6 +749,8 @@
   <script src="photo.js"></script>
   <script src="local.js"></script>
   <script src="grading.js"></script>
+  <script src="agent_bridge.js"></script>
+  <script src="studio_tools.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

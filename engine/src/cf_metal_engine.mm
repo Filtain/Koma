@@ -958,21 +958,49 @@ static id<MTLBuffer> radial_weights(CFEngineRef eng, double pitch, int& radius) 
                                     options:MTLResourceStorageModeShared];
 }
 
+static inline float effective_grain_amount(const CFDevelopOptions& opt) {
+    if ((opt.optics_flags & CF_OPTICS_FLAG_GRAIN_AMOUNT) == 0u) return 1.0f;
+    return std::clamp(opt.grain_amount, 0.0f, 2.0f);
+}
+
+static inline float effective_halation_amount(const CFDevelopOptions& opt) {
+    if ((opt.optics_flags & CF_OPTICS_FLAG_HALATION_AMOUNT) == 0u) return 1.0f;
+    return std::clamp(opt.halation_amount, 0.0f, 2.0f);
+}
+
 static simd_float3 encode_scatter(CFEngineRef eng, id<MTLCommandBuffer> cb,
                                   id<MTLTexture> __strong& tex_exp_a, id<MTLTexture> __strong& tex_exp_b,
                                   id<MTLTexture> tex_tmp_a, id<MTLTexture> tex_tmp_b,
-                                  id<MTLTexture> __strong& tex_tmp_c, double pixel_size_um) {
+                                  id<MTLTexture> __strong& tex_tmp_c, double pixel_size_um,
+                                  float halation_amount = 1.0f) {
     const auto& r = eng->recipe;
     uint32_t width = tex_exp_a.width, height = tex_exp_a.height;
     simd_float3 direct = simd_make_float3(1.f, 1.f, 1.f);
     float eff_ahu = std::clamp(1.0f - (1.0f - r.antihalation_strength) * r.halation_boost, 0.0f, 0.99f);
     float t_ahu = std::clamp(1.0f - eff_ahu, 0.0f, 1.0f);
     float s_scale = t_ahu * t_ahu; // Double-pass Beer-Lambert AHU attenuation
+    const bool custom_hal = std::fabs(halation_amount - 1.0f) > 1e-6f;
+    if (custom_hal) {
+        if (halation_amount <= 1e-4f) {
+            s_scale = 0.0f;
+        } else if (halation_amount < 1.0f) {
+            s_scale *= halation_amount;
+        } else {
+            s_scale = std::min(1.0f, s_scale * halation_amount + (halation_amount - 1.0f) * 0.28f * (1.0f - s_scale));
+        }
+    }
     // The 800T scan references support a more compact red fringe. Leave the
     // spectral response, other emulsions and earlier renders untouched.
     const bool compact = eng->render_version >= 7 && r.recipe_id == "cinestill800t_cinema";
     float base_scatter[3] = {(compact ? .155f : .30f) * s_scale,
                              (compact ? .055f : .14f) * s_scale, .03f * s_scale};
+    if (custom_hal && halation_amount > 1.0f && s_scale > 0.0f) {
+        // Amplify base scatter energy cleanly while keeping total scatter strictly energy-conserving
+        float boost = 1.0f + (halation_amount - 1.0f) * 0.85f;
+        base_scatter[0] = std::min(0.58f, base_scatter[0] * boost);
+        base_scatter[1] = std::min(0.30f, base_scatter[1] * boost);
+        base_scatter[2] = std::min(0.14f, base_scatter[2] * boost);
+    }
 
     if (s_scale > 1e-4f && (!r.radial.empty() || eng->shared.tir_mix.size() == 3)) {
         const bool radial = !r.radial.empty();
@@ -1059,8 +1087,9 @@ static simd_float3 encode_scatter(CFEngineRef eng, id<MTLCommandBuffer> cb,
         }
         // blend: (1 - frac) * exp + frac * glow -> tex_exp_b
         {
-            float f = std::clamp(r.bloom_fraction, 0.0f, 0.25f);
-        direct *= (1.0f - f);
+            float bloom_raw = custom_hal ? r.bloom_fraction * (0.35f + 0.65f * halation_amount) : r.bloom_fraction;
+            float f = std::clamp(bloom_raw, 0.0f, custom_hal ? 0.35f : 0.25f);
+            direct *= (1.0f - f);
             Blend3Params bp{width, height, f, f, f, 0.0f, 0.0f, 0.0f};
             id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
             [enc setTexture:tex_exp_a atIndex:0];
@@ -1103,7 +1132,7 @@ static void reduce_field(CFEngineRef eng, id<MTLCommandBuffer> cb, id<MTLTexture
 }
 
 static bool encode_field(CFEngineRef eng, id<MTLCommandBuffer> cb, id<MTLTexture> original,
-                         double pitch, ScatterField& field) {
+                         double pitch, ScatterField& field, float halation_amount = 1.0f) {
     uint32_t fw = original.width, fh = original.height;
     auto a = make_tex2d(eng->device, fw, fh), b = make_tex2d(eng->device, fw, fh);
     auto t0 = make_tex2d(eng->device, fw, fh), t1 = make_tex2d(eng->device, fw, fh);
@@ -1112,7 +1141,7 @@ static bool encode_field(CFEngineRef eng, id<MTLCommandBuffer> cb, id<MTLTexture
     auto blit = [cb blitCommandEncoder];
     [blit copyFromTexture:original toTexture:a];
     [blit endEncoding];
-    field.direct = encode_scatter(eng, cb, a, b, t0, t1, t2, pitch*field.step);
+    field.direct = encode_scatter(eng, cb, a, b, t0, t1, t2, pitch*field.step, halation_amount);
     // Remove the unscattered component before interpolation to preserve fine detail.
     Blend3Params p{fw, fh, field.direct.x, field.direct.y, field.direct.z, 1.f, -1.f, 0.f};
     auto enc = [cb computeCommandEncoder];
@@ -1165,7 +1194,7 @@ static bool prepare_field(CFEngineRef eng, const float* rgba, uint32_t w, uint32
     }
 
     auto cb = [eng->queue commandBuffer];
-    if (!encode_field(eng, cb, original, pitch, field)) return false;
+    if (!encode_field(eng, cb, original, pitch, field, effective_halation_amount(opt))) return false;
     [cb commit];
     [cb waitUntilCompleted];
     return cb.status == MTLCommandBufferStatusCompleted;
@@ -1231,6 +1260,7 @@ static int develop_region(
         {
             // Preview already has a full spectral exposure. Reuse it in this
             // command buffer, without a second spectral pass or CPU readback.
+            const float halation_amount = effective_halation_amount(opt);
             ScatterField local;
             if (!shared_field && eng->render_version >= 6 && field_step(pixel_size_um) > 1) {
                 const uint32_t step = local.step = field_step(pixel_size_um);
@@ -1238,7 +1268,7 @@ static int develop_region(
                 auto reduced = make_tex2d(eng->device, fw, fh);
                 if (!reduced) return -4;
                 reduce_field(eng, cb, eng->tex_exp_a, reduced, 0, 0, 0, 0, step, fw, fh);
-                if (!encode_field(eng, cb, reduced, pixel_size_um, local)) return -4;
+                if (!encode_field(eng, cb, reduced, pixel_size_um, local, halation_amount)) return -4;
                 shared_field = &local;
             }
             if (shared_field) {
@@ -1254,7 +1284,7 @@ static int develop_region(
                 std::swap(eng->tex_exp_a, eng->tex_exp_b);
             } else {
                 encode_scatter(eng, cb, eng->tex_exp_a, eng->tex_exp_b,
-                               eng->tex_tmp_a, eng->tex_tmp_b, eng->tex_tmp_c, pixel_size_um);
+                               eng->tex_tmp_a, eng->tex_tmp_b, eng->tex_tmp_c, pixel_size_um, halation_amount);
             }
             // Per-layer direct + Gaussian scatter, prior defaults for unmeasured stocks.
             for (int c = 0; c < 3; ++c) {
@@ -1420,7 +1450,8 @@ static int develop_region(
         // ------------------------------------------------------------------
         // 4. Stage 1.5: Coordinate-Deterministic Seamless Boolean Dye-Cloud Grain
         // ------------------------------------------------------------------
-        if (opt.enable_grain) {
+        const float grain_amount = effective_grain_amount(opt);
+        if (opt.enable_grain && grain_amount > 1e-4f) {
             // Synchronized 1:1 with grain.py _SUBLAYERS and depth-stratified color layer radius scales!
             const float sub_rmult[3]   = {1.62f, 1.00f, 0.56f};
             const float sub_capw[3]    = {0.36f, 0.42f, 0.22f};
@@ -1437,6 +1468,9 @@ static int develop_region(
             int hi = pixel_size_um <= 6 ? 1 : pixel_size_um <= 9 ? 2 : 3;
             float t = float(std::clamp((pixel_size_um-pitch[hi-1])/(pitch[hi]-pitch[hi-1]),0.,1.));
             cal_gain *= r.rms_gain[hi-1] + t*(r.rms_gain[hi]-r.rms_gain[hi-1]);
+            if (std::fabs(grain_amount - 1.0f) > 1e-6f) {
+                cal_gain *= grain_amount;
+            }
             float density_gain = 1.f;
             if (eng->render_version >= 7 && r.recipe_id == "pro400h_airy") {
                 // D-min + 1, 48 um aperture. Do not extrapolate to thumbnail pitches.

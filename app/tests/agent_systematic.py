@@ -49,7 +49,7 @@ def verify_headless(app: Path):
             assert caps["presets"] is False and caps["batchSync"] is False
             assert caps["metadata"] is False and caps["exif"] is False
             assert caps["variants"] is False and caps["batchExport"] is False
-            assert len(desc["tools"]) == 6
+            assert len(desc["tools"]) == 8
 
             # 1. Single-photo diagnostics in koma_preview & koma_analyze
             prev = k.preview("hero.png")
@@ -96,7 +96,7 @@ def verify_editor(app: Path):
         try:
             with Koma(app, src, dst, editor=True) as k:
                 desc = k.call("koma_describe")
-                assert len(desc["tools"]) == 22
+                assert len(desc["tools"]) == 26
                 assert desc["capabilities"]["presets"] and desc["capabilities"]["batchSync"]
 
                 # Wait for editor socket & photo load
@@ -148,24 +148,36 @@ def verify_editor(app: Path):
                 other = [p["photoId"] for p in photos if p["photoId"] != st["photoId"]][0]
                 sel = k.call("koma_editor_select", revision=rev, photoId=other)
                 deadline = time.time() + 15
+                st2 = None
                 while time.time() < deadline:
-                    st2 = k.state()
-                    if st2["photoId"] == other:
-                        break
+                    try:
+                        cand = k.state()
+                        if cand["photoId"] == other:
+                            st2 = cand
+                            break
+                    except KomaError as exc:
+                        if exc.code != "editor_busy":
+                            raise
                     time.sleep(0.2)
-                assert st2["photoId"] == other
+                assert st2 and st2["photoId"] == other
                 cropped = k.apply(st2["revision"], corrections={"crop": [0.1, 0.1, 0.8, 0.8], "angle": 2.5})
                 assert cropped["ok"]
 
                 # Switch back to hero photo and batch-sync onto `other`
                 k.call("koma_editor_select", revision=cropped["revision"], photoId=st["photoId"])
                 deadline = time.time() + 15
+                st_hero = None
                 while time.time() < deadline:
-                    st_hero = k.state()
-                    if st_hero["photoId"] == st["photoId"]:
-                        break
+                    try:
+                        cand = k.state()
+                        if cand["photoId"] == st["photoId"]:
+                            st_hero = cand
+                            break
+                    except KomaError as exc:
+                        if exc.code != "editor_busy":
+                            raise
                     time.sleep(0.2)
-                assert st_hero["photoId"] == st["photoId"]
+                assert st_hero and st_hero["photoId"] == st["photoId"]
 
                 synced = k.sync(st_hero["revision"], [other], include_film=True, include_grading=True, include_masks=False)
                 assert synced["syncedCount"] == 1 and synced["photoIds"] == [other]

@@ -40,6 +40,9 @@ typedef enum CFOutputMode {
     CF_OUTPUT_SCAN_PORTRA_1 = 6,
 } CFOutputMode;
 
+#define CF_OPTICS_FLAG_GRAIN_AMOUNT    (1u << 0)
+#define CF_OPTICS_FLAG_HALATION_AMOUNT (1u << 1)
+
 typedef struct CFDevelopOptions {
     float base_exposure_ev;
     float user_exposure_ev;
@@ -52,6 +55,9 @@ typedef struct CFDevelopOptions {
     uint32_t tile_y0;        // global tile Y offset for seamless tiled grain
     uint32_t full_width;     // full image width (for pixel_size_um computation on tiles; 0 = use w)
     uint32_t full_height;    // full image height (0 = use h)
+    uint32_t optics_flags;   // bitmask of CF_OPTICS_FLAG_*; 0 keeps 1.0x calibrated defaults
+    float grain_amount;      // 0.0..2.0 (1.0 = calibrated stock default) when CF_OPTICS_FLAG_GRAIN_AMOUNT set
+    float halation_amount;   // 0.0..2.0 (1.0 = calibrated stock default) when CF_OPTICS_FLAG_HALATION_AMOUNT set
 } CFDevelopOptions;
 
 typedef struct CFDarkroomOptions {

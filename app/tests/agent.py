@@ -46,7 +46,7 @@ def check(binary, root):
         call("unknown", "invalid_call")
         info = call("describe")
         assert len(info["profiles"]) == 35 and info["apiVersion"] == 1 and not info["includeImages"]
-        assert {t["name"] for t in info["tools"]} == {"koma_" + k for k in ("analyze", "cull", "preview", "export", "describe", "list_photos")}
+        assert {t["name"] for t in info["tools"]} == {"koma_" + k for k in ("analyze", "cull", "auto_grade", "cluster", "preview", "export", "describe", "list_photos")}
         assert set(call("list_photos")["photos"]) == {image.name, small.name, "bad.jpg"}
         for file in ("../outside.png", str(image), "link.png", ".hidden.png", "x\0.png", "no.jpg"):
             call("preview", "invalid_input", input=file)

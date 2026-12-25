@@ -17,7 +17,7 @@ struct ViewportUniforms {
     float panY;
     float viewWidth;
     float viewHeight;
-    float _pad0;
+    float edrHeadroom;
     float _pad1;
 };
 
@@ -60,7 +60,7 @@ struct ViewportUniforms {
     float panY;
     float viewWidth;
     float viewHeight;
-    float _pad0;
+    float edrHeadroom;
     float _pad1;
 };
 
@@ -173,6 +173,17 @@ fragment float4 koma_canvas_fs(
         ? lin
         : xyz_d65_to_lin_p3(to_xyz_d65(U.inputColorSpace, lin));
 
+    if (U.edrHeadroom > 1.01f) {
+        // Optical projector / slide lightbox XDR highlight expansion:
+        // keep skin and midtones anchored strictly at SDR paper-white (Y <= 0.70),
+        // smoothly expanding specular highlights and optical halation into XDR headroom.
+        float lum = dot(max(linP3, float3(0.0f)), float3(0.2289745641f, 0.6917385218f, 0.0792869141f));
+        float t = clamp((lum - 0.70f) / 0.30f, 0.0f, 1.0f);
+        float knee = t * t * (3.0f - 2.0f * t);
+        float boost = 1.0f + (U.edrHeadroom - 1.0f) * 0.80f * pow(knee, 1.4f);
+        linP3 *= boost;
+    }
+
     if (U.compareEnabled != 0u) {
         float pxDist = fabs(in.uv.x - U.splitRatio) * max(U.viewWidth, 1.0f);
         if (pxDist < 1.0f) {
@@ -263,8 +274,8 @@ fragment float4 koma_canvas_fs(
     ml.device = _metalDevice;
     ml.pixelFormat = MTLPixelFormatRGBA16Float;
     ml.colorspace = _extendedLinearP3;
-    // Accurate SDR paper-white P3 on XDR/P3/sRGB displays; ColorSync handles monitor mapping.
-    ml.wantsExtendedDynamicRangeContent = NO;
+    // Accurate SDR paper-white P3 by default; when edrEnabled=YES unlock XDR highlight headroom.
+    ml.wantsExtendedDynamicRangeContent = _edrEnabled;
     ml.framebufferOnly = YES;
     ml.displaySyncEnabled = YES;
     ml.opaque = YES;
@@ -356,6 +367,16 @@ fragment float4 koma_canvas_fs(
 - (void)handleScreenOrBackingChange:(NSNotification *)notification {
     (void)notification;
     [self updateDrawableMetrics];
+    [self renderNow];
+}
+
+- (void)setEdrEnabled:(BOOL)edrEnabled {
+    if (_edrEnabled == edrEnabled) return;
+    _edrEnabled = edrEnabled;
+    CAMetalLayer *ml = self.metalLayer;
+    if ([ml isKindOfClass:[CAMetalLayer class]]) {
+        ml.wantsExtendedDynamicRangeContent = edrEnabled;
+    }
     [self renderNow];
 }
 
@@ -467,6 +488,13 @@ fragment float4 koma_canvas_fs(
             u.panY = static_cast<float>(_panOffset.y);
             u.viewWidth = vw;
             u.viewHeight = vh;
+            float headroom = 1.0f;
+            if (_edrEnabled) {
+                NSScreen *scr = self.window.screen ?: [NSScreen mainScreen];
+                CGFloat maxCur = scr ? scr.maximumExtendedDynamicRangeColorComponentValue : 1.0;
+                headroom = std::clamp(static_cast<float>(maxCur), 1.0f, 3.0f);
+            }
+            u.edrHeadroom = headroom;
 
             [enc setRenderPipelineState:_pipelineState];
             [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
@@ -490,8 +518,8 @@ fragment float4 koma_canvas_fs(
     NSString *csName = screen.colorSpace.localizedName ?: @"Unknown";
     CGFloat maxEdr = screen.maximumPotentialExtendedDynamicRangeColorComponentValue;
     CGFloat scale = screen.backingScaleFactor;
-    return [NSString stringWithFormat:@"macOS ColorSync Canvas | Screen='%@' Scale=%.1fx MaxEDR=%.2f | Layer=RGBA16Float ExtendedLinearP3 (SDR paper-white)",
-            csName, scale, maxEdr];
+    return [NSString stringWithFormat:@"macOS ColorSync Canvas | Screen='%@' Scale=%.1fx MaxEDR=%.2f | Layer=RGBA16Float ExtendedLinearP3 (%@)",
+            csName, scale, maxEdr, _edrEnabled ? @"XDR EDR Active" : @"SDR paper-white"];
 }
 
 @end

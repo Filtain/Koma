@@ -66,6 +66,27 @@ class Koma:
             args["inputs"] = list(inputs)
         return self.call("koma_cull", **args)
 
+    def auto_grade(self, input, *, intent="editorial_film", recipe_id=None, output=None,
+                   visual_mode=None, max_edge=None):
+        args = {"input": input, "intent": intent}
+        if recipe_id is not None:
+            args["recipeId"] = recipe_id
+        if output is not None:
+            args["output"] = output
+        if visual_mode is not None:
+            args["visualMode"] = visual_mode
+        if max_edge is not None:
+            args["maxEdge"] = max_edge
+        return self.call("koma_auto_grade", **args)
+
+    def cluster(self, inputs=None, *, distance_threshold=None):
+        args = {}
+        if inputs is not None:
+            args["inputs"] = list(inputs)
+        if distance_threshold is not None:
+            args["distanceThreshold"] = distance_threshold
+        return self.call("koma_cluster", **args)
+
     def preview(self, input=None, *, revision=None, edit=None, output=None, samples=None,
                 reset_grading=False, visual_mode=None, roi=None, max_edge=None, include_delta=False):
         if revision is not None:
@@ -151,6 +172,32 @@ class Koma:
         if min_star_to_favorite is not None:
             args["minStarToFavorite"] = min_star_to_favorite
         return self.call("koma_editor_cull", **args)
+
+    def editor_auto_grade(self, revision, *, intent="editorial_film", recipe_id=None, apply=True,
+                          output=None, visual_mode=None, max_edge=None):
+        args = {"revision": revision, "intent": intent, "apply": bool(apply)}
+        if recipe_id is not None:
+            args["recipeId"] = recipe_id
+        if output is not None:
+            args["output"] = output
+        if visual_mode is not None:
+            args["visualMode"] = visual_mode
+        if max_edge is not None:
+            args["maxEdge"] = max_edge
+        return self.call("koma_editor_auto_grade", **args)
+
+    def editor_cluster(self, revision, photo_ids, *, distance_threshold=None,
+                       apply_best_pick_ratings=False, best_pick_rating=4, favorite_best_picks=False):
+        args = {
+            "revision": revision,
+            "photoIds": list(photo_ids),
+            "applyBestPickRatings": bool(apply_best_pick_ratings),
+            "bestPickRating": int(best_pick_rating),
+            "favoriteBestPicks": bool(favorite_best_picks),
+        }
+        if distance_threshold is not None:
+            args["distanceThreshold"] = distance_threshold
+        return self.call("koma_editor_cluster", **args)
 
     def close(self):
         with self._lock:

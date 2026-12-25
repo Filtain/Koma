@@ -112,7 +112,7 @@ def verify_dual_track_and_cull_headless(app: Path):
 
         with Koma(app, src, out, images=True) as k:
             desc = k.call("koma_describe")
-            assert len(desc["tools"]) == 6
+            assert len(desc["tools"]) == 8
             caps = desc["capabilities"]
             assert caps["dualTrack"] is True and caps["culling"] is True
             assert set(caps["visualModes"]) == {"current", "compare", "crop", "scopes"}
@@ -295,9 +295,9 @@ def verify_i18n_and_editor_tools(app: Path):
                 photos = k.call("koma_editor_photos")["photos"]
                 pids = [p["photoId"] for p in photos]
 
-                # Describe confirms 22 tools
+                # Describe confirms 26 tools
                 desc = k.call("koma_describe")
-                assert len(desc["tools"]) == 22, len(desc["tools"])
+                assert len(desc["tools"]) == 26, len(desc["tools"])
 
                 # A. koma_editor_exif (active sharp photo with Sony + FE 35mm F1.4 GM)
                 sharp_pid = next(p["photoId"] for p in photos if "sharp" in p["filename"])

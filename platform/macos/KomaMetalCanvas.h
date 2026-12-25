@@ -53,6 +53,9 @@ typedef NS_ENUM(uint32_t, KomaCanvasInputColorSpace) {
 /// Normalized image-space pan offset ({0, 0} = centered).
 @property (nonatomic, assign) CGPoint panOffset;
 
+/// Enable Apple XDR / Extended Dynamic Range highlight headroom (> 1.0 linear P3). Default: NO (accurate SDR paper-white).
+@property (nonatomic, assign) BOOL edrEnabled;
+
 /// Surround clear color (linear Display P3). Default: neutral darkroom charcoal.
 @property (nonatomic, assign) MTLClearColor surroundColor;
 

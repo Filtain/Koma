@@ -94,6 +94,9 @@
     formatMm: 36.0,
     pushStops: 0.0,
     enableGrain: true,
+    grainAmount: 1.0,
+    halationAmount: 1.0,
+    edrDisplay: false,
     mount: {style:"none"},
     metadata: {},
     dateBack: false,
@@ -410,6 +413,8 @@
       formatMm: state.formatMm,
       pushStops: state.pushStops,
       enableGrain: state.enableGrain ? 1 : 0,
+      ...(Math.abs(state.grainAmount - 1.0) > 0.001 ? {grainAmount: Math.round(state.grainAmount * 100) / 100} : {}),
+      ...(Math.abs(state.halationAmount - 1.0) > 0.001 ? {halationAmount: Math.round(state.halationAmount * 100) / 100} : {}),
       filmBorder: state.mount.style === "film" ? 1 : 0,
       mount: JSON.parse(JSON.stringify(state.mount)),
       dateBack: state.dateBack ? 1 : 0,
@@ -1321,7 +1326,41 @@
   };
   syncFilmSource();
 
-  wireSwitch("sw-grain", true, (on) => { state.enableGrain = on; syncOutputUI(); requestDevelop(true); });
+  wireSwitch("sw-grain", true, (on) => { state.enableGrain = on; syncOpticsSlidersUI(); syncOutputUI(); requestDevelop(true); });
+
+  const slGrainAmt = document.getElementById("sl-grain-amount");
+  const slHalAmt = document.getElementById("sl-halation-amount");
+  const valGrainAmt = document.getElementById("val-grain-amount");
+  const valHalAmt = document.getElementById("val-halation-amount");
+  const grainAmtGroup = document.getElementById("grain-amount-group");
+
+  function syncOpticsSlidersUI() {
+    if (slGrainAmt) slGrainAmt.value = String(state.grainAmount);
+    if (valGrainAmt) valGrainAmt.textContent = `${Math.round(state.grainAmount * 100)}%`;
+    if (grainAmtGroup) grainAmtGroup.style.opacity = state.enableGrain ? "1" : "0.42";
+    if (slHalAmt) slHalAmt.value = String(state.halationAmount);
+    if (valHalAmt) valHalAmt.textContent = `${Math.round(state.halationAmount * 100)}%`;
+  }
+  slGrainAmt?.addEventListener("input", () => {
+    state.grainAmount = Math.round(parseFloat(slGrainAmt.value) * 100) / 100;
+    if (valGrainAmt) valGrainAmt.textContent = `${Math.round(state.grainAmount * 100)}%`;
+    requestDevelop(false);
+  });
+  slGrainAmt?.addEventListener("dblclick", () => {
+    state.grainAmount = 1.0;
+    syncOpticsSlidersUI();
+    requestDevelop(true);
+  });
+  slHalAmt?.addEventListener("input", () => {
+    state.halationAmount = Math.round(parseFloat(slHalAmt.value) * 100) / 100;
+    if (valHalAmt) valHalAmt.textContent = `${Math.round(state.halationAmount * 100)}%`;
+    requestDevelop(false);
+  });
+  slHalAmt?.addEventListener("dblclick", () => {
+    state.halationAmount = 1.0;
+    syncOpticsSlidersUI();
+    requestDevelop(true);
+  });
 
   const btnBorder = document.getElementById("btn-border");
   const mountNode = id => document.getElementById("mount-" + id);
@@ -1628,6 +1667,8 @@
       state.pushStops = 0;
       state.outputMode = 0;
       state.enableGrain = true;
+      state.grainAmount = 1.0;
+      state.halationAmount = 1.0;
       state.grading = defaultGrading();
     } else {
       state.renderVersion = Math.min(CURRENT_RENDER_VERSION, Math.max(1, Math.trunc(Number(saved.renderVersion)) || 1));
@@ -1640,6 +1681,8 @@
       state.formatMm = Number(saved.formatMm || 36);
       state.pushStops = Number(saved.pushStops || 0);
       state.enableGrain = saved.enableGrain !== 0;
+      state.grainAmount = Number.isFinite(Number(saved.grainAmount)) ? Math.max(0, Math.min(2, Number(saved.grainAmount))) : 1.0;
+      state.halationAmount = Number.isFinite(Number(saved.halationAmount)) ? Math.max(0, Math.min(2, Number(saved.halationAmount))) : 1.0;
 
       state.dateBack = !!saved.dateBack;
       state.dateStyle = Number(saved.dateStyle || 0);
@@ -1682,6 +1725,7 @@
     setTab("tabs-push", pn);
     document.getElementById("sw-grain").classList.toggle("on", state.enableGrain);
     document.getElementById("sw-grain").setAttribute("aria-checked", String(state.enableGrain));
+    syncOpticsSlidersUI();
     setLegacyMat(!!saved?.withMat);
     syncRawEntryUI();
     syncFramingUI();
@@ -2313,6 +2357,7 @@
   function syncSoftProofUI() {
     const wrap = document.getElementById("soft-proof-wrap");
     const sel = document.getElementById("soft-proof-select");
+    const edrBtn = document.getElementById("btn-edr");
     const zp = document.getElementById("zoom-pill");
     if (zp) {
       zp.hidden = !(state.hasPhoto && !lib.gridMode && !lib.lightTableMode && !state.catalogOpen && !state.diptychOpen && state.inspectorTab !== "photo");
@@ -2323,7 +2368,19 @@
     wrap.hidden = !visible;
     wrap.dataset.proofing = String(state.softProof !== "none");
     if (sel.value !== state.softProof) sel.value = state.softProof;
+    if (edrBtn) {
+      edrBtn.hidden = !(visible && state.metalCanvasEnabled);
+      edrBtn.classList.toggle("is-active", !!state.edrDisplay);
+    }
   }
+
+  document.getElementById("btn-edr")?.addEventListener("click", () => {
+    state.edrDisplay = !state.edrDisplay;
+    syncSoftProofUI();
+    postNative("setEdrDisplay", { enabled: state.edrDisplay });
+    showToast(state.edrDisplay ? "已开启 Apple XDR 高动态高光预览" : "已切换回标准 SDR 纸白显示");
+    glass.wake();
+  });
 
   softProofSelect?.addEventListener("change", () => {
     state.softProof = softProofSelect.value || "none";
@@ -2738,6 +2795,9 @@
     state.userWarmth = 0;
     state.printExposureEv = 0;
     state.pushStops = 0;
+    state.grainAmount = 1.0;
+    state.halationAmount = 1.0;
+    syncOpticsSlidersUI();
     slExp.value = "0";
     slWarm.value = "0";
     slPrint.value = "0";
@@ -2775,340 +2835,17 @@
   // ---------------------------------------------------------------------------
   // Public UI Automation Hooks & Native -> JS Callbacks
   // ---------------------------------------------------------------------------
-
-  // A revision identifies the exact open edit, not just a photo or undo index.
-  // Keep large segmentation planes private to native rendering and the catalog.
-  function editorAgent({name, arguments: args, profile, photoId}) {
-    const fail = (code,message) => ({ok:false,error:{code,message}});
-    const conflict = () => fail("stale_revision","The photo or edit changed. Read koma_editor_state again.");
-    if (name==="koma_editor_photos") {
-      const start=args.offset||0;
-      const photos=lib.photos.slice(start,start+100).map(p=>({photoId:p.id,filename:p.filename,online:p.exists!==false}));
-      return {ok:true,photos,...(start+100<lib.photos.length?{nextOffset:start+100}:{})};
-    }
-    if (state.loadingPhotoId) return fail("editor_busy","Wait for the photo to load.");
-    if (name==="koma_editor_state" && !state.hasPhoto) return {ok:true,photoId:null,revision:editRevision};
-    if (name!=="koma_editor_state" && args.revision!==editRevision) return conflict();
-    if (state.hasPhoto && photoId!==state.photoId) return conflict();
-    const result=()=>({ok:true,photoId:state.photoId,filename:state.fileName,revision:editRevision,
-      canUndo:editIndex>0,canRedo:editIndex+1<edits.length});
-    if (name==="koma_editor_state") {
-      const edit=serializeEdit();
-      for(const mask of edit.grading.masks) delete mask.raster;
-      return {...result(),edit};
-    }
-    if (activeGesture || typingText() || state.catalogOpen || state.spaceHeld)
-      return fail("editor_busy","Finish the active gesture, text edit or film picker first.");
-    if (name==="koma_editor_select") {
-      if (!lib.photos.some(p=>p.id===args.photoId && p.exists!==false))
-        return fail("photo_unavailable","Choose an online photo from koma_editor_photos.");
-      if (lib.gridMode) setGridMode(false);
-      if (state.photoId===args.photoId) return result();
-      selectPhotoById(args.photoId);
-      return {ok:true,loadingPhotoId:args.photoId};
-    }
-    if (name==="koma_editor_meta") {
-      if (args.photoIds) {
-        for (const pid of args.photoIds) {
-          if (!lib.photos.some(p => p.id === pid))
-            return fail("photo_unavailable", "All photoIds must be known library photos from koma_editor_photos.");
-        }
-      }
-      return {...result(), metaPayload: args};
-    }
-    if (name==="koma_editor_exif") {
-      const targetId = args.photoId || state.photoId;
-      if (!targetId || (args.photoId && !lib.photos.some(p => p.id === targetId)))
-        return fail("photo_unavailable", "Unknown photoId.");
-      return {...result(), exifPayload: {photoId: targetId}};
-    }
-    if (name==="koma_editor_batch_export") {
-      const seen = new Set();
-      const targetIds = [];
-      for (const pid of (args.photoIds || [])) {
-        if (seen.has(pid)) continue;
-        seen.add(pid);
-        if (!lib.photos.some(p => p.id === pid && p.exists !== false))
-          return fail("photo_unavailable", "All photoIds must be online photos from koma_editor_photos.");
-        targetIds.push(pid);
-      }
-      if (state.hasPhoto) flushSaveEdit();
-      return {
-        ...result(),
-        batchExportPayload: {
-          photoIds: targetIds,
-          format: args.format || "jpg",
-          prefix: args.prefix || "",
-          suffix: args.suffix || "",
-          includeAllVariants: !!args.includeAllVariants,
-          variantIds: Array.isArray(args.variantIds) ? args.variantIds : null,
-          exportOptions: args.exportOptions || {}
-        }
-      };
-    }
-    if (name==="koma_editor_cull") {
-      const seen = new Set();
-      const targetIds = [];
-      for (const pid of (args.photoIds || [])) {
-        if (seen.has(pid)) continue;
-        seen.add(pid);
-        if (!lib.photos.some(p => p.id === pid && p.exists !== false))
-          return fail("photo_unavailable", "All photoIds must be online photos from koma_editor_photos.");
-        targetIds.push(pid);
-      }
-      return {
-        ...result(),
-        cullPayload: {
-          photoIds: targetIds,
-          applyRatings: !!args.applyRatings,
-          minStarToFavorite: args.minStarToFavorite || 0
-        }
-      };
-    }
-    if (!state.hasPhoto) return fail("no_photo","Open a photo first.");
-    const trial=name==="koma_editor_preview" && (args.edit!==undefined || !!args.resetGrading);
-    if ((name==="koma_editor_preview" && !trial) || name==="koma_editor_export")
-      return {...result(),snapshot:serializeEdit()};
-    if (lib.gridMode) return fail("editor_busy","Select a photo to leave grid view.");
-    if (name==="koma_editor_view") {
-      const {panel,index,overlay,compare,split}=args;
-      if ((index!==undefined || overlay!==undefined) && panel!=="local")
-        return fail("invalid_arguments","Choose the local panel to inspect a mask.");
-      const layer=state.grading.masks[index??0];
-      if (index!==undefined && !layer) return fail("invalid_mask","Unknown layer index.");
-      if (overlay && (!layer?.enabled || !state.grading.enabled || compare))
-        return fail("invalid_mask","Overlay requires an active mask and grading, with compare off.");
-      if (split!==undefined) state.splitPos=split;
-      const showCompare=compare??(overlay?false:state.splitCompare);
-      if (showCompare!==state.splitCompare) btnCompare.click();
-      if (["crop","optics","repair"].includes(panel)) {
-        photoUI.open(panel);
-        if(compare && !state.splitCompare)btnCompare.click();
-      } else if (panel) {
-        const tab=panel==="film"||panel==="mount"?panel:"color";
-        document.querySelector('#tabs-inspector-mode [data-val="'+tab+'"]').click();
-        if (tab==="color") document.getElementById("tab-"+panel).click();
-        if (panel==="local" && layer) {
-          const list=document.getElementById("mask-list");
-          list.value=String(index??0);
-          list.dispatchEvent(new Event("change"));
-          if (overlay) document.getElementById("mask-overlay").click();
-        }
-      }
-      applySplitVisual();
-      return {...result(),panel:state.inspectorTab,...(state.inspectorTab==="photo"?{photoTool:photoUI.tool()}:{}),
-        compare:state.splitCompare,split:state.splitPos,overlay:gradeUI.view()>=32&&gradeUI.view()<44};
-    }
-    if (name==="koma_editor_history") {
-      const step=args.action==="undo"?-1:1;
-      if (!edits[editIndex+step]) return fail("history_end","No further history in this direction.");
-      gradeUI.leave(false);
-      historyStep(step);
-      flushSaveEdit();
-      return result();
-    }
-    if (name==="koma_editor_presets") {
-      const pr = gradeUI.agentPresets(args);
-      if (!pr.ok) return pr;
-      if (args.action==="list" || args.action==="save" || args.action==="delete") {
-        return {...result(), ...pr};
-      }
-      // action === "apply"
-      const next = serializeEdit();
-      if (pr.lookEdit) {
-        const {name:_n, archived:_a, grading, mount, recipeId, ...rest} = pr.lookEdit;
-        if (recipeId) {
-          const entry = state.catalogById[recipeId];
-          applyFilmSelection(next, recipeId, entry?.default_calibration || "original");
-          next.filmDisabled = false;
-        }
-        Object.assign(next, rest);
-        next.enableGrain = Number(next.enableGrain ?? 1);
-        if (grading) next.grading = {...defaultGrading(), masks: next.grading.masks, ...grading, enabled: true};
-        if (mount) {
-          const base = mount.style && mount.style !== next.mount.style ? newMount(mount.style) : next.mount;
-          next.mount = {...base, ...mount, values: {...base.values, ...mount.values}};
-          next.withMat = 0;
-        }
-      } else if (pr.gradingOnly) {
-        next.grading = pr.gradingOnly;
-      }
-      if (Array.isArray(next.grading.masks)) {
-        next.grading.masks = next.grading.masks.filter(m => m.kind < 5 || m.raster);
-      }
-      finishCurrentEdit();
-      gradeUI.leave(false);
-      applySavedEditToUI(next);
-      requestDevelop(true);
-      flushSaveEdit();
-      return {...result(), applied: pr.applied, source: pr.source};
-    }
-    if (name==="koma_editor_sync") {
-      const seen = new Set();
-      const targetIds = [];
-      for (const pid of (args.photoIds || [])) {
-        if (seen.has(pid)) continue;
-        seen.add(pid);
-        if (!lib.photos.some(p => p.id === pid && p.exists !== false))
-          return fail("photo_unavailable", "All photoIds must be online photos from koma_editor_photos.");
-        if (pid !== state.photoId) targetIds.push(pid);
-      }
-      if (!targetIds.length)
-        return {...result(), syncedCount: 0, photoIds: []};
-      const portableEdit = serializeEdit();
-      delete portableEdit.corrections;
-      delete portableEdit.rawGray;
-      return {
-        ...result(),
-        syncPayload: {
-          photoIds: targetIds,
-          edit: portableEdit,
-          includeFilm: args.includeFilm !== false,
-          includeGrading: args.includeGrading !== false,
-          includeMasks: !!args.includeMasks,
-          includeMount: args.includeMount !== false
-        }
-      };
-    }
-    if (name==="koma_editor_variant") {
-      const act = args.action;
-      if (act === "list") {
-        return {
-          ...result(),
-          variants: (state.variants || []).map(v => ({variantId: v.id, name: v.name, active: v.id === state.activeVariantId})),
-          activeVariantId: state.activeVariantId || null,
-          compareVariantId: state.variantCompareId || null
-        };
-      }
-      if (act === "create") {
-        flushSaveEdit();
-        const currentEdit = serializeEdit();
-        const nextEdit = serializeEdit();
-        if (args.edit) {
-          const {grading, mount, recipeId, corrections, ...patch} = args.edit;
-          if (corrections) nextEdit.corrections = {...nextEdit.corrections, ...corrections};
-          if (grading) Object.assign(nextEdit.grading, grading);
-          if (mount) {
-            const base = mount.style && mount.style !== nextEdit.mount.style ? newMount(mount.style) : nextEdit.mount;
-            nextEdit.mount = {...base, ...mount, values: {...base.values, ...mount.values}};
-            nextEdit.withMat = 0;
-          }
-          if (profile) {
-            applyFilmSelection(nextEdit, profile.baseRecipeId, profile.stockCalibration);
-            nextEdit.filmDisabled = false;
-          }
-          Object.assign(nextEdit, patch);
-          nextEdit.enableGrain = Number(nextEdit.enableGrain);
-        }
-        const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
-        return {
-          ...result(),
-          variantPayload: {
-            action: "create",
-            photoId: state.photoId,
-            name: args.name || "",
-            primaryName: isEn ? "Primary" : "主方案",
-            currentEdit,
-            edit: nextEdit
-          }
-        };
-      }
-      if (act === "select") {
-        const v = (state.variants || []).find(x => x.id === args.variantId);
-        if (!v) return fail("invalid_variant", "Unknown variantId. Call koma_editor_variant(action='list') first.");
-        flushSaveEdit();
-        state.activeVariantId = v.id;
-        finishCurrentEdit();
-        gradeUI.leave(false);
-        applySavedEditToUI(v.edit || {});
-        requestDevelop(true);
-        flushSaveEdit();
-        renderVariantBar();
-        return {...result(), activeVariantId: v.id, name: v.name};
-      }
-      if (act === "rename") {
-        const v = (state.variants || []).find(x => x.id === args.variantId);
-        if (!v || !args.name?.trim()) return fail("invalid_arguments", "Valid variantId and non-empty name required.");
-        return {...result(), variantPayload: {action: "rename", photoId: state.photoId, variantId: v.id, name: args.name.trim()}};
-      }
-      if (act === "delete") {
-        if ((state.variants || []).length <= 1) return fail("invalid_variant", "Cannot delete the only remaining variant.");
-        const v = (state.variants || []).find(x => x.id === args.variantId);
-        if (!v) return fail("invalid_variant", "Unknown variantId.");
-        return {...result(), variantPayload: {action: "delete", photoId: state.photoId, variantId: v.id}};
-      }
-      if (act === "compare") {
-        const v = args.variantId
-          ? (state.variants || []).find(x => x.id === args.variantId)
-          : (state.variants || []).find(x => x.id !== state.activeVariantId);
-        if (!v) return fail("invalid_variant", "Need another variant to compare. Create a variant first.");
-        startVariantCompare(v);
-        return {...result(), compareVariantId: v.id, label: v.name, splitCompare: true};
-      }
-      if (act === "clearCompare") {
-        clearVariantCompareUI(true);
-        return {...result(), compareVariantId: null};
-      }
-      return fail("invalid_arguments", "Unknown variant action.");
-    }
-
-    const next=serializeEdit();
-    if (name==="koma_editor_mask") {
-      const layers=next.grading.masks;
-      const {action,index,mask,changes,to}=args;
-      if (action!=="add" && !layers[index]) return fail("invalid_mask","Unknown layer index.");
-      if (action==="add") layers.push(mask);
-      else if (action==="update") Object.assign(layers[index],changes);
-      else if (action==="remove") layers.splice(index,1);
-      else if (!layers[to]) return fail("invalid_mask","Invalid destination index.");
-      else layers.splice(to,0,layers.splice(index,1)[0]);
-    } else if (name==="koma_editor_apply" || trial) {
-      const {grading,mount,recipeId,corrections,...patch}=args.edit||{};
-      if(corrections){
-        next.corrections={...next.corrections,...corrections};
-      }
-      if (args.resetGrading) next.grading=defaultGrading();
-      if (grading) Object.assign(next.grading,grading);
-      if (mount) {
-        const base=mount.style && mount.style!==next.mount.style ? newMount(mount.style) : next.mount;
-        next.mount={...base,...mount,values:{...base.values,...mount.values}};
-        next.withMat=0;
-      }
-      if (profile) {
-        applyFilmSelection(next,profile.baseRecipeId,profile.stockCalibration);
-        next.filmDisabled=false;
-      }
-      Object.assign(next,patch);
-      if (patch.rawGray?.length && (!state.isRaw || next.filmDisabled || next.renderVersion<7))
-        return fail("invalid_edit","Gray card requires a RAW photo with v7 film enabled.");
-      next.enableGrain=Number(next.enableGrain);
-      if (patch.scannerHead && patch.scannerHead!=="stock") {
-        const film=state.catalogById[next.recipeId];
-        if (next.renderVersion<6 || next.outputMode || !film || film.is_bw || film.is_positive || film.cinema_print ||
-            (patch.scannerHead==="portraScan1" && !supportsPortraScan(next)))
-          return fail("invalid_edit","Scanner unavailable for this film, version or output.");
-      }
-    } else return fail("invalid_call","Unknown editor command.");
-
-    const layers=next.grading.masks;
-    let points=0;
-    for (const m of layers) {
-      if ((m.kind===1 && m.x===m.u && m.y===m.v) || (m.kind===2 && (!m.u || !m.v)) ||
-          (m.kind===3 && m.low>m.high) || (m.kind>=5 && !m.raster))
-        return fail("invalid_mask","Invalid mask geometry or missing segmentation.");
-      for (const stroke of m.strokes) points+=stroke.points.length;
-    }
-    if (layers.length>12 || points>16000) return fail("invalid_mask","Limit: 12 masks and 16000 points.");
-    // Render a detached snapshot. Never touch the controls, history or autosave
-    // for a trial, including when the caller later fails to encode the preview.
-    if (trial) return {...result(),snapshot:next};
-    finishCurrentEdit();
-    gradeUI.leave(false);
-    applySavedEditToUI(next);
-    requestDevelop(true);
-    flushSaveEdit();
-    return result();
-  }
+  const editorAgent = window.KomaAgentBridge.create({
+    state, lib, btnCompare, gradeUI, photoUI,
+    getRevision: () => editRevision,
+    getHistoryMeta: () => ({ canUndo: editIndex > 0, canRedo: editIndex + 1 < edits.length }),
+    getActiveGesture: () => activeGesture,
+    typingText, serializeEdit, defaultGrading, newMount,
+    applyFilmSelection, supportsPortraScan, setGridMode, selectPhotoById,
+    applySplitVisual, historyStep, flushSaveEdit, finishCurrentEdit,
+    applySavedEditToUI, requestDevelop, renderVariantBar,
+    startVariantCompare, clearVariantCompareUI,
+  });
 
   const btnLang = document.getElementById("btn-lang");
   if (btnLang && window.KomaI18n) {
@@ -3488,312 +3225,17 @@
   // ---------------------------------------------------------------------------
   // RAW Linear WB / Highlight Controls, External Catalog, Light Table & Diptych
   // ---------------------------------------------------------------------------
-  const rawPanel = document.getElementById("raw-entry-panel");
-  const slRawTemp = document.getElementById("sl-raw-temp");
-  const slRawTint = document.getElementById("sl-raw-tint");
-  const valRawTemp = document.getElementById("val-raw-temp");
-  const valRawTint = document.getElementById("val-raw-tint");
-  const valRawHl = document.getElementById("val-raw-hl");
-  const tabsRawHl = document.getElementById("tabs-raw-hl");
-  const RAW_HL_NAMES = ["物理保护", "柔和过渡", "深度重建", "保留原光"];
-
-  function syncRawEntryUI() {
-    if (!rawPanel) return;
-    rawPanel.hidden = !(state.hasPhoto && state.isRaw && state.renderVersion >= 8);
-    if (slRawTemp) slRawTemp.value = String(state.rawTemp >= 2000 ? state.rawTemp : 5500);
-    if (valRawTemp) valRawTemp.textContent = state.rawTemp >= 2000 ? `${Math.round(state.rawTemp)} K` : "原机 WB";
-    if (slRawTint) slRawTint.value = String(state.rawTint || 0);
-    if (valRawTint) valRawTint.textContent = state.rawTint > 0 ? `+${Math.round(state.rawTint)}` : String(Math.round(state.rawTint || 0));
-    if (valRawHl) valRawHl.textContent = RAW_HL_NAMES[state.rawHighlightMode] || "物理保护";
-    if (tabsRawHl) {
-      tabsRawHl.querySelectorAll(".glass-tab-item").forEach((b) =>
-        b.classList.toggle("active", b.dataset.val === String(state.rawHighlightMode))
-      );
-      requestAnimationFrame(() => positionLens(tabsRawHl, tabsRawHl.querySelector(".glass-tab-item.active"), ".travel-lens"));
-    }
-  }
-
-  slRawTemp?.addEventListener("input", () => {
-    state.rawTemp = Math.round(Number(slRawTemp.value));
-    if (valRawTemp) valRawTemp.textContent = `${state.rawTemp} K`;
-    requestDevelop(true);
+  var studioTools = window.KomaStudioTools.init({
+    state, lib, glass,
+    postNative, showToast, textHTML, thumbUrl, positionLens,
+    requestDevelop, gradeUI, resetZoom, setGridMode,
+    syncSoftProofUI, renderVariantBar, scheduleMetalCanvasSync, selectPhotoById,
   });
-  slRawTemp?.addEventListener("dblclick", () => {
-    state.rawTemp = 0;
-    syncRawEntryUI();
-    requestDevelop(true);
-  });
-  slRawTint?.addEventListener("input", () => {
-    state.rawTint = Math.round(Number(slRawTint.value));
-    if (valRawTint) valRawTint.textContent = state.rawTint > 0 ? `+${state.rawTint}` : String(state.rawTint);
-    requestDevelop(true);
-  });
-  slRawTint?.addEventListener("dblclick", () => {
-    state.rawTint = 0;
-    syncRawEntryUI();
-    requestDevelop(true);
-  });
-  tabsRawHl?.addEventListener("click", (e) => {
-    const btn = e.target.closest(".glass-tab-item");
-    if (!btn) return;
-    state.rawHighlightMode = parseInt(btn.dataset.val, 10) || 0;
-    syncRawEntryUI();
-    requestDevelop(true);
-  });
-  document.getElementById("btn-raw-reset")?.addEventListener("click", () => {
-    state.rawTemp = 0;
-    state.rawTint = 0;
-    state.rawHighlightMode = 0;
-    syncRawEntryUI();
-    requestDevelop(true);
-    showToast("已恢复相机原机白平衡与物理高光保护");
-  });
-
-  // Read-only Lightroom / Capture One Catalog Mounting
-  document.getElementById("catalog-mount-ext")?.addEventListener("click", () => {
-    postNative("mountExternalCatalog", {});
-  });
-
-  // Physical-Scale Light Table View (18mm / 135 / 120 / 4x5 true millimeter sizes)
-  const btnLightTable = document.getElementById("btn-lighttable");
-  const ltView = document.getElementById("light-table-view");
-  const ltCanvas = document.getElementById("light-table-canvas");
-  const ltScaleInput = document.getElementById("lt-scale");
-
-  function physicalGateMm(formatMm, w, h) {
-    const aspect = Math.max(0.35, Math.min(3.0, (w || 3) / Math.max(1, h || 2)));
-    if (formatMm <= 20) return aspect <= 1 ? [18, 18 / aspect] : [18 * aspect, 18];
-    if (formatMm <= 42) return aspect >= 1 ? [36, 36 / aspect] : [36 * aspect, 36];
-    if (formatMm <= 75) return aspect >= 1 ? [Math.max(42, Math.min(84, 56 * aspect)), 56] : [56, Math.max(42, Math.min(84, 56 / aspect))];
-    return aspect >= 1 ? [Math.max(90, Math.min(140, 100 * aspect)), 100] : [100, Math.max(90, Math.min(140, 100 / aspect))];
-  }
-
-  function photoFormatMm(p) {
-    if (p.id === state.photoId) return state.formatMm || 36;
-    return 36;
-  }
-
-  function renderLightTable(resetPositions = false) {
-    if (!ltCanvas) return;
-    if (resetPositions) lib.ltPositions = {};
-    const pxPerMm = 3.8 * (lib.ltScale || 1.0);
-    const surfaceW = Math.max(640, (ltCanvas.parentElement?.clientWidth || 960) - 48);
-    const gap = 22 * (lib.ltScale || 1.0);
-    const rebate = Math.round(2.6 * pxPerMm);
-    ltCanvas.innerHTML = "";
-    const online = lib.photos.filter((p) => p.exists !== false);
-    const meta = document.getElementById("lt-meta-info");
-    if (meta) {
-      meta.textContent = `${online.length} 张底片 · 1mm = ${pxPerMm.toFixed(1)}px · 拖拽自由排片 · 双击进入暗房`;
-    }
-    let curX = 24, curY = 26, rowH = 0, maxBottom = 420;
-    online.forEach((p, idx) => {
-      const fmt = photoFormatMm(p);
-      const [wMm, hMm] = physicalGateMm(fmt, p.width, p.height);
-      const imgW = Math.round(wMm * pxPerMm);
-      const imgH = Math.round(hMm * pxPerMm);
-      const boxW = imgW + rebate * 2;
-      const boxH = imgH + rebate * 2 + 22;
-      if (!lib.ltPositions[p.id]) {
-        if (curX > 24 && curX + boxW > surfaceW) {
-          curX = 24;
-          curY += rowH + gap;
-          rowH = 0;
-        }
-        lib.ltPositions[p.id] = { x: Math.round(curX), y: Math.round(curY) };
-        curX += boxW + gap;
-        rowH = Math.max(rowH, boxH);
-      }
-      const pos = lib.ltPositions[p.id];
-      maxBottom = Math.max(maxBottom, pos.y + boxH + 60);
-
-      const tile = document.createElement("div");
-      tile.className = "lt-tile" + (lib.selectedIds.has(p.id) ? " selected" : "") + (p.id === state.photoId ? " current" : "");
-      tile.dataset.id = p.id;
-      tile.style.left = `${pos.x}px`;
-      tile.style.top = `${pos.y}px`;
-      tile.style.width = `${boxW}px`;
-      const fmtTag = fmt <= 20 ? "HALF" : fmt <= 42 ? "135" : fmt <= 75 ? "120" : "4×5";
-      tile.innerHTML = `
-        <div class="lt-rebate" style="padding:${rebate}px">
-          <img src="${thumbUrl(p.id)}" data-thumb-id="${textHTML(p.id)}" style="width:${imgW}px;height:${imgH}px" draggable="false" alt="${textHTML(p.filename)}" />
-        </div>
-        <div class="lt-caption"><span>${String(idx + 1).padStart(2, "0")} · ${fmtTag}</span><span>${Math.round(wMm)}×${Math.round(hMm)}mm</span></div>`;
-
-      let drag = null;
-      tile.addEventListener("pointerdown", (ev) => {
-        if (ev.button !== 0) return;
-        ev.stopPropagation();
-        if (ev.metaKey || ev.shiftKey) {
-          if (lib.selectedIds.has(p.id)) lib.selectedIds.delete(p.id);
-          else lib.selectedIds.add(p.id);
-          tile.classList.toggle("selected", lib.selectedIds.has(p.id));
-        } else if (!lib.selectedIds.has(p.id)) {
-          lib.selectedIds.clear();
-          lib.selectedIds.add(p.id);
-          ltCanvas.querySelectorAll(".lt-tile.selected").forEach((el) => el.classList.remove("selected"));
-          tile.classList.add("selected");
-        }
-        drag = { sx: ev.clientX, sy: ev.clientY, ox: pos.x, oy: pos.y, moved: false };
-        tile.classList.add("dragging");
-        tile.setPointerCapture(ev.pointerId);
-      });
-      tile.addEventListener("pointermove", (ev) => {
-        if (!drag) return;
-        const dx = ev.clientX - drag.sx, dy = ev.clientY - drag.sy;
-        if (Math.hypot(dx, dy) > 3) drag.moved = true;
-        if (!drag.moved) return;
-        pos.x = Math.max(8, Math.round(drag.ox + dx));
-        pos.y = Math.max(8, Math.round(drag.oy + dy));
-        tile.style.left = `${pos.x}px`;
-        tile.style.top = `${pos.y}px`;
-      });
-      const endDrag = () => {
-        if (!drag) return;
-        tile.classList.remove("dragging");
-        drag = null;
-      };
-      tile.addEventListener("pointerup", endDrag);
-      tile.addEventListener("pointercancel", endDrag);
-      tile.addEventListener("dblclick", () => {
-        setLightTableMode(false);
-        selectPhotoById(p.id);
-      });
-      ltCanvas.appendChild(tile);
-    });
-    ltCanvas.style.minHeight = `${maxBottom}px`;
-  }
-
-  function setLightTableMode(on) {
-    if (on) {
-      gradeUI.leave(false);
-      resetZoom();
-      if (lib.gridMode) setGridMode(false);
-    }
-    lib.lightTableMode = !!on;
-    document.body.classList.toggle("light-table-mode", lib.lightTableMode);
-    btnLightTable?.classList.toggle("is-active", lib.lightTableMode);
-    syncSoftProofUI();
-    renderVariantBar();
-    scheduleMetalCanvasSync();
-    if (lib.lightTableMode) renderLightTable(false);
-    glass.wake();
-  }
-
-  btnLightTable?.addEventListener("click", () => setLightTableMode(!lib.lightTableMode));
-  document.getElementById("lt-theme-pills")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-lttheme]");
-    if (!btn) return;
-    lib.ltTheme = parseInt(btn.dataset.lttheme, 10) || 0;
-    if (ltView) ltView.dataset.theme = String(lib.ltTheme);
-    document.querySelectorAll("#lt-theme-pills .mini-pill").forEach((b) =>
-      b.classList.toggle("active", b === btn)
-    );
-  });
-  ltScaleInput?.addEventListener("input", () => {
-    lib.ltScale = Number(ltScaleInput.value) || 1.0;
-    renderLightTable(true);
-  });
-  document.getElementById("btn-lt-auto")?.addEventListener("click", () => renderLightTable(true));
-  document.getElementById("btn-lt-export")?.addEventListener("click", () => {
-    const online = lib.photos.filter((p) => p.exists !== false);
-    const chosen = lib.selectedIds.size >= 2
-      ? online.filter((p) => lib.selectedIds.has(p.id))
-      : online;
-    if (!chosen.length) return showToast("灯箱中还没有可导出的在线照片");
-    postNative("exportContactSheet", {
-      photoIds: chosen.map((p) => p.id),
-      title: `KOMA LIGHT TABLE · ${document.getElementById("grid-scope-title")?.textContent || "CONTACT SHEET"}`,
-      theme: lib.ltTheme,
-    });
-  });
-
-  // Half-Frame Diptych Studio Modal
-  const diptychBackdrop = document.getElementById("diptych-backdrop");
-  const dipLeftSel = document.getElementById("diptych-left-select");
-  const dipRightSel = document.getElementById("diptych-right-select");
-  const dipStyleSel = document.getElementById("diptych-style");
-  const dipCropSel = document.getElementById("diptych-crop34");
-  const dipSeptum = document.getElementById("diptych-septum");
-
-  function requestDiptychPreview() {
-    if (!dipLeftSel?.value || !dipRightSel?.value) return;
-    const loading = document.getElementById("diptych-loading");
-    if (loading) { loading.hidden = false; loading.textContent = "正在用各自配方冲印半格双联预览…"; }
-    postNative("previewDiptych", {
-      leftPhotoId: dipLeftSel.value,
-      rightPhotoId: dipRightSel.value,
-      style: parseInt(dipStyleSel?.value || "0", 10),
-      crop34: (dipCropSel?.value || "1") === "1",
-      septum: Number(dipSeptum?.value || 0.022),
-    });
-  }
-
-  function openDiptychModal(explicitIds = null) {
-    const online = lib.photos.filter((p) => p.exists !== false);
-    if (online.length < 2) return showToast("制作半格双联至少需要图库中有 2 张在线照片");
-    if (dipLeftSel && dipRightSel) {
-      dipLeftSel.innerHTML = "";
-      dipRightSel.innerHTML = "";
-      online.forEach((p, idx) => {
-        const label = `${String(idx + 1).padStart(2, "0")} · ${p.filename}`;
-        dipLeftSel.add(new Option(label, p.id));
-        dipRightSel.add(new Option(label, p.id));
-      });
-      const sel = Array.isArray(explicitIds) && explicitIds.length >= 2
-        ? explicitIds
-        : [...lib.selectedIds].filter((id) => online.some((p) => p.id === id));
-      if (sel.length >= 2) {
-        dipLeftSel.value = sel[0];
-        dipRightSel.value = sel[1];
-      } else {
-        const curIdx = Math.max(0, online.findIndex((p) => p.id === state.photoId));
-        dipLeftSel.value = online[curIdx].id;
-        dipRightSel.value = online[(curIdx + 1) % online.length].id;
-      }
-    }
-    state.diptychOpen = true;
-    diptychBackdrop?.classList.add("open");
-    diptychBackdrop?.setAttribute("aria-hidden", "false");
-    syncSoftProofUI();
-    scheduleMetalCanvasSync();
-    requestDiptychPreview();
-  }
-
-  function closeDiptychModal() {
-    state.diptychOpen = false;
-    diptychBackdrop?.classList.remove("open");
-    diptychBackdrop?.setAttribute("aria-hidden", "true");
-    syncSoftProofUI();
-    scheduleMetalCanvasSync();
-  }
-
-  document.getElementById("btn-open-diptych")?.addEventListener("click", () => openDiptychModal());
-  document.getElementById("btn-grid-diptych")?.addEventListener("click", () => openDiptychModal());
-  document.getElementById("btn-lt-diptych")?.addEventListener("click", () => openDiptychModal());
-  document.getElementById("btn-close-diptych")?.addEventListener("click", closeDiptychModal);
-  diptychBackdrop?.addEventListener("click", (e) => { if (e.target === diptychBackdrop) closeDiptychModal(); });
-  document.getElementById("btn-diptych-swap")?.addEventListener("click", () => {
-    if (!dipLeftSel || !dipRightSel) return;
-    const tmp = dipLeftSel.value;
-    dipLeftSel.value = dipRightSel.value;
-    dipRightSel.value = tmp;
-    requestDiptychPreview();
-  });
-  for (const el of [dipLeftSel, dipRightSel, dipStyleSel, dipCropSel]) {
-    el?.addEventListener("change", requestDiptychPreview);
-  }
-  dipSeptum?.addEventListener("change", requestDiptychPreview);
-  document.getElementById("btn-diptych-export")?.addEventListener("click", () => {
-    if (!dipLeftSel?.value || !dipRightSel?.value) return;
-    postNative("exportDiptych", {
-      leftPhotoId: dipLeftSel.value,
-      rightPhotoId: dipRightSel.value,
-      style: parseInt(dipStyleSel?.value || "0", 10),
-      crop34: (dipCropSel?.value || "1") === "1",
-      septum: Number(dipSeptum?.value || 0.022),
-    });
-  });
+  function syncRawEntryUI() { studioTools?.syncRawEntryUI(); }
+  function renderLightTable(resetPositions = false) { studioTools?.renderLightTable(resetPositions); }
+  function setLightTableMode(on) { studioTools?.setLightTableMode(on); }
+  function openDiptychModal(explicitIds = null) { studioTools?.openDiptychModal(explicitIds); }
+  function closeDiptychModal() { studioTools?.closeDiptychModal(); }
 
   window.addEventListener("resize", () => requestAnimationFrame(() => {
     updateAllLenses();

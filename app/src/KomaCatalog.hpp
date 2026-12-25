@@ -26,6 +26,7 @@ static bool valid_catalog_edit(id obj,bool preset=false) {
     if (![obj isKindOfClass:NSDictionary.class]) return false;
     NSDictionary* edit=obj;
     for (NSString* key in @[@"renderVersion",@"userExposureEv",@"pushStops",@"formatMm",@"enableGrain",
+        @"grainAmount",@"halationAmount",
         @"outputMode",@"printExposureEv",@"userWarmth",@"jpegDisabled",@"filmDisabled",@"withMat",@"filmBorder",
         @"dateBack",@"dateStyle",@"frameNumber",@"rawTemp",@"rawTint",@"rawHighlightMode"]) {
         id value=edit[key];

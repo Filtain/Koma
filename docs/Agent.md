@@ -1,14 +1,14 @@
 # 用自己的 Agent 调用 Koma
 
-使用 [Koma 1.1.1](../build/release/Koma.app)。后台模式提供 **6 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、批量智能选片、试调并导出文件（含 10-bit HEIC 与 EXIF 保留）。启用窗口控制后另有 **16 个工具**（共 **22 个工具**），完整覆盖窗口实时调色、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
+使用 [Koma 1.2.0](../build/release/Koma.app)。后台模式提供 **8 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与 ISO/Apple HDR Gain Map）。启用窗口控制后另有 **18 个工具**（共 **26 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
 
-已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.1.1`、`build = 116`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
+已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.2.0`、`build = 117`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
 ## 连接自己的 Agent
 
 1. 在新包内打开照片，选择「文件 → 复制 Agent 连接配置…」。选择输入目录和输出目录。只用窗口工具时，输入目录可为空文件夹。
 2. 勾选「允许 Agent 控制编辑窗口并记住授权」并复制配置。已有带 `--editor` 的连接配置时，可直接选择「文件 → 允许 Agent 控制编辑窗口 → 允许并记住」。如果希望视觉模型直接看图和取色，另勾选「允许向 Agent 返回 JPEG 预览图和局部取色」。两个权限独立。
-3. 在客户端合并生成的 `mcpServers.koma` 条目，保留其他服务和逐次调用审批。如果客户端要求分栏填写，将 `command` 作为程序路径，`args` 数组逐项作为参数。重新连接后，可通过 `tools/list` 检查是否有 22 个工具（后台模式为 6 个）。MCP `initialize` 响应内建**双路并行（定量数据 + 实时实图）暗房诊断指令**，也可直接加载 [skills/koma-darkroom/SKILL.md](../skills/koma-darkroom/SKILL.md)。
+3. 在客户端合并生成的 `mcpServers.koma` 条目，保留其他服务和逐次调用审批。如果客户端要求分栏填写，将 `command` 作为程序路径，`args` 数组逐项作为参数。重新连接后，可通过 `tools/list` 检查是否有 26 个工具（后台模式为 8 个）。MCP `initialize` 响应内建**主动式双路并行（定量数据 + 实时实图）暗房诊断指令**，也可直接加载 [skills/koma-darkroom/SKILL.md](../skills/koma-darkroom/SKILL.md)。
 4. 首次安装默认关闭。确认一次后，切换图库时保持连接，退出后断开，下次启动自动恢复。再次点击「文件 → 允许 Agent 控制编辑窗口」即可立即断开并撤销以后的自动开启。菜单显示短横线表示已授权但未能监听，可点击撤销。移动应用、更换测试包或修改目录后需更新客户端配置。客户端必须指向当前打开的同一个应用包。
 
 > 帮我给 Koma 当前这张照片提亮主体 0.3 EV，压暗天空 0.4 EV，保留现有蒙版。打开分屏让我看效果，等我确认后再导出 16 位 TIFF。
@@ -58,6 +58,8 @@
 | `koma_editor_variant` | 非破坏虚拟副本管理：`action` 支持 `list`、`create`（首次自动保留原编辑为主方案，可附带新 `edit`）、`select`、`rename`、`delete`、`compare`（拉起画布实时 A/B 分屏对比）与 `clearCompare` |
 | `koma_editor_batch_export` | 批量全分辨率导出 1–100 张在线图库照片，支持 `format`（`jpg`/`png`/`tiff16`/`heic`）、文件名前缀/后缀 `prefix`/`suffix`、`includeAllVariants` / `variantIds`（按 `<原名>_<副本名>` 批量导出同一原片的全部或指定虚拟副本）与 `exportOptions`（含 EXIF/GPS 开关） |
 | `koma_editor_cull` | 对 1–50 张在线图库照片进行 AI 技术选片打分（锐度/对焦、曝光、裁切与动态范围），支持 `applyRatings: true` 与 `minStarToFavorite` 自动写回星标与收藏 |
+| `koma_editor_auto_grade` | 主动闭环基线自动调色：按目标风格意图（`natural` / `editorial_film` / `airy_jp` / `cinematic_night` / `vivid_slide` / `silver_bw`，可选限定 `recipeId`）在本地 Metal GPU 上执行最多 3 轮试渲-诊断-收敛，`apply: true` 时以单步可撤销记录应用，并返回前后定量诊断与前后对比实图 |
+| `koma_editor_cluster` | 本机离线 Apple Vision 连拍相似聚类与最佳挑片（`photoIds` 1–60 张，`distanceThreshold` 默认 `0.55`）：自动按视觉特征距离将连拍归堆并选出每组最锐利、曝光最佳的 `bestPick`，支持 `applyBestPickRatings: true`、`bestPickRating` 与 `favoriteBestPicks` 一键写回图库 |
 
 ## 显影版本与 RAW 灰卡
 

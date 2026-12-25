@@ -32,7 +32,11 @@ Always inspect **BOTH tracks simultaneously** so numerical colorimetry and direc
    - `visualMode="compare"`: inspect **ORIGINAL | GRADED** side-by-side in one frame
    - `visualMode="crop"` + `roi=[x, y, w, h]`: inspect 1:1 focus sharpness, physical grain, skin texture, and mask edges
    - `visualMode="scopes"`: inspect the rendered image + live RGB histogram, tone/RGB curves, and gamut HUD strip together
-4. **Reference Matching**: Call `koma_analyze(input=target, reference=ref)` — returns BOTH side-by-side **TARGET | REFERENCE** visual proof AND exact tonal/color deltas + **3 closed-loop refined proposals across all 35 physical stocks**.
+4. **Proactive Closed-Loop Auto-Grading & Vision Burst Clustering (v1.2+)**:
+   - **Auto-Grade Baseline**: Call `koma_auto_grade(input, intent="editorial_film")` or `koma_editor_auto_grade(revision, intent="natural"|"editorial_film"|"airy_jp"|"cinematic_night"|"vivid_slide"|"silver_bw", apply=true)` to automatically converge a clean exposure/WB/contrast baseline in up to 3 local GPU trials before fine artistic polish.
+   - **Burst Similarity Clustering & Best-Pick**: Call `koma_cluster(inputs=[...])` or `koma_editor_cluster(revision, photoIds=[...], applyBestPickRatings=true, bestPickRating=4)` to group near-duplicate bursts offline via Apple Vision feature prints and select/rate the sharpest hero frame per stack.
+   - **Independent Grain & Halation + XDR HDR Export**: Fine-tune `grainAmount` (`0..2`, default `1`) and `halationAmount` (`0..2`, default `1`), and embed ISO/Apple HDR Gain Maps in HEIC/JPEG exports via `exportOptions={"colorSpace": "displayP3", "hdrGainMap": true}`.
+5. **Reference Matching**: Call `koma_analyze(input=target, reference=ref)` — returns BOTH side-by-side **TARGET | REFERENCE** visual proof AND exact tonal/color deltas + **3 closed-loop refined proposals across all 35 physical stocks**.
 
 ### Stage 1 — Geometry & Cleanup (`corrections`, pre-develop)
 Fix framing before judging exposure/color:

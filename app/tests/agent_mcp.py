@@ -42,7 +42,7 @@ async def check(app, root):
         assert info.serverInfo.version == meta["CFBundleShortVersionString"]
         await client.send_ping()
         tools = await client.list_tools()
-        assert {t.name for t in tools.tools} == {"koma_describe", "koma_list_photos", "koma_analyze", "koma_cull", "koma_preview", "koma_export"}
+        assert {t.name for t in tools.tools} == {"koma_describe", "koma_list_photos", "koma_analyze", "koma_cull", "koma_auto_grade", "koma_cluster", "koma_preview", "koma_export"}
 
         async def call(name, args, error=False):
             result = await client.call_tool(name, args)

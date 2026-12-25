@@ -45,7 +45,7 @@ if [[ -d app/build/Koma.icon ]] && xcrun --find actool >/dev/null 2>&1; then
         plutil -replace CFBundleIconName -string Koma "$c/Info.plist"
     fi
 fi
-cp app/web/{index.html,i18n.js,app.js,liquid_glass.js,styles.css,grading.js,grading.css,local.js,local.css,geometry.js,photo.js,photo.css} "$r/web/"
+cp app/web/{index.html,i18n.js,app.js,agent_bridge.js,studio_tools.js,liquid_glass.js,styles.css,grading.js,grading.css,local.js,local.css,geometry.js,photo.js,photo.css} "$r/web/"
 cp engine/shaders/chromafilm_kernels.metal "$r/shaders/"
 # Precompile Metal shaders into .metallib when full Xcode Metal toolchain is available (e.g., macOS CI / release builds)
 if xcrun --find metal >/dev/null 2>&1 && xcrun --find metallib >/dev/null 2>&1; then

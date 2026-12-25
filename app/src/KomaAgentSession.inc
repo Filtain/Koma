@@ -119,7 +119,7 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                     NSMutableDictionary* edits=[NSMutableDictionary dictionary];
                     NSMutableArray* syncedIds=[NSMutableArray array];
                     NSArray* filmKeys=@[@"recipeId",@"stockCalibration",@"renderVersion",@"filmDisabled",
-                        @"userExposureEv",@"pushStops",@"formatMm",@"enableGrain",@"jpegDisabled",
+                        @"userExposureEv",@"pushStops",@"formatMm",@"enableGrain",@"grainAmount",@"halationAmount",@"jpegDisabled",
                         @"userWarmth",@"printExposureEv",@"outputMode",@"scannerHead",@"filmCode",@"filmMood",
                         @"rawTemp",@"rawTint",@"rawHighlightMode"];
                     for (NSString* pid in pids) @autoreleasepool {
@@ -450,6 +450,157 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                         result[@"evaluatedCount"]=@(scored.count);
                         result[@"appliedRatings"]=@NO;
                         reply(result);
+                    });
+                });
+                return;
+            }
+            if (result[@"clusterPayload"]) {
+                NSDictionary* clp=result[@"clusterPayload"];
+                [result removeObjectForKey:@"clusterPayload"];
+                NSArray* pids=clp[@"photoIds"];
+                double threshold=clp[@"distanceThreshold"] ? [clp[@"distanceThreshold"] doubleValue] : 0.55;
+                BOOL applyBest=[clp[@"applyBestPickRatings"] boolValue];
+                NSInteger bestRating=clp[@"bestPickRating"] ? [clp[@"bestPickRating"] integerValue] : 4;
+                BOOL favBest=[clp[@"favoriteBestPicks"] boolValue];
+                dispatch_async(self->_libQueue,^{
+                    std::vector<KomaBurstCluster::CandidatePhoto> cands;
+                    cands.reserve(pids.count);
+                    for (NSString* pid in pids) {
+                        NSDictionary* row=[self.library photoById:pid];
+                        if (!row || ![row[@"path"] isKindOfClass:NSString.class]) continue;
+                        KomaBurstCluster::CandidatePhoto c;
+                        c.identifier=pid;
+                        c.filename=row[@"filename"] ?: [row[@"path"] lastPathComponent];
+                        c.path=row[@"path"];
+                        c.isRaw=[row[@"isRaw"] boolValue];
+                        cands.push_back(std::move(c));
+                    }
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+                        NSDictionary* clustered=KomaBurstCluster::cluster_and_pick(cands,threshold,true,
+                            [self](const KomaBurstCluster::CandidatePhoto& item) -> NSData* {
+                                auto entry=[self acquirePreviewAtPath:item.path photoId:item.identifier hitCache:nullptr];
+                                return entry ? entry->origJpeg : nil;
+                            });
+                        [result addEntriesFromDictionary:clustered ?: @{}];
+                        if (applyBest && [clustered[@"bestPicks"] count]) {
+                            NSMutableArray* bestIds=[NSMutableArray array];
+                            for (NSDictionary* bp in clustered[@"bestPicks"]) {
+                                if (bp[@"photoId"]) [bestIds addObject:bp[@"photoId"]];
+                            }
+                            dispatch_async(self->_libQueue,^{
+                                if (bestIds.count) {
+                                    [self.library updateMetaForPhotoIds:bestIds
+                                                                 rating:@(bestRating)
+                                                               colorTag:nil
+                                                               favorite:(favBest ? @YES : nil)];
+                                    NSDictionary* snap=[self.library queryLibrary:self.lastLibraryFilter];
+                                    dispatch_async(dispatch_get_main_queue(),^{ [self callJS:@"onLibraryData" withDict:snap]; });
+                                }
+                                result[@"appliedBestPickRatings"]=@YES;
+                                result[@"ratedBestPickCount"]=@(bestIds.count);
+                                reply(result);
+                            });
+                            return;
+                        }
+                        result[@"appliedBestPickRatings"]=@NO;
+                        reply(result);
+                    });
+                });
+                return;
+            }
+            if (result[@"autoGradePayload"]) {
+                NSDictionary* agp=result[@"autoGradePayload"];
+                [result removeObjectForKey:@"autoGradePayload"];
+                NSString* pid=agp[@"photoId"] ?: @"";
+                NSString* intent=agp[@"intent"] ?: @"editorial_film";
+                NSString* explicitRecipe=[agp[@"recipeId"] isKindOfClass:NSString.class] ? agp[@"recipeId"] : @"";
+                BOOL shouldApply=[agp[@"apply"] boolValue];
+                NSString* revBefore=result[@"revision"] ?: @"";
+                if (!path.length || ![pid isEqual:command[@"photoId"]]) {
+                    reply(failure(@"stale_revision",@"Photo changed.")); return;
+                }
+                NSDictionary* profiles=self.agentProfiles;
+                if (explicitRecipe.length && !agentProfileForId(profiles,explicitRecipe)) {
+                    reply(failure(@"invalid_edit",@"Unknown recipeId. See koma_describe.")); return;
+                }
+                dispatch_async(self->_gpuQueue,^{
+                    std::shared_ptr<DecodedPreviewEntry> entry=self->_activePreview;
+                    if (!entry || entry->photoId!=pid.UTF8String) {
+                        entry=[self acquirePreviewAtPath:path photoId:pid hitCache:nullptr];
+                    }
+                    if (!entry || !self->_engine) {
+                        reply(failure(@"decode_failed",@"Photo preview is unavailable.")); return;
+                    }
+                    KomaReferenceMatch::ImageStats baseStats=entry->origJpeg.length
+                        ? KomaReferenceMatch::analyze_image_data(entry->origJpeg,nullptr)
+                        : KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:path],nullptr);
+                    if (!baseStats.valid) {
+                        reply(failure(@"decode_failed",@"Cannot analyze source photo.")); return;
+                    }
+                    NSDictionary* agOut=KomaAutoGrade::run_closed_loop_auto_grade(baseStats,intent,explicitRecipe,
+                        [self,entry,profiles](NSDictionary* candEdit) -> KomaReferenceMatch::ImageStats {
+                            NSDictionary* prof=agentProfileForId(profiles,candEdit[@"recipeId"]);
+                            if (!prof) return {};
+                            NSMutableDictionary* p=[candEdit mutableCopy];
+                            p[@"renderVersion"]=@(CF_RENDER_VERSION);
+                            p[@"filmDisabled"]=@NO;
+                            p[@"recipeId"]=prof[@"baseRecipeId"];
+                            p[@"stockCalibration"]=prof[@"stockCalibration"];
+                            std::string rid=profile_for_edit(p);
+                            char err[256]{};
+                            if (self->_loadedRecipeId!=rid) {
+                                if (cf_engine_load_recipe(self->_engine,rid.c_str(),err,sizeof(err))!=0) return {};
+                                self->_loadedRecipeId=rid;
+                            }
+                            cf_engine_set_source(self->_engine,CF_RENDER_VERSION,entry->isRaw ? 0.f : entry->jpegStrength);
+                            KomaDevelopOptions dev=develop_options(p,entry->meteredEv(false));
+                            dev.enable_grain=0; // fast deterministic closed-loop trial
+                            std::vector<float> buf(entry->linearRgba.begin(),entry->linearRgba.end());
+                            if (entry->isRaw && dev.adjustRaw(entry->highlightTrim)) {
+                                dev.applyRaw(buf.data(),size_t(entry->width)*entry->height,entry->highlightTrim,true);
+                            }
+                            if (cf_engine_develop_negative(self->_engine,buf.data(),entry->width,entry->height,&dev,nullptr)!=0) return {};
+                            CFDarkroomOptions dark=darkroom_options(p);
+                            if (cf_engine_output_darkroom(self->_engine,&dark,nullptr,nullptr,nullptr)!=0) return {};
+                            KomaGradeOptions g{};
+                            parse_grading_options(p[@"grading"],&g);
+                            std::vector<float> outRgba(size_t(entry->width)*entry->height*4);
+                            if (render_grade_to_display(self->_engine,CF_RENDER_VERSION,&g,CF_SOFT_PROOF_NONE,outRgba.data(),nullptr,nullptr)!=0) return {};
+                            return KomaReferenceMatch::analyze_float_rgba(outRgba.data(),entry->width,entry->height,true);
+                        });
+                    self->_gpuNegativePhotoId.clear();
+                    self->_gpuDarkroomPhotoId.clear();
+                    if (!agOut) {
+                        reply(failure(@"auto_grade_failed",@"Auto-grade failed to converge.")); return;
+                    }
+                    NSMutableDictionary* finalRes=[result mutableCopy];
+                    [finalRes addEntriesFromDictionary:agOut];
+                    finalRes[@"path"]=path;
+                    finalRes[@"beforeSnapshot"]=agp[@"snapshot"] ?: @{};
+                    if (!shouldApply) {
+                        finalRes[@"applied"]=@NO;
+                        reply(finalRes);
+                        return;
+                    }
+                    NSDictionary* bestEdit=agOut[@"edit"];
+                    NSDictionary* bestProf=agentProfileForId(profiles,bestEdit[@"recipeId"]);
+                    NSMutableDictionary* applyCmd=[@{
+                        @"name":@"koma_editor_apply",
+                        @"arguments":@{@"revision":revBefore,@"edit":bestEdit},
+                        @"photoId":pid
+                    } mutableCopy];
+                    if (bestProf) applyCmd[@"profile"]=bestProf;
+                    dispatch_async(dispatch_get_main_queue(),^{
+                        [self performEditorCall:applyCmd session:session reply:^(NSDictionary* applyResp){
+                            if (![applyResp[@"ok"] boolValue]) {
+                                reply(applyResp); return;
+                            }
+                            finalRes[@"revision"]=applyResp[@"revision"] ?: finalRes[@"revision"];
+                            finalRes[@"canUndo"]=applyResp[@"canUndo"] ?: @YES;
+                            finalRes[@"canRedo"]=applyResp[@"canRedo"] ?: @NO;
+                            finalRes[@"applied"]=@YES;
+                            reply(finalRes);
+                        }];
                     });
                 });
                 return;
@@ -797,6 +948,7 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             return failure(@"invalid_arguments",@"Use only one sizing mode, or width and height together for a bounding box.");
         bool live=[name hasPrefix:@"koma_editor_"];
         bool analyze=[name isEqual:@"koma_analyze"];
+        bool autoGrade=[name isEqual:@"koma_auto_grade"] || [name isEqual:@"koma_editor_auto_grade"];
         bool preview=[name isEqual:@"koma_preview"] || [name isEqual:@"koma_editor_preview"];
         bool batchExport=[name isEqual:@"koma_editor_batch_export"];
         NSDictionary* snapshot=nil;
@@ -804,8 +956,45 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             // Samples and visual-only options belong to this client, not the window or saved edit.
             NSMutableDictionary* command=[args mutableCopy];
             [command removeObjectsForKeys:@[@"samples",@"visualMode",@"roi",@"maxEdge",@"includeDelta"]];
+            if ([name isEqual:@"koma_editor_auto_grade"]) [command removeObjectForKey:@"output"];
             snapshot=KomaEditor::request(name,command);
-            if (![snapshot[@"ok"] boolValue] || (!preview && ![name isEqual:@"koma_editor_export"] && !batchExport)) return snapshot;
+            if (![snapshot[@"ok"] boolValue] || (!preview && ![name isEqual:@"koma_editor_export"] && !batchExport && ![name isEqual:@"koma_editor_auto_grade"])) return snapshot;
+            if ([name isEqual:@"koma_editor_auto_grade"]) {
+                NSMutableDictionary* outDict=[snapshot mutableCopy];
+                NSString* livePath=[snapshot[@"path"] isKindOfClass:NSString.class] ? snapshot[@"path"] : nil;
+                NSDictionary* convergedEdit=[snapshot[@"edit"] isKindOfClass:NSDictionary.class] ? snapshot[@"edit"] : nil;
+                [outDict removeObjectsForKeys:@[@"path",@"beforeSnapshot"]];
+                NSString* outFile=args[@"output"];
+                if (outFile && (!filename(outFile) || ![@[@"jpg",@"jpeg"] containsObject:outFile.pathExtension.lowercaseString]))
+                    return failure(@"invalid_output",@"Expected a JPEG filename.");
+                auto dest=outputIdentity;
+                if (outFile && !dest.available(output)) return failure(@"output_unavailable",dest.message());
+                NSURL* target=outFile ? [output URLByAppendingPathComponent:outFile isDirectory:NO] : nil;
+                if ((images || target != nil) && livePath.length && convergedEdit) {
+                    if (!self->_engine) {
+                        char err[512]{};
+                        [self initializeEngine:err capacity:sizeof(err)];
+                    }
+                    if (self->_engine) {
+                        NSDictionary* prof=agentProfileForId(profiles,convergedEdit[@"recipeId"]);
+                        NSMutableDictionary* p=[convergedEdit mutableCopy];
+                        p[@"renderVersion"]=@(CF_RENDER_VERSION);
+                        p[@"filmDisabled"]=@(!prof);
+                        if (prof) { p[@"recipeId"]=prof[@"baseRecipeId"]; p[@"stockCalibration"]=prof[@"stockCalibration"]; }
+                        NSMutableDictionary* vopts=[NSMutableDictionary dictionaryWithDictionary:@{@"visualMode":args[@"visualMode"] ?: @"compare"}];
+                        if (args[@"maxEdge"]) vopts[@"maxEdge"]=args[@"maxEdge"];
+                        NSData* proofJpeg=nil;
+                        NSDictionary* pr=[self agentPreview:livePath params:p lastBase:&lastBase samples:nil
+                            target:target destination:&dest jpeg:(images ? &proofJpeg : nullptr) outStats:nullptr visualOpts:vopts];
+                        if ([pr[@"ok"] boolValue]) {
+                            if (jpeg && images && proofJpeg.length) *jpeg=proofJpeg;
+                            if (pr[@"output"]) outDict[@"output"]=pr[@"output"];
+                            if (pr[@"dualTrack"]) outDict[@"dualTrack"]=pr[@"dualTrack"];
+                        }
+                    }
+                }
+                return outDict;
+            }
             if (batchExport) {
                 NSArray* items=snapshot[@"batchExportItems"];
                 NSDictionary* cfg=snapshot[@"batchExportConfig"] ?: @{};
@@ -900,6 +1089,33 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                 }];
                 return @{@"ok":@YES,@"evaluatedCount":@(scored.count),@"ranked":scored};
             }
+            if ([name isEqual:@"koma_cluster"]) {
+                NSArray* requested=args[@"inputs"];
+                if (!requested.count) {
+                    NSDictionary* listed=photos(input,0);
+                    if (![listed[@"ok"] boolValue]) return listed;
+                    NSArray* all=listed[@"photos"] ?: @[];
+                    requested=all.count>60 ? [all subarrayWithRange:NSMakeRange(0,60)] : all;
+                }
+                std::vector<KomaBurstCluster::CandidatePhoto> cands;
+                cands.reserve(requested.count);
+                for (NSString* fname in requested) {
+                    if (!photo(input,fname)) return failure(@"invalid_input",@"All inputs must be regular image files in the input folder.");
+                    NSURL* url=[input URLByAppendingPathComponent:fname isDirectory:NO];
+                    KomaBurstCluster::CandidatePhoto c;
+                    c.identifier=fname;
+                    c.filename=fname;
+                    c.path=url.path;
+                    c.isRaw=[cf_raw_extensions() containsObject:fname.pathExtension.lowercaseString];
+                    cands.push_back(std::move(c));
+                }
+                double threshold=args[@"distanceThreshold"] ? [args[@"distanceThreshold"] doubleValue] : 0.55;
+                return KomaBurstCluster::cluster_and_pick(cands,threshold,false,
+                    [self](const KomaBurstCluster::CandidatePhoto& item) -> NSData* {
+                        auto entry=[self acquirePreviewAtPath:item.path photoId:item.path hitCache:nullptr];
+                        return entry ? entry->origJpeg : nil;
+                    });
+            }
         }
         NSString* file=args[@"input"];
         NSString* out=args[@"output"];
@@ -913,8 +1129,8 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         if (!live && [edit[@"rawGray"] count] && ![cf_raw_extensions() containsObject:file.pathExtension.lowercaseString])
             return failure(@"invalid_edit",@"A gray card sample requires a RAW source.");
         NSString* format=@{@"jpg":@"jpg",@"jpeg":@"jpg",@"png":@"png",@"tif":@"tiff16",@"tiff":@"tiff16",@"heic":@"heic",@"heif":@"heic"}[out.pathExtension.lowercaseString ?: @""];
-        if (out && (!filename(out) || !format || ((preview || analyze) && ![format isEqual:@"jpg"])))
-            return failure(@"invalid_output",(preview || analyze) ? @"Expected a JPEG filename." : @"Expected a JPEG, PNG, TIFF or HEIC filename.");
+        if (out && (!filename(out) || !format || ((preview || analyze || autoGrade) && ![format isEqual:@"jpg"])))
+            return failure(@"invalid_output",(preview || analyze || autoGrade) ? @"Expected a JPEG filename." : @"Expected a JPEG, PNG, TIFF or HEIC filename.");
         auto dest=outputIdentity;
         if (out && !dest.available(output)) return failure(@"output_unavailable",dest.message());
         NSURL* target=out ? [output URLByAppendingPathComponent:out isDirectory:NO] : nil;
@@ -952,6 +1168,72 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         if (args[@"maxEdge"]) visualOpts[@"maxEdge"]=args[@"maxEdge"];
         if (args[@"includeDelta"]) visualOpts[@"includeDelta"]=args[@"includeDelta"];
 
+        if (autoGrade) {
+            NSString* intent=args[@"intent"] ?: @"editorial_film";
+            NSString* explicitRecipe=[args[@"recipeId"] isKindOfClass:NSString.class] ? args[@"recipeId"] : @"";
+            if (explicitRecipe.length && !agentProfileForId(profiles,explicitRecipe))
+                return failure(@"invalid_edit",@"Unknown recipeId. See koma_describe.");
+            auto entry=[self acquirePreviewAtPath:path photoId:path hitCache:nullptr];
+            if (!entry) return failure(@"decode_failed",@"Cannot decode input image.");
+            KomaReferenceMatch::ImageStats baseStats=entry->origJpeg.length
+                ? KomaReferenceMatch::analyze_image_data(entry->origJpeg,nullptr)
+                : KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:path],nullptr);
+            if (!baseStats.valid) return failure(@"decode_failed",@"Cannot analyze input image.");
+            NSDictionary* agOut=KomaAutoGrade::run_closed_loop_auto_grade(baseStats,intent,explicitRecipe,
+                [self,entry,profiles](NSDictionary* candEdit) -> KomaReferenceMatch::ImageStats {
+                    NSDictionary* prof=agentProfileForId(profiles,candEdit[@"recipeId"]);
+                    if (!prof) return {};
+                    NSMutableDictionary* p=[candEdit mutableCopy];
+                    p[@"renderVersion"]=@(CF_RENDER_VERSION);
+                    p[@"filmDisabled"]=@NO;
+                    p[@"recipeId"]=prof[@"baseRecipeId"];
+                    p[@"stockCalibration"]=prof[@"stockCalibration"];
+                    std::string rid=profile_for_edit(p);
+                    char err[256]{};
+                    if (self->_loadedRecipeId!=rid) {
+                        if (cf_engine_load_recipe(self->_engine,rid.c_str(),err,sizeof(err))!=0) return {};
+                        self->_loadedRecipeId=rid;
+                    }
+                    cf_engine_set_source(self->_engine,CF_RENDER_VERSION,entry->isRaw ? 0.f : entry->jpegStrength);
+                    KomaDevelopOptions dev=develop_options(p,entry->meteredEv(false));
+                    dev.enable_grain=0;
+                    std::vector<float> buf(entry->linearRgba.begin(),entry->linearRgba.end());
+                    if (entry->isRaw && dev.adjustRaw(entry->highlightTrim)) {
+                        dev.applyRaw(buf.data(),size_t(entry->width)*entry->height,entry->highlightTrim,true);
+                    }
+                    if (cf_engine_develop_negative(self->_engine,buf.data(),entry->width,entry->height,&dev,nullptr)!=0) return {};
+                    CFDarkroomOptions dark=darkroom_options(p);
+                    if (cf_engine_output_darkroom(self->_engine,&dark,nullptr,nullptr,nullptr)!=0) return {};
+                    KomaGradeOptions g{};
+                    parse_grading_options(p[@"grading"],&g);
+                    std::vector<float> outRgba(size_t(entry->width)*entry->height*4);
+                    if (render_grade_to_display(self->_engine,CF_RENDER_VERSION,&g,CF_SOFT_PROOF_NONE,outRgba.data(),nullptr,nullptr)!=0) return {};
+                    return KomaReferenceMatch::analyze_float_rgba(outRgba.data(),entry->width,entry->height,true);
+                });
+            if (!agOut) return failure(@"auto_grade_failed",@"Auto-grade failed to converge.");
+            NSMutableDictionary* outDict=[agOut mutableCopy];
+            outDict[@"ok"]=@YES;
+            outDict[@"input"]=file;
+            if ((images || target != nil) && [agOut[@"edit"] isKindOfClass:NSDictionary.class]) {
+                NSDictionary* bestEdit=agOut[@"edit"];
+                NSDictionary* prof=agentProfileForId(profiles,bestEdit[@"recipeId"]);
+                NSMutableDictionary* p=[bestEdit mutableCopy];
+                p[@"renderVersion"]=@(CF_RENDER_VERSION);
+                p[@"filmDisabled"]=@(!prof);
+                if (prof) { p[@"recipeId"]=prof[@"baseRecipeId"]; p[@"stockCalibration"]=prof[@"stockCalibration"]; }
+                NSMutableDictionary* vopts=[visualOpts mutableCopy];
+                if (!vopts[@"visualMode"]) vopts[@"visualMode"]=@"compare";
+                NSData* proofJpeg=nil;
+                NSDictionary* pr=[self agentPreview:path params:p lastBase:&lastBase samples:nil
+                    target:target destination:&dest jpeg:(images ? &proofJpeg : nullptr) outStats:nullptr visualOpts:vopts];
+                if ([pr[@"ok"] boolValue]) {
+                    if (jpeg && images && proofJpeg.length) *jpeg=proofJpeg;
+                    if (pr[@"output"]) outDict[@"output"]=pr[@"output"];
+                    if (pr[@"dualTrack"]) outDict[@"dualTrack"]=pr[@"dualTrack"];
+                }
+            }
+            return outDict;
+        }
         if (analyze) {
             KomaReferenceMatch::ImageStats srcStats{};
             NSString* refFile=args[@"reference"];
