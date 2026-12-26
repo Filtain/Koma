@@ -144,7 +144,7 @@ window.KomaAgentBridge = {
 
       if (!state.hasPhoto) return fail("no_photo", "Open a photo first.");
       const trial = name === "koma_editor_preview" && (args.edit !== undefined || !!args.resetGrading);
-      if ((name === "koma_editor_preview" && !trial) || name === "koma_editor_export") {
+      if ((name === "koma_editor_preview" && !trial) || name === "koma_editor_export" || name === "koma_editor_export_lut") {
         return { ...result(), snapshot: serializeEdit() };
       }
       if (name === "koma_editor_auto_grade") {

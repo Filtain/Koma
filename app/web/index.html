@@ -150,6 +150,21 @@
           <button class="color-dot-btn" data-color="6" style="--dot:#3b82f6" title="蓝"></button>
           <button class="color-dot-btn" data-color="7" style="--dot:#a855f7" title="紫"></button>
         </div>
+        <div class="lib-exif-filters" id="lib-exif-filters">
+          <select class="lib-exif-select" id="lib-filter-camera" title="按机身筛选">
+            <option value="">全部机身</option>
+          </select>
+          <select class="lib-exif-select" id="lib-filter-lens" title="按镜头筛选">
+            <option value="">全部镜头</option>
+          </select>
+          <select class="lib-exif-select" id="lib-filter-iso" title="按 ISO 筛选">
+            <option value="0">全部 ISO</option>
+            <option value="400">ISO 400+</option>
+            <option value="1600">ISO 1600+</option>
+            <option value="3200">ISO 3200+</option>
+            <option value="6400">ISO 6400+</option>
+          </select>
+        </div>
       </div>
 
       <div class="divider-line"></div>
@@ -237,6 +252,8 @@
               <option value="rating">按星级</option>
             </select>
             <button class="mini-action-btn" id="btn-grid-select-all">全选</button>
+            <button class="mini-action-btn" id="btn-grid-compare" title="2图/4图同步缩放对比对焦与细节">同步对比</button>
+            <button class="mini-action-btn" id="btn-grid-cluster" title="使用本机 Apple Vision 对连拍相似聚类并选出最锐利最佳挑片">连拍聚类</button>
             <button class="mini-action-btn" id="btn-grid-diptych" title="选中 2 张照片拼合为半格双联胶片">半格双联</button>
             <button class="mini-action-btn" id="btn-grid-add-album">加入相册</button>
             <button class="mini-action-btn" id="btn-grid-mount" hidden>粘贴装裱</button>
@@ -511,10 +528,23 @@
           <button class="fav-btn" id="btn-active-fav" title="收藏/取消收藏">♥</button>
         </div>
 
-        <div id="film-reset-row" style="display:flex; gap:8px; padding-top:2px;">
+        <div class="ai-autograde-bar" id="ai-autograde-bar">
+          <select id="ag-intent" class="lib-exif-select" title="AI 闭环自动定调风格意图">
+            <option value="editorial_film">编辑部胶片</option>
+            <option value="natural">自然还原基线</option>
+            <option value="airy_jp">日系空气清透</option>
+            <option value="cinematic_night">电影暗夜霓虹</option>
+            <option value="vivid_slide">浓郁反转灯箱</option>
+            <option value="silver_bw">经典银盐黑白</option>
+          </select>
+          <button class="glass-btn" id="btn-auto-grade" type="button" data-glass-host title="在本地 Metal GPU 上执行最多 3 轮试渲-诊断-收敛闭环定调">AI 闭环定调</button>
+        </div>
+
+        <div id="film-reset-row" style="display:flex; gap:6px; padding-top:2px;">
           <button class="glass-btn" id="btn-auto-meter" data-glass-host style="flex:1;">智能测光</button>
           <button class="glass-btn" id="btn-open-diptych" data-glass-host style="flex:1;" title="将当前照片与另一张拼合为半格双联胶片">半格双联</button>
-          <button class="glass-btn" id="btn-reset" data-glass-host style="flex:1;">复位暗房</button>
+          <button class="glass-btn" id="btn-export-lut" type="button" data-glass-host style="flex:1;" title="将当前暗房与调色烘焙为标准 3D LUT (.cube)">导出 LUT</button>
+          <button class="glass-btn" id="btn-reset" data-glass-host style="flex:1;">复位</button>
         </div>
       </div>
 
@@ -732,6 +762,28 @@
       </section>
     </div>
 
+    <!-- 2-Up / 4-Up Synchronized Burst Compare Modal -->
+    <div class="modal-backdrop" id="burst-compare-backdrop" aria-hidden="true">
+      <section class="burst-compare-modal" data-glass-host>
+        <div class="diptych-header">
+          <div>
+            <div class="diptych-title">多图同步对比 · 2-Up / 4-Up 选片台</div>
+            <div class="diptych-sub">滚轮/双击同步缩放至 400% · 拖拽同步平移核对对焦与锐度 · 一键星标收藏</div>
+          </div>
+          <div class="diptych-header-actions">
+            <span class="mini-pill" id="bc-zoom-label">适应</span>
+            <button type="button" class="mini-pill" id="btn-bc-zoom-fit">适应</button>
+            <button type="button" class="mini-pill" id="btn-bc-zoom-100">200%</button>
+            <button type="button" class="mini-pill" id="btn-bc-zoom-200">300%</button>
+            <button type="button" class="mini-action-btn accent" id="btn-bc-apply-best" hidden>标记全部最佳</button>
+            <button type="button" class="mini-action-btn" id="btn-close-burst-compare">关闭</button>
+          </div>
+        </div>
+        <div class="bc-stacks-bar" id="bc-stacks-bar" hidden></div>
+        <div class="bc-panes" id="burst-compare-panes" data-cols="2"></div>
+      </section>
+    </div>
+
     <!-- Batch Export Floating Progress Pill -->
     <div class="batch-progress-pill" id="batch-progress-pill" data-glass-host>
       <span id="batch-progress-text">正在批量导出…</span>
@@ -749,6 +801,8 @@
   <script src="photo.js"></script>
   <script src="local.js"></script>
   <script src="grading.js"></script>
+  <script src="scopes_curve.js"></script>
+  <script src="compare_grid.js"></script>
   <script src="agent_bridge.js"></script>
   <script src="studio_tools.js"></script>
   <script src="app.js"></script>

@@ -49,7 +49,7 @@ def verify_headless(app: Path):
             assert caps["presets"] is False and caps["batchSync"] is False
             assert caps["metadata"] is False and caps["exif"] is False
             assert caps["variants"] is False and caps["batchExport"] is False
-            assert len(desc["tools"]) == 8
+            assert len(desc["tools"]) == 9
 
             # 1. Single-photo diagnostics in koma_preview & koma_analyze
             prev = k.preview("hero.png")
@@ -96,7 +96,7 @@ def verify_editor(app: Path):
         try:
             with Koma(app, src, dst, editor=True) as k:
                 desc = k.call("koma_describe")
-                assert len(desc["tools"]) == 26
+                assert len(desc["tools"]) == 28
                 assert desc["capabilities"]["presets"] and desc["capabilities"]["batchSync"]
 
                 # Wait for editor socket & photo load

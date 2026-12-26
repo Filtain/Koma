@@ -1,6 +1,7 @@
 #import "KomaRaw.hpp"
 #import "CFLibraryStore.hpp"
 #import "KomaCatalog.hpp"
+#import "KomaXmpSidecar.hpp"
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -149,6 +150,32 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         return nil;
     }
 
+    // Non-destructive v1.3 schema migration: structured EXIF lens/focal/aperture/ISO/shutter columns
+    {
+        NSMutableSet<NSString*>* existingCols = [NSMutableSet set];
+        sqlite3_stmt* cst = nullptr;
+        if (sqlite3_prepare_v2(_db, "PRAGMA table_info('photos');", -1, &cst, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(cst) == SQLITE_ROW) {
+                [existingCols addObject:cf_col_text(cst, 1)];
+            }
+            sqlite3_finalize(cst);
+        }
+        const struct { const char* col; const char* alter; } kMigrations[] = {
+            {"lens",     "ALTER TABLE photos ADD COLUMN lens TEXT NOT NULL DEFAULT '';"},
+            {"focal_mm", "ALTER TABLE photos ADD COLUMN focal_mm REAL NOT NULL DEFAULT 0;"},
+            {"aperture", "ALTER TABLE photos ADD COLUMN aperture REAL NOT NULL DEFAULT 0;"},
+            {"iso",      "ALTER TABLE photos ADD COLUMN iso INTEGER NOT NULL DEFAULT 0;"},
+            {"shutter",  "ALTER TABLE photos ADD COLUMN shutter TEXT NOT NULL DEFAULT '';"},
+        };
+        for (const auto& m : kMigrations) {
+            if (![existingCols containsObject:[NSString stringWithUTF8String:m.col]]) {
+                sqlite3_exec(_db, m.alter, nullptr, nullptr, nullptr);
+            }
+        }
+        sqlite3_exec(_db, "CREATE INDEX IF NOT EXISTS idx_photos_lens ON photos(lens);", nullptr, nullptr, nullptr);
+        sqlite3_exec(_db, "CREATE INDEX IF NOT EXISTS idx_photos_iso ON photos(iso);", nullptr, nullptr, nullptr);
+    }
+
     // Load most recent import batch id
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(_db, "SELECT import_batch FROM photos ORDER BY imported_at DESC LIMIT 1;", -1, &st, nullptr) == SQLITE_OK) {
@@ -224,11 +251,21 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
                            width:(int*)outW
                           height:(int*)outH
                       capturedAt:(NSString**)outDate
-                          camera:(NSString**)outCam {
+                          camera:(NSString**)outCam
+                            lens:(NSString**)outLens
+                         focalMm:(double*)outFocal
+                        aperture:(double*)outAperture
+                             iso:(int*)outIso
+                         shutter:(NSString**)outShutter {
     *outW = 0;
     *outH = 0;
     *outDate = @"";
     *outCam = @"";
+    if (outLens) *outLens = @"";
+    if (outFocal) *outFocal = 0.0;
+    if (outAperture) *outAperture = 0.0;
+    if (outIso) *outIso = 0;
+    if (outShutter) *outShutter = @"";
 
     NSURL* url = [NSURL fileURLWithPath:path];
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, nullptr);
@@ -244,6 +281,7 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             *outW = pw;
             *outH = ph;
             NSDictionary* exif = props[(__bridge NSString*)kCGImagePropertyExifDictionary];
+            NSDictionary* exifAux = props[(__bridge NSString*)kCGImagePropertyExifAuxDictionary];
             NSDictionary* tiff = props[(__bridge NSString*)kCGImagePropertyTIFFDictionary];
             NSString* dt = exif[(__bridge NSString*)kCGImagePropertyExifDateTimeOriginal]
                         ?: exif[(__bridge NSString*)kCGImagePropertyExifDateTimeDigitized]
@@ -254,6 +292,45 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             NSString* model = tiff[(__bridge NSString*)kCGImagePropertyTIFFModel];
             if ([model isKindOfClass:[NSString class]]) {
                 *outCam = [model stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            }
+            if (outLens) {
+                NSString* l = exif[(__bridge NSString*)kCGImagePropertyExifLensModel]
+                           ?: exifAux[(__bridge NSString*)kCGImagePropertyExifAuxLensModel];
+                if ([l isKindOfClass:[NSString class]]) {
+                    *outLens = [l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                }
+            }
+            if (outFocal) {
+                NSNumber* fl = exif[(__bridge NSString*)kCGImagePropertyExifFocalLength];
+                if ([fl isKindOfClass:[NSNumber class]] && std::isfinite(fl.doubleValue) && fl.doubleValue > 0) {
+                    *outFocal = std::round(fl.doubleValue * 10.0) / 10.0;
+                }
+            }
+            if (outAperture) {
+                NSNumber* fn = exif[(__bridge NSString*)kCGImagePropertyExifFNumber];
+                if ([fn isKindOfClass:[NSNumber class]] && std::isfinite(fn.doubleValue) && fn.doubleValue > 0) {
+                    *outAperture = std::round(fn.doubleValue * 10.0) / 10.0;
+                }
+            }
+            if (outIso) {
+                id isoVal = exif[(__bridge NSString*)kCGImagePropertyExifISOSpeedRatings];
+                if ([isoVal isKindOfClass:[NSArray class]] && [(NSArray*)isoVal count] > 0) {
+                    *outIso = [isoVal[0] intValue];
+                } else if ([isoVal isKindOfClass:[NSNumber class]]) {
+                    *outIso = [isoVal intValue];
+                }
+            }
+            if (outShutter) {
+                NSNumber* et = exif[(__bridge NSString*)kCGImagePropertyExifExposureTime];
+                if ([et isKindOfClass:[NSNumber class]] && std::isfinite(et.doubleValue) && et.doubleValue > 0) {
+                    double sec = et.doubleValue;
+                    if (sec >= 1.0) {
+                        *outShutter = [NSString stringWithFormat:@"%.1fs", sec];
+                    } else {
+                        long denom = std::max<long>(1, std::lround(1.0 / sec));
+                        *outShutter = [NSString stringWithFormat:@"1/%lds", denom];
+                    }
+                }
             }
         }
         CFRelease(src);
@@ -271,6 +348,15 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             *outDate = [fmt stringFromDate:mod] ?: @"";
         }
     }
+}
+
+- (void)extractHeaderMetaForPath:(NSString*)path
+                           width:(int*)outW
+                          height:(int*)outH
+                      capturedAt:(NSString**)outDate
+                          camera:(NSString**)outCam {
+    [self extractHeaderMetaForPath:path width:outW height:outH capturedAt:outDate camera:outCam
+                              lens:nullptr focalMm:nullptr aperture:nullptr iso:nullptr shutter:nullptr];
 }
 
 - (NSDictionary*)importURLs:(NSArray<NSURL*>*)urls {
@@ -336,9 +422,17 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
 
     bool ok=sqlite3_exec(_db,"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)==SQLITE_OK;
     const char* sql =
-        "INSERT INTO photos (id, path, folder, filename, ext, is_raw, width, height, captured_at, camera, imported_at, import_batch) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) "
-        "ON CONFLICT(path) DO UPDATE SET imported_at=excluded.imported_at, import_batch=excluded.import_batch;";
+        "INSERT INTO photos (id, path, folder, filename, ext, is_raw, width, height, captured_at, camera, "
+        "                    imported_at, import_batch, rating, color_tag, lens, focal_mm, aperture, iso, shutter) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) "
+        "ON CONFLICT(path) DO UPDATE SET imported_at=excluded.imported_at, import_batch=excluded.import_batch, "
+        "  lens=CASE WHEN photos.lens='' THEN excluded.lens ELSE photos.lens END, "
+        "  focal_mm=CASE WHEN photos.focal_mm=0 THEN excluded.focal_mm ELSE photos.focal_mm END, "
+        "  aperture=CASE WHEN photos.aperture=0 THEN excluded.aperture ELSE photos.aperture END, "
+        "  iso=CASE WHEN photos.iso=0 THEN excluded.iso ELSE photos.iso END, "
+        "  shutter=CASE WHEN photos.shutter='' THEN excluded.shutter ELSE photos.shutter END, "
+        "  rating=CASE WHEN photos.rating=0 AND excluded.rating>0 THEN excluded.rating ELSE photos.rating END, "
+        "  color_tag=CASE WHEN photos.color_tag=0 AND excluded.color_tag>0 THEN excluded.color_tag ELSE photos.color_tag END;";
     sqlite3_stmt* st = nullptr;
     if (ok && sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
         for (NSString* p in filePaths) {
@@ -352,10 +446,16 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             NSString* ext = fname.pathExtension.lowercaseString;
             int isRaw = [rawExts containsObject:ext] ? 1 : 0;
 
-            int w = 0, h = 0;
-            NSString* capAt = @"";
-            NSString* cam = @"";
-            [self extractHeaderMetaForPath:p width:&w height:&h capturedAt:&capAt camera:&cam];
+            int w = 0, h = 0, iso = 0;
+            double focalMm = 0.0, aperture = 0.0;
+            NSString *capAt = @"", *cam = @"", *lens = @"", *shutter = @"";
+            [self extractHeaderMetaForPath:p width:&w height:&h capturedAt:&capAt camera:&cam
+                                      lens:&lens focalMm:&focalMm aperture:&aperture iso:&iso shutter:&shutter];
+
+            // Interop: if an Adobe XMP sidecar exists beside the file, import initial rating & color label
+            auto xmp = KomaXmpSidecar::read_sidecar(p);
+            int initRating = (xmp.found && xmp.rating > 0) ? xmp.rating : 0;
+            int initTag = (xmp.found && xmp.colorTag > 0) ? xmp.colorTag : 0;
 
             sqlite3_reset(st);
             sqlite3_clear_bindings(st);
@@ -371,6 +471,13 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             sqlite3_bind_text(st, 10, cam.UTF8String, -1, SQLITE_TRANSIENT);
             sqlite3_bind_int64(st, 11, nowTs);
             sqlite3_bind_text(st, 12, batchId.UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(st, 13, initRating);
+            sqlite3_bind_int(st, 14, initTag);
+            sqlite3_bind_text(st, 15, lens.UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_double(st, 16, focalMm);
+            sqlite3_bind_double(st, 17, aperture);
+            sqlite3_bind_int(st, 18, iso);
+            sqlite3_bind_text(st, 19, shutter.UTF8String, -1, SQLITE_TRANSIENT);
 
             if (sqlite3_step(st) == SQLITE_DONE) {
                 [photoIds addObject:pid];
@@ -415,10 +522,15 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     bool ok = sqlite3_exec(_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK;
     const char* sql =
         "INSERT INTO photos (id, path, folder, filename, ext, is_raw, width, height, captured_at, camera, "
-        "                    imported_at, import_batch, rating, color_tag, favorite) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) "
+        "                    imported_at, import_batch, rating, color_tag, favorite, lens, focal_mm, aperture, iso, shutter) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20) "
         "ON CONFLICT(path) DO UPDATE SET "
         "  imported_at=excluded.imported_at, import_batch=excluded.import_batch, "
+        "  lens=CASE WHEN photos.lens='' THEN excluded.lens ELSE photos.lens END, "
+        "  focal_mm=CASE WHEN photos.focal_mm=0 THEN excluded.focal_mm ELSE photos.focal_mm END, "
+        "  aperture=CASE WHEN photos.aperture=0 THEN excluded.aperture ELSE photos.aperture END, "
+        "  iso=CASE WHEN photos.iso=0 THEN excluded.iso ELSE photos.iso END, "
+        "  shutter=CASE WHEN photos.shutter='' THEN excluded.shutter ELSE photos.shutter END, "
         "  rating=CASE WHEN photos.rating=0 THEN excluded.rating ELSE photos.rating END, "
         "  color_tag=CASE WHEN photos.color_tag=0 THEN excluded.color_tag ELSE photos.color_tag END, "
         "  favorite=CASE WHEN photos.favorite=0 THEN excluded.favorite ELSE photos.favorite END;";
@@ -437,10 +549,11 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             int colorTag = std::clamp([item[@"colorTag"] intValue], 0, 7);
             int fav = [item[@"favorite"] boolValue] ? 1 : 0;
 
-            int w = 0, h = 0;
-            NSString* capAt = @"";
-            NSString* cam = @"";
-            [self extractHeaderMetaForPath:p width:&w height:&h capturedAt:&capAt camera:&cam];
+            int w = 0, h = 0, iso = 0;
+            double focalMm = 0.0, aperture = 0.0;
+            NSString *capAt = @"", *cam = @"", *lens = @"", *shutter = @"";
+            [self extractHeaderMetaForPath:p width:&w height:&h capturedAt:&capAt camera:&cam
+                                      lens:&lens focalMm:&focalMm aperture:&aperture iso:&iso shutter:&shutter];
 
             sqlite3_reset(st);
             sqlite3_clear_bindings(st);
@@ -459,6 +572,11 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             sqlite3_bind_int(st, 13, rating);
             sqlite3_bind_int(st, 14, colorTag);
             sqlite3_bind_int(st, 15, fav);
+            sqlite3_bind_text(st, 16, lens.UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_double(st, 17, focalMm);
+            sqlite3_bind_double(st, 18, aperture);
+            sqlite3_bind_int(st, 19, iso);
+            sqlite3_bind_text(st, 20, shutter.UTF8String, -1, SQLITE_TRANSIENT);
             if (sqlite3_step(st) == SQLITE_DONE) {
                 [photoIds addObject:pid];
                 pathToId[p] = pid;
@@ -542,6 +660,13 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         @"edited": @(sqlite3_column_int(st, 15) != 0),
         @"exists": @(exists),
     }];
+    if (sqlite3_column_count(st) >= 22) {
+        d[@"lens"] = cf_col_text(st, 17);
+        d[@"focalMm"] = @(sqlite3_column_double(st, 18));
+        d[@"aperture"] = @(sqlite3_column_double(st, 19));
+        d[@"iso"] = @(sqlite3_column_int(st, 20));
+        d[@"shutter"] = cf_col_text(st, 21);
+    }
     if (includeEdit) {
         d[@"editJson"] = cf_col_text(st, 16);
     }
@@ -604,7 +729,7 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         sqlite3_finalize(st);
     }
 
-    // 4. Filtered photos
+    // 4. Filtered photos + EXIF facets
     NSString* scope = filter[@"scope"] ?: @"all";
     NSString* folderPath = filter[@"folderPath"] ?: @"";
     NSString* albumId = filter[@"albumId"] ?: @"";
@@ -612,10 +737,17 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     int colorTag = filter[@"colorTag"] ? [filter[@"colorTag"] intValue] : -1;
     NSString* search = filter[@"search"] ?: @"";
     NSString* sortBy = filter[@"sortBy"] ?: @"imported";
+    NSString* cameraFilter = [filter[@"camera"] isKindOfClass:NSString.class] ? filter[@"camera"] : @"";
+    NSString* lensFilter = [filter[@"lens"] isKindOfClass:NSString.class] ? filter[@"lens"] : @"";
+    double minFocal = [filter[@"minFocal"] doubleValue];
+    double maxFocal = [filter[@"maxFocal"] doubleValue];
+    double maxAperture = [filter[@"maxAperture"] doubleValue];
+    int minIso = [filter[@"minIso"] intValue];
 
     NSMutableString* sql = [NSMutableString stringWithString:
         @"SELECT p.id, p.path, p.folder, p.filename, p.ext, p.is_raw, p.width, p.height, "
-        @"p.captured_at, p.camera, p.imported_at, p.import_batch, p.rating, p.color_tag, p.favorite, p.edited, p.edit_json "
+        @"p.captured_at, p.camera, p.imported_at, p.import_batch, p.rating, p.color_tag, p.favorite, p.edited, p.edit_json, "
+        @"p.lens, p.focal_mm, p.aperture, p.iso, p.shutter "
         @"FROM photos p "];
 
     NSMutableArray<NSString*>* conds = [NSMutableArray array];
@@ -650,9 +782,34 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         [conds addObject:@"p.color_tag = ?"];
         [binds addObject:@(colorTag)];
     }
+    if (cameraFilter.length > 0) {
+        [conds addObject:@"p.camera = ?"];
+        [binds addObject:cameraFilter];
+    }
+    if (lensFilter.length > 0) {
+        [conds addObject:@"p.lens = ?"];
+        [binds addObject:lensFilter];
+    }
+    if (minFocal > 0) {
+        [conds addObject:@"p.focal_mm >= ?"];
+        [binds addObject:@(minFocal)];
+    }
+    if (maxFocal > 0) {
+        [conds addObject:@"p.focal_mm > 0 AND p.focal_mm <= ?"];
+        [binds addObject:@(maxFocal)];
+    }
+    if (maxAperture > 0) {
+        [conds addObject:@"p.aperture > 0 AND p.aperture <= ?"];
+        [binds addObject:@(maxAperture)];
+    }
+    if (minIso > 0) {
+        [conds addObject:@"p.iso >= ?"];
+        [binds addObject:@(minIso)];
+    }
     if (search.length > 0) {
-        [conds addObject:@"(p.filename LIKE ? OR p.camera LIKE ?)"];
+        [conds addObject:@"(p.filename LIKE ? OR p.camera LIKE ? OR p.lens LIKE ?)"];
         NSString* pat = [NSString stringWithFormat:@"%%%@%%", search];
+        [binds addObject:pat];
         [binds addObject:pat];
         [binds addObject:pat];
     }
@@ -677,7 +834,9 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             id v = binds[i];
             int idx = (int)i + 1;
             if ([v isKindOfClass:[NSNumber class]]) {
-                sqlite3_bind_int(st, idx, [v intValue]);
+                const char* t = [v objCType];
+                if (t && (t[0] == 'd' || t[0] == 'f')) sqlite3_bind_double(st, idx, [v doubleValue]);
+                else sqlite3_bind_int(st, idx, [v intValue]);
             } else if ([v isKindOfClass:[NSString class]]) {
                 sqlite3_bind_text(st, idx, [(NSString*)v UTF8String], -1, SQLITE_TRANSIENT);
             }
@@ -685,6 +844,21 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         while (sqlite3_step(st) == SQLITE_ROW) {
             NSDictionary* row=[self rowToPhotoDict:st includeEdit:NO];
             if (![scope isEqual:@"missing"] || ![row[@"exists"] boolValue]) [photos addObject:row];
+        }
+        sqlite3_finalize(st);
+    }
+
+    NSMutableArray* cameras = [NSMutableArray array];
+    if (sqlite3_prepare_v2(_db, "SELECT camera, COUNT(*) FROM photos WHERE camera!='' GROUP BY camera ORDER BY COUNT(*) DESC, camera ASC;", -1, &st, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            [cameras addObject:@{@"name": cf_col_text(st, 0), @"count": @(sqlite3_column_int(st, 1))}];
+        }
+        sqlite3_finalize(st);
+    }
+    NSMutableArray* lenses = [NSMutableArray array];
+    if (sqlite3_prepare_v2(_db, "SELECT lens, COUNT(*) FROM photos WHERE lens!='' GROUP BY lens ORDER BY COUNT(*) DESC, lens ASC;", -1, &st, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            [lenses addObject:@{@"name": cf_col_text(st, 0), @"count": @(sqlite3_column_int(st, 1))}];
         }
         sqlite3_finalize(st);
     }
@@ -698,6 +872,7 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         },
         @"folders": folders,
         @"albums": albums,
+        @"facets": @{@"cameras": cameras, @"lenses": lenses},
         @"photos": photos,
     };
 }
@@ -707,7 +882,8 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     if (!_db || photoId.length == 0) return nil;
     const char* sql =
         "SELECT id, path, folder, filename, ext, is_raw, width, height, captured_at, camera, "
-        "imported_at, import_batch, rating, color_tag, favorite, edited, edit_json "
+        "imported_at, import_batch, rating, color_tag, favorite, edited, edit_json, "
+        "lens, focal_mm, aperture, iso, shutter "
         "FROM photos WHERE id=?1 LIMIT 1;";
     sqlite3_stmt* st = nullptr;
     NSDictionary* res = nil;

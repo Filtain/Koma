@@ -949,6 +949,7 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         bool live=[name hasPrefix:@"koma_editor_"];
         bool analyze=[name isEqual:@"koma_analyze"];
         bool autoGrade=[name isEqual:@"koma_auto_grade"] || [name isEqual:@"koma_editor_auto_grade"];
+        bool exportLut=[name isEqual:@"koma_export_lut"] || [name isEqual:@"koma_editor_export_lut"];
         bool preview=[name isEqual:@"koma_preview"] || [name isEqual:@"koma_editor_preview"];
         bool batchExport=[name isEqual:@"koma_editor_batch_export"];
         NSDictionary* snapshot=nil;
@@ -958,7 +959,7 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             [command removeObjectsForKeys:@[@"samples",@"visualMode",@"roi",@"maxEdge",@"includeDelta"]];
             if ([name isEqual:@"koma_editor_auto_grade"]) [command removeObjectForKey:@"output"];
             snapshot=KomaEditor::request(name,command);
-            if (![snapshot[@"ok"] boolValue] || (!preview && ![name isEqual:@"koma_editor_export"] && !batchExport && ![name isEqual:@"koma_editor_auto_grade"])) return snapshot;
+            if (![snapshot[@"ok"] boolValue] || (!preview && ![name isEqual:@"koma_editor_export"] && !batchExport && ![name isEqual:@"koma_editor_auto_grade"] && !exportLut)) return snapshot;
             if ([name isEqual:@"koma_editor_auto_grade"]) {
                 NSMutableDictionary* outDict=[snapshot mutableCopy];
                 NSString* livePath=[snapshot[@"path"] isKindOfClass:NSString.class] ? snapshot[@"path"] : nil;
@@ -1116,6 +1117,57 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                         return entry ? entry->origJpeg : nil;
                     });
             }
+        }
+        if (exportLut) {
+            NSString* outFile=args[@"output"];
+            if (!outFile || !filename(outFile) || ![outFile.pathExtension.lowercaseString isEqualToString:@"cube"])
+                return failure(@"invalid_output",@"Expected a .cube filename.");
+            auto dest=outputIdentity;
+            if (!dest.available(output)) return failure(@"output_unavailable",dest.message());
+            NSMutableDictionary* lutParams=nil;
+            if (live) {
+                lutParams=[snapshot[@"snapshot"] mutableCopy];
+            } else {
+                NSDictionary* e=args[@"edit"] ?: @{};
+                NSDictionary* prof=agentProfileForId(profiles,e[@"recipeId"]);
+                NSString* vErr=validateEdit(e,prof);
+                if (vErr) return failure(@"invalid_edit",vErr);
+                lutParams=[e mutableCopy];
+                lutParams[@"renderVersion"]=@(CF_RENDER_VERSION);
+                lutParams[@"filmDisabled"]=@(!prof);
+                if (prof) {
+                    lutParams[@"recipeId"]=prof[@"baseRecipeId"];
+                    lutParams[@"stockCalibration"]=prof[@"stockCalibration"];
+                }
+            }
+            if (!self->_engine) {
+                char err[512]{};
+                [self initializeEngine:err capacity:sizeof(err)];
+                if (!self->_engine) return failure(@"engine_unavailable",@(err));
+            }
+            int lutSize=args[@"size"] ? [args[@"size"] intValue] : 33;
+            NSString* csName=args[@"colorSpace"] ?: @"sRGB";
+            NSString* title=args[@"title"] ?: lutParams[@"filmCode"] ?: lutParams[@"recipeId"] ?: @"Koma Look";
+            NSString* bakeErr=nil;
+            NSData* cube=KomaLutExport::bake_cube_lut(self->_engine,self->_loadedRecipeId,lutParams,lutSize,csName,title,&bakeErr);
+            if (!cube.length) return failure(@"lut_failed",bakeErr ?: @"Failed to bake .cube LUT.");
+            NSURL* targetUrl=[output URLByAppendingPathComponent:outFile isDirectory:NO];
+            int folder=open(output.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+            if (folder<0) return failure(@"write_failed",@"Cannot open output folder.");
+            NSString* tmp=[@".koma-" stringByAppendingString:NSUUID.UUID.UUIDString];
+            int fd=openat(folder,tmp.fileSystemRepresentation,O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC,0600);
+            if (fd<0) { close(folder); return failure(@"write_failed",@"Cannot create temporary LUT file."); }
+            ExportWriter sink{fd};
+            ExportWriter::writeBytes(&sink,cube.bytes,cube.length);
+            if (!sink.error && fsync(fd)!=0) sink.error=errno;
+            if (close(fd)!=0 && !sink.error) sink.error=errno;
+            NSURL* saved=nil;
+            if (!sink.error && dest.available(output)) saved=publish_export(folder,tmp,targetUrl,dest.error);
+            if (!saved) unlinkat(folder,tmp.fileSystemRepresentation,0);
+            close(folder);
+            if (!saved) return failure(@"write_failed",dest.message());
+            return @{@"ok":@YES,@"output":saved.lastPathComponent,@"size":@(lutSize),@"colorSpace":csName,
+                     @"title":title,@"bytes":@(cube.length)};
         }
         NSString* file=args[@"input"];
         NSString* out=args[@"output"];

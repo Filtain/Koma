@@ -28,6 +28,14 @@
 - (void)menuSetLanguageZh:(id)sender { [self applyLanguage:@"zh" notifyWeb:YES]; }
 - (void)menuSetLanguageEn:(id)sender { [self applyLanguage:@"en" notifyWeb:YES]; }
 
+- (void)menuExportLut:(id)sender {
+    [self.webView evaluateJavaScript:@"window.ChromaUI?.triggerExportLut?.()" completionHandler:nil];
+}
+
+- (void)menuWriteXmpSidecar:(id)sender {
+    [self.webView evaluateJavaScript:@"window.ChromaUI?.triggerWriteXmp?.()" completionHandler:nil];
+}
+
 - (void)buildMainMenu {
     const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
     NSMenu* mainMenu = [NSMenu new];
@@ -60,6 +68,8 @@
     NSMenuItem* expItem = [[NSMenuItem alloc] initWithTitle:(en ? @"Export Current Photo…" : @"导出当前成片…") action:@selector(menuExportFile:) keyEquivalent:@"e"];
     expItem.target = self;
     [fileMenu addItem:expItem];
+    [fileMenu addItemWithTitle:(en ? @"Export 3D LUT (.cube)…" : @"导出 3D LUT (.cube)…") action:@selector(menuExportLut:) keyEquivalent:@""].target = self;
+    [fileMenu addItemWithTitle:(en ? @"Write XMP Sidecar Metadata" : @"写入 XMP Sidecar 元数据") action:@selector(menuWriteXmpSidecar:) keyEquivalent:@""].target = self;
     [fileMenu addItem:[NSMenuItem separatorItem]];
     [fileMenu addItemWithTitle:(en ? @"Copy Agent MCP Config…" : @"复制 Agent 连接配置…") action:@selector(menuAgentConfig:) keyEquivalent:@""].target=self;
     self.editorMenu=[fileMenu addItemWithTitle:(en ? @"Allow Agent to Control Editor Window" : @"允许 Agent 控制编辑窗口") action:@selector(menuEditorControl:) keyEquivalent:@""];

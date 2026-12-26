@@ -862,10 +862,74 @@ static NSDictionary* build_export_metadata(NSString* sourcePath, CGImageRef img,
     return meta;
 }
 
-// Synthesize an ISO 21496-1 / Apple HDR Gain Map JPEG or 10-bit HEIC from an SDR CGImage
-// by expanding optical highlights (> 0.70 linear P3) smoothly into XDR headroom (2.4x) while
-// keeping SDR paper-white midtones & skin tones strictly anchored and preserving full EXIF.
-static NSData* encode_hdr_gain_map_data(CGImageRef sdrCG, NSString* formatTag, double quality, NSDictionary* meta, size_t* outBits) {
+struct KomaSceneHdrMap {
+    std::vector<float> headroom; // per-pixel scene-referred linear highlight boost [1.0 .. 3.2]
+    uint32_t width = 0;
+    uint32_t height = 0;
+    float maxHeadroom = 2.4f;
+    CFFrameInset inset{};        // normalized inner photo rect inside mounted/framed output
+    bool valid() const { return width > 0 && height > 0 && headroom.size() == size_t(width) * height; }
+};
+
+// Extract a compact scene-referred linear highlight headroom map directly from pre-tonemap linear float32 RGB
+// (capturing true RAW/Extended-Linear >1.0 sky, cloud, and specular radiance before SDR shoulder roll-off).
+static KomaSceneHdrMap build_scene_hdr_headroom_map(const float* linRgba, uint32_t w, uint32_t h,
+                                                    float totalEv, const KomaPhoto::Plane& plane) {
+    KomaSceneHdrMap out;
+    if (!linRgba || !w || !h) return out;
+    const uint32_t dstW = plane.identity() ? w : uint32_t(plane.width);
+    const uint32_t dstH = plane.identity() ? h : uint32_t(plane.height);
+    constexpr uint32_t kMaxEdge = 1024;
+    double scale = std::min(1.0, double(kMaxEdge) / double(std::max(dstW, dstH)));
+    const uint32_t mw = std::max<uint32_t>(1, uint32_t(std::lround(dstW * scale)));
+    const uint32_t mh = std::max<uint32_t>(1, uint32_t(std::lround(dstH * scale)));
+    out.width = mw;
+    out.height = mh;
+    out.headroom.resize(size_t(mw) * mh, 1.0f);
+
+    const float expGain = std::pow(2.0f, std::clamp(totalEv, -6.0f, 6.0f));
+    float peakHeadroom = 1.0f;
+    std::mutex peakMu;
+    float* hrData = out.headroom.data();
+    float* peakPtr = &peakHeadroom;
+    std::mutex* muPtr = &peakMu;
+
+    dispatch_apply(mh, DISPATCH_APPLY_AUTO, ^(size_t y) {
+        float localPeak = 1.0f;
+        const float dy = (float(y) + 0.5f) / float(mh) * float(dstH);
+        for (uint32_t x = 0; x < mw; ++x) {
+            const float dx = (float(x) + 0.5f) / float(mw) * float(dstW);
+            float sx = dx, sy = dy;
+            if (!plane.identity()) {
+                auto p = plane.sample(int(std::clamp(dx, 0.f, float(dstW - 1))),
+                                      int(std::clamp(dy, 0.f, float(dstH - 1))));
+                sx = p.x;
+                sy = p.y;
+            }
+            const int ix = std::clamp(int(std::lround(sx)), 0, int(w) - 1);
+            const int iy = std::clamp(int(std::lround(sy)), 0, int(h) - 1);
+            const float* px = linRgba + (size_t(iy) * w + ix) * 4;
+            const float lum = std::max(0.0f, 0.2126f * px[0] + 0.7152f * px[1] + 0.0722f * px[2]) * expGain;
+            float hr = 1.0f;
+            if (lum > 0.80f) {
+                // Smooth physical shoulder mapping real scene radiance > 0.80 into [1.0 .. 3.2x] XDR headroom
+                hr = 1.0f + 2.2f * (1.0f - std::exp(-(lum - 0.80f) * 0.72f));
+            }
+            hrData[y * mw + x] = hr;
+            if (hr > localPeak) localPeak = hr;
+        }
+        if (localPeak > 1.0f) {
+            std::lock_guard<std::mutex> lk(*muPtr);
+            if (localPeak > *peakPtr) *peakPtr = localPeak;
+        }
+    });
+    out.maxHeadroom = std::clamp(std::max(2.4f, peakHeadroom), 2.4f, 3.2f);
+    return out;
+}
+
+// Synthesize an ISO 21496-1 / Apple HDR Gain Map JPEG or HEIC from an SDR CGImage
+// combined with optional true scene-referred linear RAW highlight headroom (keeping gallery mats paper-white).
+static NSData* encode_hdr_gain_map_data(CGImageRef sdrCG, NSString* formatTag, double quality, NSDictionary* meta, size_t* outBits, const KomaSceneHdrMap* sceneHdr = nullptr) {
     if (!sdrCG) return nil;
     const bool isHeic = [formatTag isEqualToString:@"heic"];
     const bool isJpg = [formatTag isEqualToString:@"jpg"];
@@ -889,32 +953,68 @@ static NSData* encode_hdr_gain_map_data(CGImageRef sdrCG, NSString* formatTag, d
         CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), sdrCG);
 
         float* px = static_cast<float*>(hdrBuf.mutableBytes);
-        const size_t count = w * h;
-        constexpr float kHeadroom = 2.4f;
-        for (size_t i = 0; i < count; ++i) {
-            float r = std::max(0.0f, px[4*i + 0]);
-            float g = std::max(0.0f, px[4*i + 1]);
-            float b = std::max(0.0f, px[4*i + 2]);
-            float lum = 0.2289745641f * r + 0.6917385218f * g + 0.0792869141f * b;
-            if (lum > 0.70f) {
-                float t = std::clamp((lum - 0.70f) / 0.30f, 0.0f, 1.0f);
-                float knee = t * t * (3.0f - 2.0f * t);
-                float boost = 1.0f + (kHeadroom - 1.0f) * std::pow(knee, 1.35f);
-                r *= boost;
-                g *= boost;
-                b *= boost;
+        const bool hasScene = (sceneHdr && sceneHdr->valid());
+        const float targetHeadroom = hasScene ? sceneHdr->maxHeadroom : 2.4f;
+        const CFFrameInset ins = hasScene ? sceneHdr->inset : CFFrameInset{};
+        const float uMin = std::clamp(ins.left, 0.0f, 0.45f);
+        const float uMax = std::clamp(1.0f - ins.right, 0.55f, 1.0f);
+        const float vMin = std::clamp(ins.top, 0.0f, 0.45f);
+        const float vMax = std::clamp(1.0f - ins.bottom, 0.55f, 1.0f);
+        const float uSpan = std::max(1e-4f, uMax - uMin);
+        const float vSpan = std::max(1e-4f, vMax - vMin);
+
+        dispatch_apply(h, DISPATCH_APPLY_AUTO, ^(size_t y) {
+            const float v = (float(y) + 0.5f) / float(h);
+            const bool insideY = (v >= vMin && v <= vMax);
+            const float mv = insideY ? ((v - vMin) / vSpan) * float(hasScene ? (sceneHdr->height - 1) : 0) : 0.f;
+            float* row = px + y * w * 4;
+            for (size_t x = 0; x < w; ++x) {
+                float r = std::max(0.0f, row[4*x + 0]);
+                float g = std::max(0.0f, row[4*x + 1]);
+                float b = std::max(0.0f, row[4*x + 2]);
+                const float u = (float(x) + 0.5f) / float(w);
+                if (insideY && u >= uMin && u <= uMax) {
+                    const float lum = 0.2289745641f * r + 0.6917385218f * g + 0.0792869141f * b;
+                    float boost = 1.0f;
+                    if (lum > 0.70f) {
+                        float t = std::clamp((lum - 0.70f) / 0.30f, 0.0f, 1.0f);
+                        float knee = t * t * (3.0f - 2.0f * t);
+                        boost = 1.0f + (2.4f - 1.0f) * std::pow(knee, 1.35f);
+                    }
+                    if (hasScene) {
+                        const float mu = ((u - uMin) / uSpan) * float(sceneHdr->width - 1);
+                        const uint32_t x0 = std::min<uint32_t>(uint32_t(mu), sceneHdr->width - 1);
+                        const uint32_t y0 = std::min<uint32_t>(uint32_t(mv), sceneHdr->height - 1);
+                        const uint32_t x1 = std::min<uint32_t>(x0 + 1, sceneHdr->width - 1);
+                        const uint32_t y1 = std::min<uint32_t>(y0 + 1, sceneHdr->height - 1);
+                        const float fx = mu - float(x0), fy = mv - float(y0);
+                        const float s00 = sceneHdr->headroom[size_t(y0) * sceneHdr->width + x0];
+                        const float s10 = sceneHdr->headroom[size_t(y0) * sceneHdr->width + x1];
+                        const float s01 = sceneHdr->headroom[size_t(y1) * sceneHdr->width + x0];
+                        const float s11 = sceneHdr->headroom[size_t(y1) * sceneHdr->width + x1];
+                        const float sceneBoost = (s00 * (1.f - fx) + s10 * fx) * (1.f - fy) +
+                                                 (s01 * (1.f - fx) + s11 * fx) * fy;
+                        // Combine real scene-referred RAW >1.0 highlight gradient with optical specular knee
+                        if (sceneBoost > 1.005f) {
+                            boost = std::max(boost, sceneBoost);
+                        }
+                    }
+                    r *= boost;
+                    g *= boost;
+                    b *= boost;
+                }
+                row[4*x + 0] = r;
+                row[4*x + 1] = g;
+                row[4*x + 2] = b;
+                row[4*x + 3] = 1.0f;
             }
-            px[4*i + 0] = r;
-            px[4*i + 1] = g;
-            px[4*i + 2] = b;
-            px[4*i + 3] = 1.0f;
-        }
+        });
 
         CGImageRef hdrCG = CGBitmapContextCreateImage(ctx);
         CGContextRelease(ctx);
         if (!hdrCG) { CGColorSpaceRelease(extLinP3); return nil; }
         CIImage* hdrCI = [CIImage imageWithCGImage:hdrCG options:@{
-            kCIImageContentHeadroom: @(kHeadroom),
+            kCIImageContentHeadroom: @(targetHeadroom),
         }];
         CGImageRelease(hdrCG);
         CIImage* sdrCI = [CIImage imageWithCGImage:sdrCG];
@@ -950,7 +1050,7 @@ static NSData* encode_hdr_gain_map_data(CGImageRef sdrCG, NSString* formatTag, d
     return nil;
 }
 
-static bool save_cgimage_to_url(CGImageRef img, NSURL* url, NSString* formatTag, NSURL* __strong* saved = nullptr, ExportDestination* expected=nullptr, double quality=.95, NSString* sourcePath = nil, BOOL keepMetadata = YES, BOOL stripGPS = YES, BOOL hdrGainMap = NO) {
+static bool save_cgimage_to_url(CGImageRef img, NSURL* url, NSString* formatTag, NSURL* __strong* saved = nullptr, ExportDestination* expected=nullptr, double quality=.95, NSString* sourcePath = nil, BOOL keepMetadata = YES, BOOL stripGPS = YES, BOOL hdrGainMap = NO, const KomaSceneHdrMap* sceneHdr = nullptr) {
     CFStringRef uti = (__bridge CFStringRef)UTTypePNG.identifier;
     NSMutableDictionary* opts = [NSMutableDictionary dictionary];
     const bool isHeic = [formatTag isEqualToString:@"heic"];
@@ -1025,7 +1125,7 @@ static bool save_cgimage_to_url(CGImageRef img, NSURL* url, NSString* formatTag,
     NSString* tmp = nil;
     if (hdrGainMap && (isHeic || [formatTag isEqualToString:@"jpg"])) {
         size_t hdrBits = encodedBits;
-        NSData* hdrBlob = encode_hdr_gain_map_data(img, formatTag, quality, meta, &hdrBits);
+        NSData* hdrBlob = encode_hdr_gain_map_data(img, formatTag, quality, meta, &hdrBits, sceneHdr);
         if (hdrBlob.length) {
             tmp = writeRawData(hdrBlob, writeErr);
             if (tmp) encodedBits = hdrBits;

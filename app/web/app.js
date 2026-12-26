@@ -593,89 +593,13 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Real-Time GPU 4-Channel Color Histogram Renderer
+  // Real-Time GPU 4-Channel Color Histogram & Monotonic Tone Curve (Modularized)
   // ---------------------------------------------------------------------------
-
-  const histCanvas = document.getElementById("hist-canvas");
-  const histCtx = histCanvas.getContext("2d");
-
-  function drawHistogram(hist) {
-    state.lastHist = hist;
-    const dpr = window.devicePixelRatio || 1;
-    const cw = histCanvas.clientWidth || 276;
-    const ch = histCanvas.clientHeight || 78;
-    if (histCanvas.width !== Math.round(cw * dpr) || histCanvas.height !== Math.round(ch * dpr)) {
-      histCanvas.width = Math.round(cw * dpr);
-      histCanvas.height = Math.round(ch * dpr);
-    }
-    const ctx = histCtx;
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, cw, ch);
-
-    // 5-zone vertical grid lines
-    ctx.strokeStyle = "rgba(255,255,255,0.07)";
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 5; ++i) {
-      const x = Math.round((cw * i) / 5) + 0.5;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, ch);
-      ctx.stroke();
-    }
-
-    if (!hist || !hist.r) {
-      ctx.restore();
-      return;
-    }
-
-    const drawFill = (arr, color) => {
-      ctx.beginPath();
-      ctx.moveTo(0, ch);
-      for (let i = 0; i < 256; ++i) {
-        const x = (i / 255) * cw;
-        const y = ch - (arr[i] / 255) * (ch - 5);
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(cw, ch);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-    };
-
-    // Additive screen blending for authentic R/G/B overlapping histogram colors
-    ctx.globalCompositeOperation = "screen";
-    drawFill(hist.r, "rgba(239, 78, 78, 0.72)");
-    drawFill(hist.g, "rgba(68, 214, 118, 0.68)");
-    drawFill(hist.b, "rgba(76, 146, 255, 0.75)");
-
-    // Crisp Luma outline on top
-    ctx.globalCompositeOperation = "source-over";
-    ctx.beginPath();
-    for (let i = 0; i < 256; ++i) {
-      const x = (i / 255) * cw;
-      const y = ch - (hist.luma[i] / 255) * (ch - 5);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.58)";
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-    ctx.restore();
-
-    const shPct = Number(hist.shadowClipPct || 0);
-    const hiPct = Number(hist.highlightClipPct || 0);
-    document.getElementById("clip-shadow-val").textContent = `${shPct.toFixed(1)}%`;
-    document.getElementById("clip-highlight-val").textContent = `${hiPct.toFixed(1)}%`;
-    document.getElementById("clip-shadow-badge").classList.toggle("warn", shPct >= 0.5);
-    document.getElementById("clip-highlight-badge").classList.toggle("warn", hiPct >= 0.5);
-    window.__chromaHistReady = true;
-    drawCurveCanvas();
-  }
-
-  // ---------------------------------------------------------------------------
-  // Interactive Monotonic Tone Curve Editor (Fritsch-Carlson Spline)
-  // ---------------------------------------------------------------------------
+  let gradeUI = null;
+  const scopesCurve = window.KomaScopesCurve.create({ state, getGradeUI: () => gradeUI });
+  const drawHistogram = scopesCurve.drawHistogram;
+  const evalMonotonicSpline = scopesCurve.evalMonotonicSpline;
+  const drawCurveCanvas = scopesCurve.drawCurveCanvas;
 
   function applyUnifiedLook(lookEdit, label) {
     if (!state.hasPhoto || state.loadingPhotoId || !lookEdit) return;
@@ -699,6 +623,12 @@
       const swg = document.getElementById("sw-grain");
       if (swg) { swg.classList.toggle("on", state.enableGrain); swg.setAttribute("aria-checked", String(state.enableGrain)); }
     }
+    if (typeof lookEdit.grainAmount === "number") {
+      state.grainAmount = Math.max(0, Math.min(2, lookEdit.grainAmount));
+    }
+    if (typeof lookEdit.halationAmount === "number") {
+      state.halationAmount = Math.max(0, Math.min(2, lookEdit.halationAmount));
+    }
     if (lookEdit.grading) {
       state.grading = { ...defaultGrading(), ...JSON.parse(JSON.stringify(lookEdit.grading)), enabled: true };
     }
@@ -714,6 +644,7 @@
     }
     syncFilmSource();
     syncOutputUI();
+    syncOpticsSlidersUI();
     syncMountUI();
     gradeUI.sync();
     updateMatTypography();
@@ -721,119 +652,10 @@
     if (label) showToast(`已应用「${label}」 · ⌘Z 撤销`);
   }
 
-  const gradeUI = window.KomaGrade({state,develop:()=>requestDevelop(true),defaults:defaultGrading,render:requestGrading,
+  gradeUI = window.KomaGrade({state,develop:()=>requestDevelop(true),defaults:defaultGrading,render:requestGrading,
     post:postNative,toast:showToast,draw:drawCurveCanvas,spline:evalMonotonicSpline,lenses:updateAllLenses,applyLook:applyUnifiedLook});
   const photoUI=window.KomaPhotoUI({state,toast:showToast,render:requestGrading,develop:requestDevelop,
     selectTab:tab=>document.querySelector('#tabs-inspector-mode [data-val="'+tab+'"]').click()});
-  const curveCanvas = document.getElementById("curve-canvas");
-  const curveCtx = curveCanvas.getContext("2d");
-
-  function evalMonotonicSpline(pts, x) {
-    if (!pts || pts.length < 2) return x;
-    const s = [...pts].sort((a, b) => a[0] - b[0]);
-    if (x <= s[0][0]) return s[0][1];
-    if (x >= s[s.length - 1][0]) return s[s.length - 1][1];
-    const n = s.length;
-    const dx = [], dy = [], d = [], m = new Array(n).fill(0);
-    for (let i = 0; i < n - 1; ++i) {
-      dx[i] = Math.max(s[i + 1][0] - s[i][0], 1e-5);
-      dy[i] = s[i + 1][1] - s[i][1];
-      d[i] = dy[i] / dx[i];
-    }
-    m[0] = d[0];
-    m[n - 1] = d[n - 2];
-    for (let i = 1; i < n - 1; ++i) {
-      m[i] = (d[i - 1] * d[i] <= 0) ? 0 : 0.5 * (d[i - 1] + d[i]);
-    }
-    for (let i = 0; i < n - 1; ++i) {
-      if (Math.abs(d[i]) < 1e-6) { m[i] = 0; m[i + 1] = 0; }
-      else {
-        const a = m[i] / d[i], b = m[i + 1] / d[i];
-        const h = Math.hypot(a, b);
-        if (h > 3) { const t = 3 / h; m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
-      }
-    }
-    let seg = 0;
-    while (seg + 1 < n && s[seg + 1][0] < x) seg++;
-    const h = dx[seg], t = (x - s[seg][0]) / h, t2 = t * t, t3 = t2 * t;
-    const y = (2 * t3 - 3 * t2 + 1) * s[seg][1] + (t3 - 2 * t2 + t) * h * m[seg] +
-              (-2 * t3 + 3 * t2) * s[seg + 1][1] + (t3 - t2) * h * m[seg + 1];
-    return Math.max(0, Math.min(1, y));
-  }
-
-  function drawCurveCanvas() {
-    const dpr = window.devicePixelRatio || 1;
-    const cw = curveCanvas.clientWidth || 248;
-    const ch = curveCanvas.clientHeight || 156;
-    if (cw <= 0 || ch <= 0) return;
-    if (curveCanvas.width !== Math.round(cw * dpr) || curveCanvas.height !== Math.round(ch * dpr)) {
-      curveCanvas.width = Math.round(cw * dpr);
-      curveCanvas.height = Math.round(ch * dpr);
-    }
-    const ctx = curveCtx;
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, cw, ch);
-
-    // Subtle histogram backdrop inside curve box
-    if (state.lastHist && state.lastHist.luma) {
-      ctx.beginPath();
-      ctx.moveTo(0, ch);
-      for (let i = 0; i < 256; ++i) {
-        ctx.lineTo((i / 255) * cw, ch - (state.lastHist.luma[i] / 255) * (ch * 0.72));
-      }
-      ctx.lineTo(cw, ch);
-      ctx.closePath();
-      ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
-      ctx.fill();
-    }
-
-    // 4x4 grid + diagonal reference
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 4; ++i) {
-      const gx = (cw * i) / 4, gy = (ch * i) / 4;
-      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, ch); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cw, gy); ctx.stroke();
-    }
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.moveTo(0, ch); ctx.lineTo(cw, 0); ctx.stroke();
-    ctx.setLineDash([]);
-
-    const chColors = {
-      curveLuma: "#f8fafc",
-      curveR: "#f87171",
-      curveG: "#4ade80",
-      curveB: "#60a5fa",
-    };
-    const pts = state.grading[state.activeCurveCh];
-    ctx.beginPath();
-    for (let i = 0; i <= 128; ++i) {
-      const x = i / 128;
-      const y = evalMonotonicSpline(pts, x);
-      const px = x * cw;
-      const py = (1 - y) * ch;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.strokeStyle = chColors[state.activeCurveCh] || "#fff";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Control handles
-    pts.forEach(([x, y], index) => {
-      const px = x * cw, py = (1 - y) * ch;
-      ctx.beginPath();
-      ctx.arc(px, py, 5, 0, Math.PI * 2);
-      ctx.fillStyle = index===gradeUI.selected() ? "#f5b579" : "#0e1015";
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = chColors[state.activeCurveCh] || "#fff";
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
 
   const syncAllGradingUI = gradeUI.sync;
   gradeUI.sync();
@@ -1842,6 +1664,41 @@
     }, 180);
   });
 
+  document.getElementById("lib-filter-camera")?.addEventListener("change", (e) => {
+    lib.filter.camera = e.target.value || "";
+    queryLibNow();
+  });
+  document.getElementById("lib-filter-lens")?.addEventListener("change", (e) => {
+    lib.filter.lens = e.target.value || "";
+    queryLibNow();
+  });
+  document.getElementById("lib-filter-iso")?.addEventListener("change", (e) => {
+    lib.filter.minIso = parseInt(e.target.value, 10) || 0;
+    queryLibNow();
+  });
+
+  function renderExifFacetSelects(facets) {
+    const camSel = document.getElementById("lib-filter-camera");
+    const lensSel = document.getElementById("lib-filter-lens");
+    const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
+    if (camSel && facets?.cameras) {
+      const prev = lib.filter.camera || "";
+      camSel.innerHTML = `<option value="">${isEn ? "All Cameras" : "全部机身"}</option>`;
+      facets.cameras.forEach((c) => {
+        camSel.add(new Option(`${c.name} (${c.count})`, c.name));
+      });
+      camSel.value = prev;
+    }
+    if (lensSel && facets?.lenses) {
+      const prev = lib.filter.lens || "";
+      lensSel.innerHTML = `<option value="">${isEn ? "All Lenses" : "全部镜头"}</option>`;
+      facets.lenses.forEach((l) => {
+        lensSel.add(new Option(`${l.name} (${l.count})`, l.name));
+      });
+      lensSel.value = prev;
+    }
+  }
+
   document.getElementById("lib-filter-format").addEventListener("click", (e) => {
     const button = e.target.closest("[data-format]");
     if (!button) return;
@@ -2364,7 +2221,7 @@
     }
     if (!wrap || !sel) return;
     const inDarkroomOrGrade = state.inspectorTab === "film" || state.inspectorTab === "color";
-    const visible = state.hasPhoto && !lib.gridMode && !lib.lightTableMode && !state.catalogOpen && !state.diptychOpen && inDarkroomOrGrade && state.renderVersion >= 8;
+    const visible = state.hasPhoto && !lib.gridMode && !lib.lightTableMode && !state.catalogOpen && !state.diptychOpen && !state.burstCompareOpen && inDarkroomOrGrade && state.renderVersion >= 8;
     wrap.hidden = !visible;
     wrap.dataset.proofing = String(state.softProof !== "none");
     if (sel.value !== state.softProof) sel.value = state.softProof;
@@ -2405,6 +2262,7 @@
       !lib.lightTableMode &&
       !state.catalogOpen &&
       !state.diptychOpen &&
+      !state.burstCompareOpen &&
       !hasMount() &&
       !state.dateBack &&
       !hasInset &&
@@ -2782,6 +2640,18 @@
     showToast(`已锚定物理测光 (${state.autoEv >= 0 ? "+" : ""}${state.autoEv.toFixed(2)} EV)`);
   });
 
+  document.getElementById("btn-auto-grade")?.addEventListener("click", () => {
+    if (!state.hasPhoto || state.loadingPhotoId) return showToast("请先打开一张照片");
+    const intent = document.getElementById("ag-intent")?.value || "editorial_film";
+    showToast("正在 Metal GPU 上运行闭环自动定调…");
+    postNative("autoGradeDesktop", { intent });
+  });
+
+  document.getElementById("btn-export-lut")?.addEventListener("click", () => {
+    if (!state.hasPhoto) return showToast("请先打开一张照片");
+    postNative("exportCubeLut", { edit: serializeEdit() });
+  });
+
   document.getElementById("btn-reset").addEventListener("click", () => {
     state.renderVersion = CURRENT_RENDER_VERSION;
     state.rawGray = null;
@@ -2877,6 +2747,17 @@
     openColorTab() {
       const btn = document.querySelector('#tabs-inspector-mode [data-val="color"]');
       if (btn) btn.click();
+    },
+    triggerExportLut() {
+      if (!state.hasPhoto) return showToast("请先打开一张照片");
+      postNative("exportCubeLut", { edit: serializeEdit() });
+    },
+    triggerWriteXmp() {
+      const ids = lib.gridMode && lib.selectedIds.size > 0
+        ? [...lib.selectedIds]
+        : (state.photoId ? [state.photoId] : []);
+      if (!ids.length) return showToast("请先选中或打开照片");
+      postNative("writeXmpSidecars", { photoIds: ids });
     },
     demoGrading() {
       this.openColorTab();
@@ -3023,6 +2904,7 @@
       const visible = new Set(lib.photos.map(p => p.id));
       for (const id of lib.selectedIds) if (!visible.has(id)) lib.selectedIds.delete(id);
       renderSidebarLists();
+      renderExifFacetSelects(snap.facets);
       renderFilmstrip();
       if (lib.gridMode) renderLibraryGrid();
       if (lib.lightTableMode) renderLightTable();
@@ -3208,6 +3090,21 @@
     onDragHover(active) {
       document.getElementById("drag-veil").classList.toggle("visible", !!active);
     },
+    onAutoGradeResult(res) {
+      if (!res?.ok || !res.edit) {
+        showToast(res?.message || "闭环自动定调未能完成");
+        return;
+      }
+      if (res.photoId && res.photoId !== state.photoId) return;
+      finishCurrentEdit();
+      applyUnifiedLook(res.edit, null);
+      flushSaveEdit();
+      const lbl = res.intentLabel || res.intent || "自动定调";
+      showToast(`AI 闭环定调「${lbl}」：${res.initialScore} → ${res.finalScore}（${res.iterations} 轮收敛）· ⌘Z 撤销`);
+    },
+    onBurstClusterResult(res) {
+      compareGrid?.onClusterResult(res);
+    },
     onToast(info) {
       showToast(typeof info === "string" ? info : (info?.message || ""));
     },
@@ -3230,6 +3127,10 @@
     postNative, showToast, textHTML, thumbUrl, positionLens,
     requestDevelop, gradeUI, resetZoom, setGridMode,
     syncSoftProofUI, renderVariantBar, scheduleMetalCanvasSync, selectPhotoById,
+  });
+  var compareGrid = window.KomaCompareGrid.init({
+    state, lib, postNative, showToast, textHTML,
+    setGridMode, selectPhotoById, syncSoftProofUI, scheduleMetalCanvasSync,
   });
   function syncRawEntryUI() { studioTools?.syncRawEntryUI(); }
   function renderLightTable(resetPositions = false) { studioTools?.renderLightTable(resetPositions); }

@@ -16,6 +16,7 @@
 #import "KomaAutoGrade.hpp"
 #import "KomaBurstCluster.hpp"
 #import "KomaExternalCatalog.hpp"
+#import "KomaXmpSidecar.hpp"
 
 #include "chromafilm_metal.h"
 #import "CFLibraryStore.hpp"
@@ -40,6 +41,7 @@
 #include <vector>
 
 #import "KomaImageCodec.hpp"
+#import "KomaLutExport.hpp"
 
 // Drag-and-Drop Enabled WKWebView Subclass (Supports Multi-File & Folders!)
 // ---------------------------------------------------------------------------
@@ -311,6 +313,8 @@ struct RenderedFrameEntry {
 - (void)prepareMigration:(NSString*)source;
 - (void)locatePhoto:(NSString*)pid;
 - (void)presentExternalCatalogDialog;
+- (void)menuExportLut:(id)sender;
+- (void)menuWriteXmpSidecar:(id)sender;
 @end
 
 @interface ChromaFilmAppDelegate (WebBridge) <WKScriptMessageHandler>
@@ -713,6 +717,52 @@ static ChromaFilmAppDelegate* activeController;
                 [urlSchemeTask didReceiveResponse:resp];
                 [urlSchemeTask didReceiveData:thumbData];
                 [urlSchemeTask didFinish];
+            });
+        });
+        return;
+    }
+
+    // Async High-Res Compare Route (for 2-up / 4-up synchronized zoom burst compare):
+    // chromafilm://app/__compare_photo?id=<photoId>
+    if ([host isEqualToString:@"app"] && [rel isEqualToString:@"__compare_photo"]) {
+        NSURLComponents* comps = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+        NSString* pid = nil;
+        for (NSURLQueryItem* qi in comps.queryItems) {
+            if ([qi.name isEqualToString:@"id"]) pid = qi.value;
+        }
+        uintptr_t taskKey = reinterpret_cast<uintptr_t>((__bridge const void*)urlSchemeTask);
+        dispatch_async(_libQueue, ^{
+            NSDictionary* row = pid.length ? [self.library photoById:pid] : nil;
+            NSString* pPath = row[@"path"];
+            dispatch_async(_decodeQueue, ^{
+                NSData* imgData = nil;
+                if (pPath.length) {
+                    auto entry = [self acquirePreviewAtPath:pPath photoId:pid hitCache:nullptr];
+                    if (entry) imgData = entry->wideOrigJpeg ?: entry->origJpeg;
+                }
+                if (!imgData.length && pid.length) {
+                    imgData = [self.library thumbnailDataForPhotoId:pid preferOriginal:NO];
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    {
+                        std::lock_guard<std::mutex> lk(_taskMutex);
+                        if (_stoppedTasks.erase(taskKey) > 0) return;
+                    }
+                    if (!imgData.length) {
+                        [urlSchemeTask didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorFileDoesNotExist userInfo:nil]];
+                        return;
+                    }
+                    NSDictionary* hdrs = @{
+                        @"Content-Type": @"image/jpeg",
+                        @"Content-Length": [NSString stringWithFormat:@"%lu", (unsigned long)imgData.length],
+                        @"Cache-Control": @"no-store",
+                        @"Access-Control-Allow-Origin": @"*",
+                    };
+                    NSHTTPURLResponse* resp = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:hdrs];
+                    [urlSchemeTask didReceiveResponse:resp];
+                    [urlSchemeTask didReceiveData:imgData];
+                    [urlSchemeTask didFinish];
+                });
             });
         });
         return;

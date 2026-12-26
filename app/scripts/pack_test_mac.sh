@@ -2,6 +2,7 @@
 # Package a signed Koma.app bundle together with offline verification,
 # license notices, Agent client/skill, and documentation into a macOS ZIP archive.
 set -euo pipefail
+export COPYFILE_DISABLE=1
 cd "$(dirname "$0")/../.."
 title="$(plutil -extract CFBundleName raw app/Info.plist)"
 version="$(plutil -extract CFBundleShortVersionString raw app/Info.plist)"

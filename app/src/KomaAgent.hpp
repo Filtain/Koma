@@ -149,7 +149,15 @@ static NSArray* makeTools(bool images, bool editor=false) {
           @"inputSchema":object(@{
               @"inputs":array(input,1,60,@"Optional list of up to 60 input filenames. Omit to cluster the first 60 photos in the input folder."),
               @"distanceThreshold":range(0.05,1.8)
-          })}
+          })},
+        @{@"name":@"koma_export_lut", @"description":@"Bake a Koma physical film darkroom + global grading recipe into a standards-compliant Adobe 3D .cube LUT (17^3, 33^3, or 65^3) for DaVinci Resolve, Final Cut Pro, or real-time camera LUTs.",
+          @"inputSchema":object(@{
+              @"output":@{@"type":@"string",@"description":@"New .cube filename in the output folder. Collisions are numbered."},
+              @"edit":edit,
+              @"size":choices(@[@17,@33,@65],@"3D LUT grid size (default 33)."),
+              @"colorSpace":choices(@[@"sRGB",@"displayP3"],@"Target color space (default sRGB)."),
+              @"title":@{@"type":@"string",@"maxLength":@64,@"description":@"Optional LUT title header."}
+          },@[@"output"])}
     ];
     if (!editor) return tools;
     NSMutableDictionary* patch=[edit[@"properties"] mutableCopy];
@@ -276,7 +284,15 @@ static NSArray* makeTools(bool images, bool editor=false) {
             @"applyBestPickRatings":boolean,
             @"bestPickRating":@{@"type":@"integer",@"minimum":@1,@"maximum":@5},
             @"favoriteBestPicks":boolean
-          },@[@"revision",@"photoIds"])}
+          },@[@"revision",@"photoIds"])},
+        @{@"name":@"koma_editor_export_lut",@"description":@"Bake the active window photo's current physical film + global grading look into a standards-compliant Adobe 3D .cube LUT (17^3, 33^3, or 65^3) in the output folder.",
+          @"inputSchema":object(@{
+            @"revision":rev,
+            @"output":@{@"type":@"string",@"description":@"New .cube filename in the output folder. Collisions are numbered."},
+            @"size":choices(@[@17,@33,@65],@"3D LUT grid size (default 33)."),
+            @"colorSpace":choices(@[@"sRGB",@"displayP3"],@"Target color space (default sRGB)."),
+            @"title":@{@"type":@"string",@"maxLength":@64,@"description":@"Optional LUT title header."}
+          },@[@"revision",@"output"])}
     ]];
 }
 

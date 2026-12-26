@@ -133,10 +133,12 @@ static bool isEnglishUI() {
 @interface KomaOutputView : NSView <NSTextFieldDelegate, NSOpenSavePanelDelegate>
 @property(nonatomic,weak) NSSavePanel* panel;
 @property(nonatomic) CGSize extent;
-@property(nonatomic,strong) NSPopUpButton *format,*space,*sizeMode;
+@property(nonatomic,strong) NSPopUpButton *preset,*format,*space,*sizeMode;
+@property(nonatomic,strong) NSButton *savePreset,*delPreset;
 @property(nonatomic,strong) NSSlider* quality;
 @property(nonatomic,strong) NSTextField *percent,*dimension,*second,*separator,*unit,*notice;
 @property(nonatomic,strong) NSButton *enlarge, *keepMetadata, *stripGPS, *hdrGainMap;
+@property(nonatomic,strong) NSMutableArray<NSDictionary*>* customPresets;
 - (instancetype)initWithPanel:(NSSavePanel*)panel;
 - (NSDictionary*)settings;
 - (NSString*)tagName;
@@ -145,6 +147,22 @@ static bool isEnglishUI() {
 
 @implementation KomaOutputView
 static NSDictionary* lastOutputChoice=nil;
+static NSArray<NSDictionary*>* builtinExportPresets(bool en) {
+    return @[
+        @{@"name": en ? @"Social · Display P3 2048px JPG" : @"社交媒体 · Display P3 2048px JPG",
+          @"format": @0, @"space": @1, @"mode": @1, @"a": @2048, @"b": @2048, @"quality": @92,
+          @"enlarge": @0, @"hdrGainMap": @0, @"keepMetadata": @1, @"stripGPS": @1},
+        @{@"name": en ? @"XDR HDR · Display P3 Gain Map HEIC" : @"XDR 高光 · Display P3 HDR HEIC",
+          @"format": @3, @"space": @1, @"mode": @0, @"a": @2048, @"b": @2048, @"quality": @92,
+          @"enlarge": @0, @"hdrGainMap": @1, @"keepMetadata": @1, @"stripGPS": @1},
+        @{@"name": en ? @"Archival Print · Adobe RGB 16-bit TIFF" : @"展览印刷 · Adobe RGB 16位 TIFF",
+          @"format": @2, @"space": @2, @"mode": @0, @"a": @2048, @"b": @2048, @"quality": @100,
+          @"enlarge": @0, @"hdrGainMap": @0, @"keepMetadata": @1, @"stripGPS": @1},
+        @{@"name": en ? @"Web Share · sRGB 1920px JPG" : @"网页轻享 · sRGB 1920px JPG",
+          @"format": @0, @"space": @0, @"mode": @1, @"a": @1920, @"b": @1920, @"quality": @88,
+          @"enlarge": @0, @"hdrGainMap": @0, @"keepMetadata": @0, @"stripGPS": @1},
+    ];
+}
 - (NSTextField*)label:(NSString*)title x:(CGFloat)x y:(CGFloat)y width:(CGFloat)w {
     NSTextField* f=[NSTextField labelWithString:title];
     f.frame=NSMakeRect(x,y,w,20); [self addSubview:f];
@@ -163,10 +181,22 @@ static NSDictionary* lastOutputChoice=nil;
     [self addSubview:field];return field;
 }
 - (instancetype)initWithPanel:(NSSavePanel*)panel {
-    if (!(self=[super initWithFrame:NSMakeRect(0,0,440,260)])) return nil;
+    if (!(self=[super initWithFrame:NSMakeRect(0,0,440,296)])) return nil;
     _panel=panel;
     panel.delegate=self;
     const bool en = KomaOutput::isEnglishUI();
+    NSArray* savedCustom = [NSUserDefaults.standardUserDefaults arrayForKey:@"koma.exportPresets"];
+    _customPresets = [savedCustom isKindOfClass:NSArray.class] ? [savedCustom mutableCopy] : [NSMutableArray array];
+
+    [self label:(en ? @"Preset" : @"导出配方") x:18 y:264 width:76];
+    _preset=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(96,259,232,28) pullsDown:NO];
+    _preset.target=self;_preset.action=@selector(applyPresetSelected:);[self addSubview:_preset];
+    _savePreset=[NSButton buttonWithTitle:(en ? @"Save…" : @"存为…") target:self action:@selector(savePresetClicked:)];
+    _savePreset.frame=NSMakeRect(332,259,54,28);[self addSubview:_savePreset];
+    _delPreset=[NSButton buttonWithTitle:(en ? @"Del" : @"删") target:self action:@selector(deletePresetClicked:)];
+    _delPreset.frame=NSMakeRect(388,259,34,28);[self addSubview:_delPreset];
+    [self reloadPresetPopupSelectIndex:0];
+
     [self label:(en ? @"Format" : @"文件格式") x:18 y:228 width:76];
     _format=[self popup:(en ? @[@"JPEG · 8-bit",@"PNG · 8-bit Lossless",@"TIFF · 16-bit",@"HEIC · 10-bit Wide Gamut"]
                             : @[@"JPEG · 8 位",@"PNG · 8 位无损",@"TIFF · 16 位",@"HEIC · 10 位广色域"]) y:228 width:318];
@@ -193,19 +223,101 @@ static NSDictionary* lastOutputChoice=nil;
     _notice=[self label:@"" x:18 y:7 width:416];_notice.font=[NSFont systemFontOfSize:11];
     _notice.textColor=NSColor.secondaryLabelColor;
     if (lastOutputChoice) {
-        [_format selectItemAtIndex:std::clamp<NSInteger>([lastOutputChoice[@"format"] integerValue], 0, 3)];
-        [_space selectItemAtIndex:[lastOutputChoice[@"space"] integerValue]];
-        [_sizeMode selectItemAtIndex:[lastOutputChoice[@"mode"] integerValue]];
-        _dimension.stringValue=[lastOutputChoice[@"a"] stringValue];
-        _second.stringValue=[lastOutputChoice[@"b"] stringValue];
-        _quality.integerValue=[lastOutputChoice[@"quality"] integerValue];
-        _enlarge.state=[lastOutputChoice[@"enlarge"] integerValue];
-        if (lastOutputChoice[@"hdrGainMap"]) _hdrGainMap.state=[lastOutputChoice[@"hdrGainMap"] integerValue];
-        if (lastOutputChoice[@"keepMetadata"]) _keepMetadata.state=[lastOutputChoice[@"keepMetadata"] integerValue];
-        if (lastOutputChoice[@"stripGPS"]) _stripGPS.state=[lastOutputChoice[@"stripGPS"] integerValue];
+        [self applyChoiceDict:lastOutputChoice];
     }
     [self changed:nil];
     return self;
+}
+- (void)applyChoiceDict:(NSDictionary*)d {
+    if (![d isKindOfClass:NSDictionary.class]) return;
+    [_format selectItemAtIndex:std::clamp<NSInteger>([d[@"format"] integerValue], 0, 3)];
+    [_space selectItemAtIndex:std::clamp<NSInteger>([d[@"space"] integerValue], 0, 3)];
+    [_sizeMode selectItemAtIndex:std::clamp<NSInteger>([d[@"mode"] integerValue], 0, 6)];
+    if (d[@"a"]) _dimension.stringValue=[d[@"a"] stringValue];
+    if (d[@"b"]) _second.stringValue=[d[@"b"] stringValue];
+    if (d[@"quality"]) _quality.integerValue=[d[@"quality"] integerValue];
+    if (d[@"enlarge"]) _enlarge.state=[d[@"enlarge"] integerValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    if (d[@"hdrGainMap"]) _hdrGainMap.state=[d[@"hdrGainMap"] integerValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    if (d[@"keepMetadata"]) _keepMetadata.state=[d[@"keepMetadata"] integerValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    if (d[@"stripGPS"]) _stripGPS.state=[d[@"stripGPS"] integerValue] ? NSControlStateValueOn : NSControlStateValueOff;
+}
+- (void)reloadPresetPopupSelectIndex:(NSInteger)idx {
+    const bool en = KomaOutput::isEnglishUI();
+    [_preset removeAllItems];
+    [_preset addItemWithTitle:(en ? @"Custom" : @"自定义")];
+    for (NSDictionary* p in builtinExportPresets(en)) {
+        [_preset addItemWithTitle:p[@"name"]];
+    }
+    for (NSDictionary* p in _customPresets) {
+        if ([p[@"name"] isKindOfClass:NSString.class]) {
+            [_preset addItemWithTitle:[NSString stringWithFormat:@"★ %@", p[@"name"]]];
+        }
+    }
+    NSInteger clamped = std::clamp<NSInteger>(idx, 0, _preset.numberOfItems - 1);
+    [_preset selectItemAtIndex:clamped];
+    _delPreset.enabled = (clamped > (NSInteger)builtinExportPresets(en).count);
+}
+- (void)applyPresetSelected:(id)sender {
+    const bool en = KomaOutput::isEnglishUI();
+    NSArray* builtins = builtinExportPresets(en);
+    NSInteger idx = _preset.indexOfSelectedItem;
+    _delPreset.enabled = (idx > (NSInteger)builtins.count);
+    if (idx <= 0) return;
+    NSDictionary* chosen = nil;
+    if (idx <= (NSInteger)builtins.count) {
+        chosen = builtins[idx - 1];
+    } else {
+        NSInteger ci = idx - 1 - (NSInteger)builtins.count;
+        if (ci >= 0 && ci < (NSInteger)_customPresets.count) chosen = _customPresets[ci];
+    }
+    if (chosen) {
+        [self applyChoiceDict:chosen];
+        [self changed:_format];
+    }
+}
+- (void)savePresetClicked:(id)sender {
+    const bool en = KomaOutput::isEnglishUI();
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = en ? @"Save Export Preset" : @"保存为导出配方";
+    alert.informativeText = en ? @"Name this reusable delivery configuration:" : @"为当前格式、色彩空间、尺寸与 HDR 设置命名：";
+    [alert addButtonWithTitle:en ? @"Save" : @"保存"];
+    [alert addButtonWithTitle:en ? @"Cancel" : @"取消"];
+    NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+    input.placeholderString = en ? @"e.g. Gallery P3 HEIC" : @"例如：画廊展陈 P3 HEIC";
+    alert.accessoryView = input;
+    if ([alert runModal] != NSAlertFirstButtonReturn) return;
+    NSString* name = [input.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!name.length) return;
+    NSDictionary* entry = @{
+        @"name": name,
+        @"format": @(_format.indexOfSelectedItem),
+        @"space": @(_space.indexOfSelectedItem),
+        @"mode": @(_sizeMode.indexOfSelectedItem),
+        @"quality": @(lround(_quality.doubleValue)),
+        @"a": @(_dimension.integerValue),
+        @"b": @(_second.integerValue),
+        @"enlarge": @(_enlarge.state == NSControlStateValueOn ? 1 : 0),
+        @"hdrGainMap": @(_hdrGainMap.state == NSControlStateValueOn ? 1 : 0),
+        @"keepMetadata": @(_keepMetadata.state == NSControlStateValueOn ? 1 : 0),
+        @"stripGPS": @(_stripGPS.state == NSControlStateValueOn ? 1 : 0),
+    };
+    NSUInteger existing = [_customPresets indexOfObjectPassingTest:^BOOL(NSDictionary* obj, NSUInteger i, BOOL* stop) {
+        return [obj[@"name"] isEqualToString:name];
+    }];
+    if (existing != NSNotFound) _customPresets[existing] = entry;
+    else [_customPresets addObject:entry];
+    [NSUserDefaults.standardUserDefaults setObject:_customPresets forKey:@"koma.exportPresets"];
+    NSInteger selIdx = 1 + (NSInteger)builtinExportPresets(en).count + (existing != NSNotFound ? (NSInteger)existing : (NSInteger)_customPresets.count - 1);
+    [self reloadPresetPopupSelectIndex:selIdx];
+}
+- (void)deletePresetClicked:(id)sender {
+    const bool en = KomaOutput::isEnglishUI();
+    NSInteger idx = _preset.indexOfSelectedItem;
+    NSInteger ci = idx - 1 - (NSInteger)builtinExportPresets(en).count;
+    if (ci < 0 || ci >= (NSInteger)_customPresets.count) return;
+    [_customPresets removeObjectAtIndex:ci];
+    [NSUserDefaults.standardUserDefaults setObject:_customPresets forKey:@"koma.exportPresets"];
+    [self reloadPresetPopupSelectIndex:0];
 }
 - (NSString*)tagName { return @[@"jpg",@"png",@"tiff16",@"heic"][_format.indexOfSelectedItem]; }
 - (NSString*)fileExtension { return @[@"jpg",@"png",@"tif",@"heic"][_format.indexOfSelectedItem]; }

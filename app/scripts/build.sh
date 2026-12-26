@@ -45,7 +45,7 @@ if [[ -d app/build/Koma.icon ]] && xcrun --find actool >/dev/null 2>&1; then
         plutil -replace CFBundleIconName -string Koma "$c/Info.plist"
     fi
 fi
-cp app/web/{index.html,i18n.js,app.js,agent_bridge.js,studio_tools.js,liquid_glass.js,styles.css,grading.js,grading.css,local.js,local.css,geometry.js,photo.js,photo.css} "$r/web/"
+cp app/web/{index.html,i18n.js,app.js,scopes_curve.js,compare_grid.js,agent_bridge.js,studio_tools.js,liquid_glass.js,styles.css,grading.js,grading.css,local.js,local.css,geometry.js,photo.js,photo.css} "$r/web/"
 cp engine/shaders/chromafilm_kernels.metal "$r/shaders/"
 # Precompile Metal shaders into .metallib when full Xcode Metal toolchain is available (e.g., macOS CI / release builds)
 if xcrun --find metal >/dev/null 2>&1 && xcrun --find metallib >/dev/null 2>&1; then
@@ -66,6 +66,7 @@ ids.update('portra400_documentary_statusm1 gold200_vintage_statusm1 ektar100_viv
 if len(ids)!=43 or any(not (root/(name+'.json')).stat().st_size or not (root/'spectral_luts'/(name+'.lut3d')).stat().st_size for name in ids):
     sys.exit('Missing recipe data')
 PY
+find "$bundle" \( -name '._*' -o -name '.DS_Store' \) -delete
 for bin in "$c"/Frameworks/*.dylib "$c/Helpers/koma-raw" "$bundle"; do
     codesign --force --sign - "$bin"
 done
@@ -73,5 +74,6 @@ codesign --verify --strict --deep "$bundle"
 mkdir -p "$(dirname "$dest")"
 mkdir "$dest"
 cp -RX "$c" "$dest/"
+find "$dest" \( -name '._*' -o -name '.DS_Store' \) -delete
 codesign --verify --strict --deep "$dest"
 echo "$dest"

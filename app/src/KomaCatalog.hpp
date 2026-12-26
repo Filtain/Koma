@@ -86,7 +86,7 @@ static NSDictionary* inspect_catalog_copy(NSString* dest, bool checkFiles) {
     bool ok=scalar("SELECT count(*) FROM pragma_integrity_check WHERE integrity_check!='ok'")==0 &&
         scalar("SELECT count(*) FROM pragma_foreign_key_check")==0 &&
         scalar("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('photos','albums','album_photos','variants'))")==0 &&
-        scalar("SELECT count(*) FROM pragma_table_info('photos')")==17 &&
+        (scalar("SELECT count(*) FROM pragma_table_info('photos')")==17 || scalar("SELECT count(*) FROM pragma_table_info('photos')")==22) &&
         scalar("SELECT count(*) FROM albums WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR name IS NULL OR created_at IS NULL")==0 &&
         scalar("SELECT count(*) FROM album_photos WHERE added_at IS NULL OR album_id NOT IN (SELECT id FROM albums) OR photo_id NOT IN (SELECT id FROM photos)")==0 &&
         scalar("SELECT count(*) FROM photos WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR path IS NULL OR path NOT LIKE '/%' OR rating NOT BETWEEN 0 AND 5")==0;

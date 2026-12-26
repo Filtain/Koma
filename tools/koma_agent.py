@@ -87,6 +87,14 @@ class Koma:
             args["distanceThreshold"] = distance_threshold
         return self.call("koma_cluster", **args)
 
+    def export_lut(self, output, *, edit=None, size=33, color_space="sRGB", title=None):
+        args = {"output": output, "size": int(size), "colorSpace": color_space}
+        if edit is not None:
+            args["edit"] = edit
+        if title is not None:
+            args["title"] = title
+        return self.call("koma_export_lut", **args)
+
     def preview(self, input=None, *, revision=None, edit=None, output=None, samples=None,
                 reset_grading=False, visual_mode=None, roi=None, max_edge=None, include_delta=False):
         if revision is not None:
@@ -198,6 +206,12 @@ class Koma:
         if distance_threshold is not None:
             args["distanceThreshold"] = distance_threshold
         return self.call("koma_editor_cluster", **args)
+
+    def editor_export_lut(self, revision, output, *, size=33, color_space="sRGB", title=None):
+        args = {"revision": revision, "output": output, "size": int(size), "colorSpace": color_space}
+        if title is not None:
+            args["title"] = title
+        return self.call("koma_editor_export_lut", **args)
 
     def close(self):
         with self._lock:

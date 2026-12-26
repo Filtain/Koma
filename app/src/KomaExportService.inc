@@ -70,6 +70,13 @@
     void* output = malloc(size);
     if (!output) { outputDir->error=ENOMEM; cf_free_image(fullLin); return false; }
     NSDictionary* exportOpts = [params[@"exportOptions"] isKindOfClass:[NSDictionary class]] ? params[@"exportOptions"] : nil;
+    BOOL hdrGainMap = exportOpts[@"hdrGainMap"] ? [exportOpts[@"hdrGainMap"] boolValue] : NO;
+    KomaPhoto::Plane plane(fw,fh,corrections);
+    KomaSceneHdrMap sceneHdr;
+    if (hdrGainMap && ([fmtTag isEqualToString:@"heic"] || [fmtTag isEqualToString:@"jpg"])) {
+        float totalEv = baseEv + dev.user_exposure_ev + (grade.enabled ? grade.exposure_ev : 0.0f);
+        sceneHdr = build_scene_hdr_headroom_map(fullLin, fw, fh, totalEv, plane);
+    }
     CFColorSpace targetSpace = (version >= 8) ? KomaOutput::engineColorSpace(exportOpts[@"colorSpace"])
                                               : CF_COLOR_SPACE_SRGB;
     CFStringRef cgSpaceName = KomaOutput::cgColorSpaceName(targetSpace);
@@ -82,7 +89,6 @@
     }
     cf_free_image(fullLin);
     if (rc) { if (rc==-5) outputDir->error=ENOMEM; free(output); return false; }
-    KomaPhoto::Plane plane(fw,fh,corrections);
     if (!plane.identity()) {
         void* mapped=bits16 ? static_cast<void*>(KomaPhoto::project(static_cast<uint16_t*>(output),plane))
                             : static_cast<void*>(KomaPhoto::project(static_cast<uint8_t*>(output),plane));
@@ -108,9 +114,11 @@
         fopt.recipe_id = frame_stock_id(recipeId);
         fopt.format_width_mm = dev.format_width_mm;
         if (fopt.mount || fopt.enable_film_border || fopt.enable_date_back) {
-            CGImageRef framed = cf_apply_film_frame(cg, fopt, bits16, nullptr);
+            CFFrameInset frameInset{};
+            CGImageRef framed = cf_apply_film_frame(cg, fopt, bits16, &frameInset);
             CGImageRelease(cg);
             cg = framed;
+            if (sceneHdr.valid()) sceneHdr.inset = frameInset;
         }
     }
     if (withMat && cg) {
@@ -122,6 +130,7 @@
         CGImageRef matted = create_matted_cgimage(cg, direct ? @"ORIGINAL" : filmCode, direct ? @"" : capR, bits16);
         CGImageRelease(cg);
         cg = matted;
+        sceneHdr.headroom.clear(); // legacy mat geometry shifts inner rect; use optical specular knee
     }
     NSDictionary* settings=params[@"exportOptions"];
     if (cg && settings.count) {
@@ -132,8 +141,7 @@
     double quality=settings[@"jpegQuality"]?[settings[@"jpegQuality"] doubleValue]/100.:.95;
     BOOL keepMetadata = settings[@"keepMetadata"] ? [settings[@"keepMetadata"] boolValue] : YES;
     BOOL stripGPS = settings[@"stripGPS"] ? [settings[@"stripGPS"] boolValue] : YES;
-    BOOL hdrGainMap = settings[@"hdrGainMap"] ? [settings[@"hdrGainMap"] boolValue] : NO;
-    bool ok = cg && (!preview || preview->matches(srcPath)) && save_cgimage_to_url(cg, targetURL, fmtTag, saved, outputDir, quality, srcPath, keepMetadata, stripGPS, hdrGainMap);
+    bool ok = cg && (!preview || preview->matches(srcPath)) && save_cgimage_to_url(cg, targetURL, fmtTag, saved, outputDir, quality, srcPath, keepMetadata, stripGPS, hdrGainMap, sceneHdr.valid() ? &sceneHdr : nullptr);
     if (cg) CGImageRelease(cg);
     return ok;
 }

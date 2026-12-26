@@ -1241,6 +1241,216 @@
         }];
         return;
     }
+
+    if ([action isEqualToString:@"autoGradeDesktop"]) {
+        NSString* intent = [body[@"intent"] isKindOfClass:NSString.class] ? body[@"intent"] : @"editorial_film";
+        NSString* explicitRecipe = [body[@"recipeId"] isKindOfClass:NSString.class] ? body[@"recipeId"] : @"";
+        NSString* activePid = [self.currentPhotoId copy];
+        NSString* activePath = [self.currentPhotoPath copy];
+        if (!activePid.length || !activePath.length) {
+            [self callJS:@"onToast" withDict:@{@"message": @"请先打开一张照片"}];
+            return;
+        }
+        auto defaultCalibFor = [](NSString* r) -> NSString* {
+            if ([r isEqualToString:@"portra400_documentary"] || [r isEqualToString:@"gold200_vintage"] ||
+                [r isEqualToString:@"ektar100_vivid"]) return @"statusM1";
+            if ([r isEqualToString:@"pro400h_airy"]) return @"rms2";
+            if ([r isEqualToString:@"acros100ii_bw"]) return @"rms2";
+            if ([r isEqualToString:@"cinestill800t_cinema"]) return @"night1";
+            return @"original";
+        };
+        dispatch_async(_gpuQueue, ^{
+            std::shared_ptr<DecodedPreviewEntry> entry = self->_activePreview;
+            if (!entry || entry->photoId != activePid.UTF8String) {
+                entry = [self acquirePreviewAtPath:activePath photoId:activePid hitCache:nullptr];
+            }
+            if (!entry || !self->_engine) {
+                [self callJS:@"onAutoGradeResult" withDict:@{@"ok": @NO, @"message": @"预览未就绪"}];
+                return;
+            }
+            KomaReferenceMatch::ImageStats baseStats = entry->origJpeg.length
+                ? KomaReferenceMatch::analyze_image_data(entry->origJpeg, nullptr)
+                : KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:activePath], nullptr);
+            if (!baseStats.valid) {
+                [self callJS:@"onAutoGradeResult" withDict:@{@"ok": @NO, @"message": @"无法分析当前照片"}];
+                return;
+            }
+            NSDictionary* agOut = KomaAutoGrade::run_closed_loop_auto_grade(baseStats, intent, explicitRecipe,
+                [self, entry, defaultCalibFor](NSDictionary* candEdit) -> KomaReferenceMatch::ImageStats {
+                    NSString* candRid = candEdit[@"recipeId"];
+                    if (![candRid isKindOfClass:NSString.class] || !candRid.length) return {};
+                    NSMutableDictionary* p = [candEdit mutableCopy];
+                    p[@"renderVersion"] = @(CF_RENDER_VERSION);
+                    p[@"filmDisabled"] = @NO;
+                    p[@"stockCalibration"] = defaultCalibFor(candRid);
+                    std::string rid = profile_for_edit(p);
+                    char err[256]{};
+                    if (self->_loadedRecipeId != rid) {
+                        if (cf_engine_load_recipe(self->_engine, rid.c_str(), err, sizeof(err)) != 0) return {};
+                        self->_loadedRecipeId = rid;
+                    }
+                    cf_engine_set_source(self->_engine, CF_RENDER_VERSION, entry->isRaw ? 0.f : entry->jpegStrength);
+                    KomaDevelopOptions dev = develop_options(p, entry->meteredEv(false));
+                    dev.enable_grain = 0;
+                    std::vector<float> buf(entry->linearRgba.begin(), entry->linearRgba.end());
+                    if (entry->isRaw && dev.adjustRaw(entry->highlightTrim)) {
+                        dev.applyRaw(buf.data(), size_t(entry->width) * entry->height, entry->highlightTrim, true);
+                    }
+                    if (cf_engine_develop_negative(self->_engine, buf.data(), entry->width, entry->height, &dev, nullptr) != 0) return {};
+                    CFDarkroomOptions dark = darkroom_options(p);
+                    if (cf_engine_output_darkroom(self->_engine, &dark, nullptr, nullptr, nullptr) != 0) return {};
+                    KomaGradeOptions g{};
+                    parse_grading_options(p[@"grading"], &g);
+                    std::vector<float> outRgba(size_t(entry->width) * entry->height * 4);
+                    if (render_grade_to_display(self->_engine, CF_RENDER_VERSION, &g, CF_SOFT_PROOF_NONE, outRgba.data(), nullptr, nullptr) != 0) return {};
+                    return KomaReferenceMatch::analyze_float_rgba(outRgba.data(), entry->width, entry->height, true);
+                });
+            self->_gpuNegativePhotoId.clear();
+            self->_gpuDarkroomPhotoId.clear();
+            if (!agOut) {
+                [self callJS:@"onAutoGradeResult" withDict:@{@"ok": @NO, @"message": @"闭环自动调色未收敛"}];
+                return;
+            }
+            NSMutableDictionary* resp = [agOut mutableCopy];
+            resp[@"ok"] = @YES;
+            resp[@"photoId"] = activePid;
+            [self callJS:@"onAutoGradeResult" withDict:resp];
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"clusterBurstPhotos"]) {
+        NSArray* pids = [body[@"photoIds"] isKindOfClass:NSArray.class] ? body[@"photoIds"] : nil;
+        double threshold = body[@"distanceThreshold"] ? [body[@"distanceThreshold"] doubleValue] : 0.55;
+        BOOL applyRatings = [body[@"applyBestPickRatings"] boolValue];
+        NSInteger bestRating = body[@"bestPickRating"] ? [body[@"bestPickRating"] integerValue] : 4;
+        BOOL favBest = [body[@"favoriteBestPicks"] boolValue];
+        if (!pids.count) {
+            [self callJS:@"onBurstClusterResult" withDict:@{@"ok": @NO, @"message": @"图库中没有可聚类的照片"}];
+            return;
+        }
+        NSArray* capped = pids.count > 60 ? [pids subarrayWithRange:NSMakeRange(0, 60)] : pids;
+        dispatch_async(_libQueue, ^{
+            std::vector<KomaBurstCluster::CandidatePhoto> cands;
+            cands.reserve(capped.count);
+            for (NSString* pid in capped) {
+                NSDictionary* row = [self.library photoById:pid];
+                if (!row || ![row[@"path"] isKindOfClass:NSString.class]) continue;
+                KomaBurstCluster::CandidatePhoto c;
+                c.identifier = pid;
+                c.filename = row[@"filename"] ?: [row[@"path"] lastPathComponent];
+                c.path = row[@"path"];
+                c.isRaw = [row[@"isRaw"] boolValue];
+                cands.push_back(std::move(c));
+            }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSDictionary* clustered = KomaBurstCluster::cluster_and_pick(cands, threshold, true,
+                    [self](const KomaBurstCluster::CandidatePhoto& item) -> NSData* {
+                        auto entry = [self acquirePreviewAtPath:item.path photoId:item.identifier hitCache:nullptr];
+                        return entry ? entry->origJpeg : nil;
+                    });
+                NSMutableDictionary* resp = [clustered mutableCopy] ?: [NSMutableDictionary dictionary];
+                if (applyRatings && [clustered[@"bestPicks"] count]) {
+                    NSMutableArray* bestIds = [NSMutableArray array];
+                    for (NSDictionary* bp in clustered[@"bestPicks"]) {
+                        if (bp[@"photoId"]) [bestIds addObject:bp[@"photoId"]];
+                    }
+                    dispatch_async(self->_libQueue, ^{
+                        if (bestIds.count) {
+                            [self.library updateMetaForPhotoIds:bestIds rating:@(bestRating) colorTag:nil favorite:(favBest ? @YES : nil)];
+                            NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
+                            dispatch_async(dispatch_get_main_queue(), ^{ [self callJS:@"onLibraryData" withDict:snap]; });
+                        }
+                        resp[@"appliedBestPickRatings"] = @YES;
+                        resp[@"ratedBestPickCount"] = @(bestIds.count);
+                        [self callJS:@"onBurstClusterResult" withDict:resp];
+                    });
+                    return;
+                }
+                [self callJS:@"onBurstClusterResult" withDict:resp];
+            });
+        });
+        return;
+    }
+
+    if ([action isEqualToString:@"exportCubeLut"]) {
+        NSDictionary* editDict = [body[@"edit"] isKindOfClass:NSDictionary.class] ? body[@"edit"] : nil;
+        if (!editDict || !self->_engine) return;
+        const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
+        NSString* filmCode = [editDict[@"filmCode"] isKindOfClass:NSString.class] ? editDict[@"filmCode"] : @"Koma_Look";
+        NSMutableCharacterSet* bad = [NSMutableCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>| "];
+        NSString* stem = [[filmCode componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
+        if (!stem.length) stem = @"Koma_Look";
+
+        NSSavePanel* panel = [NSSavePanel savePanel];
+        panel.title = en ? @"Export 3D LUT (.cube)" : @"导出 3D LUT (.cube)";
+        panel.nameFieldStringValue = [NSString stringWithFormat:@"%@.cube", stem];
+        panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"cube"] ?: UTTypePlainText];
+
+        NSView* acc = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 68)];
+        NSTextField* l1 = [NSTextField labelWithString:(en ? @"Grid Size" : @"网格精度")];
+        l1.frame = NSMakeRect(12, 38, 80, 20);
+        [acc addSubview:l1];
+        NSPopUpButton* sizePop = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(96, 33, 248, 28) pullsDown:NO];
+        [sizePop addItemsWithTitles:(en ? @[@"33³ Standard (Camera / DaVinci)", @"65³ High Precision (Cinema)"]
+                                        : @[@"33³ 标准（相机机身 / 达芬奇通用）", @"65³ 高精度（电影后期）"])];
+        [acc addSubview:sizePop];
+
+        NSTextField* l2 = [NSTextField labelWithString:(en ? @"Color Space" : @"色彩空间")];
+        l2.frame = NSMakeRect(12, 8, 80, 20);
+        [acc addSubview:l2];
+        NSPopUpButton* csPop = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(96, 3, 248, 28) pullsDown:NO];
+        [csPop addItemsWithTitles:@[@"sRGB / Rec.709", @"Display P3"]];
+        [acc addSubview:csPop];
+        panel.accessoryView = acc;
+
+        [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse resp) {
+            if (resp != NSModalResponseOK || !panel.URL) return;
+            NSURL* targetURL = panel.URL;
+            int lutSize = (sizePop.indexOfSelectedItem == 1) ? 65 : 33;
+            NSString* csName = (csPop.indexOfSelectedItem == 1) ? @"displayP3" : @"sRGB";
+            dispatch_async(_gpuQueue, ^{
+                NSString* errMsg = nil;
+                NSData* cubeData = KomaLutExport::bake_cube_lut(self->_engine, self->_loadedRecipeId, editDict, lutSize, csName, filmCode, &errMsg);
+                self->_gpuNegativePhotoId.clear();
+                self->_gpuDarkroomPhotoId.clear();
+                BOOL ok = cubeData.length > 0 && [cubeData writeToURL:targetURL atomically:YES];
+                [self callJS:@"onToast" withDict:@{@"message": ok
+                    ? [NSString stringWithFormat:(en ? @"Exported %d³ 3D LUT: %@" : @"已导出 %d³ 3D LUT：%@"), lutSize, targetURL.lastPathComponent]
+                    : (errMsg ?: (en ? @"Failed to export .cube LUT" : @"导出 .cube LUT 失败"))}];
+            });
+        }];
+        return;
+    }
+
+    if ([action isEqualToString:@"writeXmpSidecars"]) {
+        NSArray* pids = [body[@"photoIds"] isKindOfClass:NSArray.class] ? body[@"photoIds"] : nil;
+        if (!pids.count && self.currentPhotoId.length) pids = @[self.currentPhotoId];
+        if (!pids.count) {
+            [self callJS:@"onToast" withDict:@{@"message": @"没有可写入 XMP 的照片"}];
+            return;
+        }
+        const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
+        dispatch_async(_libQueue, ^{
+            NSInteger written = 0;
+            for (NSString* pid in pids) @autoreleasepool {
+                NSDictionary* row = [self.library photoById:pid];
+                NSString* pPath = row[@"path"];
+                if (!pPath.length || ![NSFileManager.defaultManager fileExistsAtPath:pPath]) continue;
+                NSString* editJson = self->_pendingWrites[pid] ?: row[@"editJson"];
+                NSDictionary* edit = editJson.length
+                    ? [NSJSONSerialization JSONObjectWithData:[editJson dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil]
+                    : @{};
+                if (![edit isKindOfClass:NSDictionary.class]) edit = @{};
+                if (KomaXmpSidecar::write_sidecar(pPath, [row[@"rating"] intValue], [row[@"colorTag"] intValue], [row[@"favorite"] boolValue], edit)) {
+                    written++;
+                }
+            }
+            [self callJS:@"onToast" withDict:@{@"message": [NSString stringWithFormat:
+                (en ? @"Wrote %ld Adobe XMP sidecar file(s)" : @"已写入 %ld 个标准 XMP Sidecar 文件"), (long)written]}];
+        });
+        return;
+    }
 }
 
 
