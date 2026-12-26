@@ -4,7 +4,7 @@ window.KomaViewportZoom = {
   init(ctx) {
     const {
       state, lib, postNative, showToast, glass, hasMount,
-      serializeEdit, applySavedEditToUI, requestDevelop, requestGrading, flushSaveEdit,
+      serializeEdit, applySavedEditToUI, requestDevelop, requestGrading, flushSaveEdit, rememberEdit,
       drawHistogram, drawCurveCanvas, updateAllLenses,
       getGradeUI, getPhotoUI, getCompareKey,
     } = ctx;
@@ -58,7 +58,8 @@ window.KomaViewportZoom = {
       if (maskCanvasEl) maskCanvasEl.style.transform = tf;
       if (compareBox) compareBox.classList.toggle("is-zoomed", zoomed);
       if (zoomPill) {
-        const show = state.hasPhoto && !lib.gridMode && !state.catalogOpen && state.inspectorTab !== "photo";
+        const show = state.hasPhoto && !lib.gridMode && !lib.lightTableMode && !state.catalogOpen &&
+                     !state.diptychOpen && !state.burstCompareOpen && state.inspectorTab !== "photo";
         zoomPill.hidden = !show;
         zoomPill.classList.toggle("zoomed", zoomed);
         if (btnZoomFit) {
@@ -428,6 +429,7 @@ window.KomaViewportZoom = {
             const other = prev || state.variants.find((x) => x.id !== v.id);
             state.activeVariantId = v.id;
             applySavedEditToUI(v.edit || {});
+            rememberEdit?.(true);
             requestDevelop(true);
             flushSaveEdit();
             if (other) startVariantCompare(other);
@@ -436,6 +438,7 @@ window.KomaViewportZoom = {
           }
           state.activeVariantId = v.id;
           applySavedEditToUI(v.edit || {});
+          rememberEdit?.(true);
           requestDevelop(true);
           flushSaveEdit();
           renderVariantBar();
@@ -514,6 +517,7 @@ window.KomaViewportZoom = {
     });
 
     btnCompare?.addEventListener("click", () => {
+      if (state.inspectorTab === "photo") return;
       state.splitCompare = !state.splitCompare;
       if (!state.splitCompare && state.variantCompareId) {
         clearVariantCompareUI(true);
@@ -536,7 +540,10 @@ window.KomaViewportZoom = {
       state.splitPos = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / Math.max(rect.width, 1)));
       applySplitVisual();
     });
-    window.addEventListener("pointerup", () => { draggingSplit = false; });
+    const endSplitDrag = () => { draggingSplit = false; };
+    window.addEventListener("pointerup", endSplitDrag);
+    window.addEventListener("pointercancel", endSplitDrag);
+    window.addEventListener("blur", endSplitDrag);
 
     // -------------------------------------------------------------------------
     // Resizable Right Inspector Panel (Left Edge = Width, Bottom Edge = Height,

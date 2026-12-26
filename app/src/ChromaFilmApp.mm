@@ -237,10 +237,11 @@ struct RenderedFrameEntry {
     NSMutableDictionary<NSString*,NSString*>* _pendingWrites; // confined to _libQueue
     bool _batchActive; // main queue only
     std::atomic<bool> _batchCancelRequested;
+    std::atomic<bool> _sessionStopped;
 
-    // Track stopped async URL scheme tasks safely
+    // Track active in-flight async URL scheme tasks (eliminates pointer-reuse ABA & unbounded set growth)
     std::mutex _taskMutex;
-    std::set<uintptr_t> _stoppedTasks;
+    std::set<uintptr_t> _activeTasks;
 }
 @property (nonatomic, strong) dispatch_source_t editorListener;
 @property (nonatomic, strong) NSUUID* editorSession;
@@ -285,6 +286,7 @@ struct RenderedFrameEntry {
 - (void)loadPhotoById:(NSString*)photoId;
 - (void)loadPhotoById:(NSString*)photoId fallbackEdit:(NSDictionary*)fallbackEdit prefetchIds:(NSArray<NSString*>*)prefetchIds;
 - (NSDictionary*)runClosedLoopReferenceMatch:(const KomaReferenceMatch::ImageStats&)refStats srcStats:(const KomaReferenceMatch::ImageStats&)srcStats entry:(const DecodedPreviewEntry&)entry thumbDataUrl:(NSString*)thumbDataUrl forAgent:(BOOL)forAgent;
+- (NSDictionary*)runClosedLoopAutoGradeForEntry:(const DecodedPreviewEntry&)entry path:(NSString*)path intent:(NSString*)intent explicitRecipe:(NSString*)explicitRecipe resolveProfile:(NSDictionary* (^)(NSString* rid))resolveProfile;
 - (CGImageRef)renderPhotoImageForId:(NSString*)pid fullRes:(BOOL)fullRes bits16:(BOOL)bits16 outFormatMm:(float*)outFmt outRecipeId:(std::string*)outRid outFilmCode:(std::string*)outCode;
 @end
 
@@ -607,6 +609,8 @@ static ChromaFilmAppDelegate* activeController;
     if (urls.count > 0) {
         if (self.webView && _engine) {
             [self importURLsAndRefresh:urls openFirst:YES];
+        } else if (self.pendingOpenURLs.count > 0) {
+            self.pendingOpenURLs = [self.pendingOpenURLs arrayByAddingObjectsFromArray:urls];
         } else {
             self.pendingOpenURLs = urls;
         }
@@ -641,6 +645,7 @@ static ChromaFilmAppDelegate* activeController;
         [alert addButtonWithTitle:@"继续导出"];
         [alert addButtonWithTitle:@"停止并退出"];
         if ([alert runModal]!=NSAlertSecondButtonReturn) return NSTerminateCancel;
+        _batchCancelRequested.store(true);
     }
     [self.webView evaluateJavaScript:@"window.ChromaUI?.flushSaveEdit()" completionHandler:^(id value,NSError* error){
         dispatch_async(self->_libQueue, ^{
@@ -664,6 +669,7 @@ static ChromaFilmAppDelegate* activeController;
 }
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
+    _sessionStopped.store(true);
     [self setEditorControl:NO];
     _batchCancelRequested.store(true);
     dispatch_sync(_libQueue, ^{});
@@ -696,12 +702,16 @@ static ChromaFilmAppDelegate* activeController;
             else if ([qi.name isEqualToString:@"orig"]) preferOrig = [qi.value boolValue];
         }
         uintptr_t taskKey = reinterpret_cast<uintptr_t>((__bridge const void*)urlSchemeTask);
+        {
+            std::lock_guard<std::mutex> lk(_taskMutex);
+            _activeTasks.insert(taskKey);
+        }
         dispatch_async(_thumbQueue, ^{
             NSData* thumbData = [self.library thumbnailDataForPhotoId:pid preferOriginal:preferOrig];
             dispatch_async(dispatch_get_main_queue(), ^{
                 {
                     std::lock_guard<std::mutex> lk(_taskMutex);
-                    if (_stoppedTasks.erase(taskKey) > 0) return;
+                    if (_activeTasks.erase(taskKey) == 0) return;
                 }
                 if (!thumbData || thumbData.length == 0) {
                     [urlSchemeTask didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorFileDoesNotExist userInfo:nil]];
@@ -734,6 +744,10 @@ static ChromaFilmAppDelegate* activeController;
         }
         const BOOL wantGraded = [mode isEqualToString:@"graded"];
         uintptr_t taskKey = reinterpret_cast<uintptr_t>((__bridge const void*)urlSchemeTask);
+        {
+            std::lock_guard<std::mutex> lk(_taskMutex);
+            _activeTasks.insert(taskKey);
+        }
         dispatch_async(_libQueue, ^{
             NSDictionary* row = pid.length ? [self.library photoById:pid] : nil;
             NSString* pPath = row[@"path"];
@@ -768,7 +782,7 @@ static ChromaFilmAppDelegate* activeController;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     {
                         std::lock_guard<std::mutex> lk(_taskMutex);
-                        if (_stoppedTasks.erase(taskKey) > 0) return;
+                        if (_activeTasks.erase(taskKey) == 0) return;
                     }
                     if (!imgData.length) {
                         [urlSchemeTask didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorFileDoesNotExist userInfo:nil]];
@@ -812,8 +826,12 @@ static ChromaFilmAppDelegate* activeController;
             mime = @"application/json; charset=utf-8";
         } else {
             if (rel.length == 0) rel = @"index.html";
-            NSString* full = [self.webRoot stringByAppendingPathComponent:rel];
-            data = [NSData dataWithContentsOfFile:full];
+            NSString* base = self.webRoot.stringByStandardizingPath;
+            NSString* full = [base stringByAppendingPathComponent:rel].stringByStandardizingPath;
+            NSString* prefix = [base hasSuffix:@"/"] ? base : [base stringByAppendingString:@"/"];
+            if ([full hasPrefix:prefix]) {
+                data = [NSData dataWithContentsOfFile:full];
+            }
             if ([rel hasSuffix:@".html"]) mime = @"text/html; charset=utf-8";
             else if ([rel hasSuffix:@".css"]) mime = @"text/css; charset=utf-8";
             else if ([rel hasSuffix:@".js"]) mime = @"application/javascript; charset=utf-8";
@@ -840,7 +858,7 @@ static ChromaFilmAppDelegate* activeController;
 - (void)webView:(WKWebView*)webView stopURLSchemeTask:(id<WKURLSchemeTask>)urlSchemeTask {
     uintptr_t taskKey = reinterpret_cast<uintptr_t>((__bridge const void*)urlSchemeTask);
     std::lock_guard<std::mutex> lk(_taskMutex);
-    _stoppedTasks.insert(taskKey);
+    _activeTasks.erase(taskKey);
 }
 
 // ---------------------------------------------------------------------------

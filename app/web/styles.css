@@ -2502,6 +2502,9 @@ body.lib-open .filmstrip-wrap {
   content:"离线"; position:absolute; inset:0; display:grid; place-content:center;
   font-size:11px; color:white; background:rgba(12,14,18,.65);
 }
+html[lang="en"] .filmstrip-item.offline::after {
+  content:"Offline";
+}
 
 /* Input to the manual grading layer, reachable from all three inspector tabs. */
 #sw-film {
@@ -2890,6 +2893,9 @@ body.light-table-mode .inspector-card {
 .light-table-view[data-theme="1"] {
   background: radial-gradient(circle at 50% 45%, #faf1e2 0%, #efe2cc 100%);
   color: #2c241b;
+}
+body.lib-open .light-table-view {
+  left: 262px;
 }
 .light-table-view[data-theme="2"] {
   background: radial-gradient(circle at 50% 45%, #18181b 0%, #0e0e10 100%);
@@ -3280,4 +3286,45 @@ body.light-table-mode .inspector-card {
 .mini-action-btn:disabled {
   opacity: 0.55;
   pointer-events: none;
+}
+
+/* Modal header & auxiliary controls (Burst Compare / Album Creator / Variant Bar) */
+.diptych-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.diptych-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+.diptych-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+.diptych-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lib-album-creator {
+  margin: 4px 0 6px;
+}
+.variant-add-btn,
+.variant-export-all-btn {
+  flex-shrink: 0;
+}
+.glass-btn:focus-visible,
+.mini-pill:focus-visible,
+.mini-action-btn:focus-visible,
+.glass-switch:focus-visible,
+.lib-exif-select:focus-visible {
+  outline: 1.5px solid var(--accent-active, #e28670);
+  outline-offset: 2px;
 }

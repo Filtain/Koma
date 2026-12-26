@@ -19,9 +19,10 @@ static NSString* export_stem(NSString* name) {
 }
 
 static NSString* export_name(NSString* source, NSDictionary* edit, NSString* ext) {
-    NSString* rid=edit[@"recipeId"];
-    if (![rid isKindOfClass:NSString.class] || !rid.length || [rid containsString:@"/"]) rid=@"koma";
-    return [NSString stringWithFormat:@"%@_%@.%@",source.lastPathComponent.stringByDeletingPathExtension,rid,ext];
+    NSString* rid = [edit[@"filmDisabled"] boolValue] ? @"original" : edit[@"recipeId"];
+    if (![rid isKindOfClass:NSString.class] || !rid.length || [rid containsString:@"/"] || [rid containsString:@":"]) rid=@"koma";
+    NSString* stem = [source.lastPathComponent.stringByDeletingPathExtension stringByReplacingOccurrencesOfString:@":" withString:@"_"];
+    return [NSString stringWithFormat:@"%@_%@.%@", stem, rid, ext];
 }
 
 // Capture the selected directory before rendering. Do not follow a new volume

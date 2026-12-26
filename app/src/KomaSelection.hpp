@@ -103,7 +103,17 @@ static Plane sky(CGImageRef image,int w,int h,NSString* root,NSString** reason) 
     if (!array||data.empty())return {};
     float avg[]={.485,.456,.406},sd[]={.229,.224,.225};
     float* dst=(float*)array.dataPointer;
-    for(int c=0;c<3;c++)for(int i=0;i<N*N;i++)dst[c*N*N+i]=(data[i*4+c]/255.f-avg[c])/sd[c];
+    if (array.strides.count == 4) {
+        const NSInteger sC = [array.strides[1] integerValue];
+        const NSInteger sY = [array.strides[2] integerValue];
+        const NSInteger sX = [array.strides[3] integerValue];
+        for (int c = 0; c < 3; ++c)
+            for (int y = 0; y < N; ++y)
+                for (int x = 0; x < N; ++x)
+                    dst[c * sC + y * sY + x * sX] = (data[(y * N + x) * 4 + c] / 255.f - avg[c]) / sd[c];
+    } else {
+        for(int c=0;c<3;c++)for(int i=0;i<N*N;i++)dst[c*N*N+i]=(data[i*4+c]/255.f-avg[c])/sd[c];
+    }
     auto input=[[MLDictionaryFeatureProvider alloc] initWithDictionary:@{@"image":array} error:&error];
     id<MLFeatureProvider> result=input?[model predictionFromFeatures:input error:&error]:nil;
     MLMultiArray* scores=[result featureValueForName:@"score"].multiArrayValue;
@@ -111,7 +121,35 @@ static Plane sky(CGImageRef image,int w,int h,NSString* root,NSString** reason) 
         *reason=@"天空识别失败，请重试。";return {};
     }
     Plane map(N*N);
-    for(int i=0;i<N*N;i++)map[i]=[scores[i] floatValue];
+    // Verify full C-order contiguity across ALL dimensions (ANE may pad row strides to 64B).
+    BOOL contiguous = (scores.shape.count > 0 && scores.shape.count == scores.strides.count);
+    NSInteger expectedStride = 1;
+    for (NSInteger d = (NSInteger)scores.shape.count - 1; contiguous && d >= 0; --d) {
+        NSInteger dim = [scores.shape[d] integerValue];
+        NSInteger st = [scores.strides[d] integerValue];
+        if (dim > 1 && st != expectedStride) contiguous = NO;
+        expectedStride *= std::max<NSInteger>(dim, 1);
+    }
+    const BOOL rowStrided2D = !contiguous && scores.shape.count >= 2 &&
+        scores.shape.count == scores.strides.count &&
+        [scores.shape[scores.shape.count - 2] integerValue] == N &&
+        [scores.shape[scores.shape.count - 1] integerValue] == N &&
+        [scores.strides.lastObject integerValue] == 1;
+    if (contiguous && scores.dataType == MLMultiArrayDataTypeFloat32) {
+        const float* ptr = static_cast<const float*>(scores.dataPointer);
+        std::memcpy(map.data(), ptr, size_t(N * N) * sizeof(float));
+    } else if (rowStrided2D && scores.dataType == MLMultiArrayDataTypeFloat32) {
+        const float* ptr = static_cast<const float*>(scores.dataPointer);
+        const NSInteger rowStride = [scores.strides[scores.strides.count - 2] integerValue];
+        for (int y = 0; y < N; ++y) {
+            std::memcpy(map.data() + size_t(y) * N, ptr + size_t(y) * rowStride, size_t(N) * sizeof(float));
+        }
+    } else if (contiguous && scores.dataType == MLMultiArrayDataTypeDouble) {
+        const double* ptr = static_cast<const double*>(scores.dataPointer);
+        for (int i = 0; i < N * N; ++i) map[i] = static_cast<float>(ptr[i]);
+    } else {
+        for (int i = 0; i < N * N; ++i) map[i] = [scores[i] floatValue];
+    }
     float hi=*std::max_element(map.begin(),map.end());
     // Avoid per-image stretching on weak predictions in photos without sky.
     if (hi<.40f)return {};

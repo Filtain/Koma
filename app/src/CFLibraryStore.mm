@@ -345,6 +345,8 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             static dispatch_once_t once;
             dispatch_once(&once, ^{
                 fmt = [NSDateFormatter new];
+                fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+                fmt.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
                 fmt.dateFormat = @"yyyy:MM:dd HH:mm:ss";
             });
             *outDate = [fmt stringFromDate:mod] ?: @"";
@@ -669,8 +671,16 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         d[@"iso"] = @(sqlite3_column_int(st, 20));
         d[@"shutter"] = cf_col_text(st, 21);
     }
+    NSString* editStr = cf_col_text(st, 16);
+    if (editStr.length > 0) {
+        NSRange r = [editStr rangeOfString:@"\"formatMm\":"];
+        if (r.location != NSNotFound) {
+            double mm = [[editStr substringFromIndex:NSMaxRange(r)] doubleValue];
+            if (mm >= 15.0 && mm <= 130.0) d[@"formatMm"] = @(mm);
+        }
+    }
     if (includeEdit) {
-        d[@"editJson"] = cf_col_text(st, 16);
+        d[@"editJson"] = editStr;
     }
     return d;
 }

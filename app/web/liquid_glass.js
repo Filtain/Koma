@@ -209,8 +209,10 @@ class LiquidGlassRenderer {
     }
     if (window.MutationObserver) {
       const mo = new MutationObserver(() => this.wake());
+      // Observe only top-level class/style attribute changes on glass hosts (never subtree/characterData)
+      // so numeric slider ticks & histogram updates do not wake a 12-frame WebGL2 loop every frame.
       document.querySelectorAll('[data-glass-gl="true"]').forEach((el) => {
-        mo.observe(el, { attributes: true, attributeFilter: ["class", "style"], childList: true, subtree: true, characterData: true });
+        mo.observe(el, { attributes: true, attributeFilter: ["class", "style"] });
       });
     }
   }
@@ -228,10 +230,27 @@ class LiquidGlassRenderer {
       this.wake();
       return;
     }
+    // Throttle & downscale backdrop texture to 256px (reduces per-slider GPU upload ~150x vs 3200px HD)
+    const now = performance.now();
+    if (this._lastBgTs && (now - this._lastBgTs) < 220) {
+      return;
+    }
+    this._lastBgTs = now;
+    if (!this._bgCanvas) {
+      this._bgCanvas = document.createElement("canvas");
+      this._bgCanvas.width = 256;
+      this._bgCanvas.height = 256;
+      this._bgCtx = this._bgCanvas.getContext("2d");
+    }
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.bgTex);
     try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgEl);
+      if (this._bgCtx) {
+        this._bgCtx.drawImage(imgEl, 0, 0, 256, 256);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this._bgCanvas);
+      } else {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgEl);
+      }
       this.hasBg = true;
     } catch (_) {
       this.hasBg = false;

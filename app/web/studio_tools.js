@@ -5,7 +5,7 @@ window.KomaStudioTools = {
     const {
       state, lib, glass,
       postNative, showToast, textHTML, thumbUrl, positionLens,
-      requestDevelop, gradeUI, resetZoom, setGridMode,
+      requestDevelop, flushSaveEdit, gradeUI, resetZoom, setGridMode,
       syncSoftProofUI, renderVariantBar, scheduleMetalCanvasSync, selectPhotoById,
     } = ctx;
 
@@ -37,7 +37,7 @@ window.KomaStudioTools = {
     slRawTemp?.addEventListener("input", () => {
       state.rawTemp = Math.round(Number(slRawTemp.value));
       if (valRawTemp) valRawTemp.textContent = `${state.rawTemp} K`;
-      requestDevelop(true);
+      requestDevelop(false);
     });
     slRawTemp?.addEventListener("dblclick", () => {
       state.rawTemp = 0;
@@ -47,7 +47,7 @@ window.KomaStudioTools = {
     slRawTint?.addEventListener("input", () => {
       state.rawTint = Math.round(Number(slRawTint.value));
       if (valRawTint) valRawTint.textContent = state.rawTint > 0 ? `+${state.rawTint}` : String(state.rawTint);
-      requestDevelop(true);
+      requestDevelop(false);
     });
     slRawTint?.addEventListener("dblclick", () => {
       state.rawTint = 0;
@@ -91,7 +91,7 @@ window.KomaStudioTools = {
 
     function photoFormatMm(p) {
       if (p.id === state.photoId) return state.formatMm || 36;
-      return 36;
+      return (typeof p.formatMm === "number" && p.formatMm >= 15) ? p.formatMm : 36;
     }
 
     function renderLightTable(resetPositions = false) {
@@ -212,11 +212,25 @@ window.KomaStudioTools = {
       );
     });
     ltScaleInput?.addEventListener("input", () => {
-      lib.ltScale = Number(ltScaleInput.value) || 1.0;
-      renderLightTable(true);
+      const prevScale = lib.ltScale || 1.0;
+      const nextScale = Number(ltScaleInput.value) || 1.0;
+      const ratio = nextScale / Math.max(0.1, prevScale);
+      lib.ltScale = nextScale;
+      // Proportionally rescale user-dragged tile positions instead of wiping manual layout
+      if (lib.ltPositions && Object.keys(lib.ltPositions).length) {
+        for (const id of Object.keys(lib.ltPositions)) {
+          const p = lib.ltPositions[id];
+          if (p) {
+            p.x = Math.max(8, Math.round(p.x * ratio));
+            p.y = Math.max(8, Math.round(p.y * ratio));
+          }
+        }
+      }
+      renderLightTable(false);
     });
     document.getElementById("btn-lt-auto")?.addEventListener("click", () => renderLightTable(true));
     document.getElementById("btn-lt-export")?.addEventListener("click", () => {
+      flushSaveEdit?.();
       const online = lib.photos.filter((p) => p.exists !== false);
       const chosen = lib.selectedIds.size >= 2
         ? online.filter((p) => lib.selectedIds.has(p.id))
@@ -251,6 +265,7 @@ window.KomaStudioTools = {
     }
 
     function openDiptychModal(explicitIds = null) {
+      flushSaveEdit?.();
       const online = lib.photos.filter((p) => p.exists !== false);
       if (online.length < 2) return showToast("制作半格双联至少需要图库中有 2 张在线照片");
       if (dipLeftSel && dipRightSel) {

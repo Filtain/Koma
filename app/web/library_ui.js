@@ -93,7 +93,7 @@ window.KomaLibraryUI = {
       lib.filter.search = "";
       lib.filter.format = "all";
       lib.filter.minRating = 0;
-      lib.filter.colorTag = 0;
+      lib.filter.colorTag = -1;
       lib.filter.camera = "";
       lib.filter.lens = "";
       lib.filter.minIso = 0;
@@ -115,7 +115,7 @@ window.KomaLibraryUI = {
         b.classList.toggle("active", b.dataset.rating === "0");
       });
       document.querySelectorAll("#lib-filter-colors .color-dot-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.color === "0");
+        b.classList.toggle("active", b.dataset.color === "-1");
       });
       syncClearFiltersBtn();
       if (triggerQuery) queryLibNow();
@@ -341,7 +341,7 @@ window.KomaLibraryUI = {
         item.dataset.photoId = p.id;
         item.title = p.exists === false ? "重新定位 · " + p.filename : p.filename;
         item.classList.toggle("offline", p.exists === false);
-        item.innerHTML = `<img loading="lazy" data-thumb-id="${p.id}" src="${thumbUrl(p.id)}" alt="" />` +
+        item.innerHTML = `<img loading="lazy" data-thumb-id="${textHTML(p.id)}" src="${thumbUrl(p.id)}" alt="" />` +
                          (p.edited ? `<span class="filmstrip-dot"></span>` : "");
         item.addEventListener("click", () => {
           if (p.exists !== false && p.id === state.photoId && !state.loadingPhotoId) return;
@@ -350,6 +350,17 @@ window.KomaLibraryUI = {
         frag.appendChild(item);
       });
       wrap.appendChild(frag);
+    }
+
+    function syncGridSelectionUI() {
+      const selN = lib.selectedIds.size;
+      const infoEl = document.getElementById("grid-sel-info");
+      if (infoEl) {
+        infoEl.textContent = selN > 0 ? `${lib.photos.length} 张照片 · 已选 ${selN} 张` : `${lib.photos.length} 张照片`;
+      }
+      document.querySelectorAll("#lib-grid-container .lib-grid-card").forEach((card) => {
+        card.classList.toggle("selected", lib.selectedIds.has(card.dataset.photoId));
+      });
     }
 
     function renderLibraryGrid() {
@@ -376,6 +387,7 @@ window.KomaLibraryUI = {
         return;
       }
 
+      const frag = document.createDocumentFragment();
       lib.photos.forEach((p, idx) => {
         const card = document.createElement("div");
         card.dataset.photoId = p.id;
@@ -386,7 +398,7 @@ window.KomaLibraryUI = {
         const fav = p.favorite ? "♥" : "";
         card.innerHTML = `
           <div class="lib-thumb-box">
-            <img class="lib-thumb-img" loading="lazy" data-thumb-id="${p.id}" src="${thumbUrl(p.id)}" alt="" />
+            <img class="lib-thumb-img" loading="lazy" data-thumb-id="${textHTML(p.id)}" src="${thumbUrl(p.id)}" alt="" />
             <div class="lib-card-badges">
               ${p.isRaw ? `<span class="lib-pill-raw">RAW</span>` : `<span></span>`}
               ${p.edited ? `<span class="lib-edited-dot" title="已调色"></span>` : ""}
@@ -420,14 +432,15 @@ window.KomaLibraryUI = {
             lib.selectedIds = new Set([p.id]);
           }
           lib.lastClickedIdx = idx;
-          renderLibraryGrid();
+          syncGridSelectionUI();
         });
         card.addEventListener("dblclick", () => {
           setGridMode(false);
           selectPhotoById(p.id);
         });
-        container.appendChild(card);
+        frag.appendChild(card);
       });
+      container.appendChild(frag);
     }
 
     function getTargetPhotoIds() {
@@ -482,7 +495,7 @@ window.KomaLibraryUI = {
     document.getElementById("btn-grid-select-all")?.addEventListener("click", () => {
       if (lib.selectedIds.size === lib.photos.length) lib.selectedIds.clear();
       else lib.photos.forEach((p) => lib.selectedIds.add(p.id));
-      renderLibraryGrid();
+      syncGridSelectionUI();
     });
 
     document.getElementById("btn-grid-add-album")?.addEventListener("click", () => {

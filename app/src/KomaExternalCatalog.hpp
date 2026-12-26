@@ -1,6 +1,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #import <sqlite3.h>
+#include <mutex>
 #include <set>
 #include <string>
 
@@ -151,7 +152,19 @@ static inline NSString* resolve_migrated_path(
 
     // 2. Mounted external /Volumes/<Drive> tail match (e.g. drive renamed from /Volumes/OldSSD/... -> /Volumes/T7 Shield/...)
     if (filename.length && (rootLeaf.length || normRel.length)) {
-        NSArray<NSString*>* vols = [fm contentsOfDirectoryAtPath:@"/Volumes" error:nil];
+        NSArray<NSString*>* vols = nil;
+        {
+            static std::mutex volMu;
+            static NSArray<NSString*>* cachedVols = nil;
+            static NSTimeInterval cachedVolTs = 0.0;
+            std::lock_guard<std::mutex> lk(volMu);
+            const NSTimeInterval now = NSDate.date.timeIntervalSinceReferenceDate;
+            if (!cachedVols || (now - cachedVolTs) > 5.0) {
+                cachedVols = [[fm contentsOfDirectoryAtPath:@"/Volumes" error:nil] copy] ?: @[];
+                cachedVolTs = now;
+            }
+            vols = cachedVols;
+        }
         // Extract tail after /Volumes/<OldVol>/ if primaryPath pointed to another volume
         NSString* volTail = nil;
         if ([normRoot hasPrefix:@"/Volumes/"]) {
@@ -449,8 +462,10 @@ static NSDictionary* inspect_readonly(NSString* inputPath, NSSet<NSString*>* sup
             [fm copyItemAtPath:walSrc toPath:[copyPath stringByAppendingString:@"-wal"] error:nil];
         }
 
+        // Open private temporary copy with READWRITE + query_only=ON so SQLite can build the
+        // temporary -shm WAL index when inspecting WAL-mode LR/C1 catalogs without touching the original.
         sqlite3* db = nullptr;
-        if (sqlite3_open_v2(copyPath.fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+        if (sqlite3_open_v2(copyPath.fileSystemRepresentation, &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
             if (db) sqlite3_close(db);
             return @{@"ok": @NO, @"error": @"该文件不是有效的 SQLite 目录数据库"};
         }

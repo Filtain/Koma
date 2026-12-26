@@ -97,7 +97,10 @@ window.KomaFilmCatalog = {
     }
 
     dock.querySelectorAll(".film-card-btn[data-recipe]").forEach((btn) => {
-      btn.addEventListener("click", () => selectRecipeById(btn.dataset.recipe, true));
+      btn.addEventListener("click", () => {
+        if (state.filmDisabled) return showToast("打开「胶片模拟」后可选择胶卷");
+        selectRecipeById(btn.dataset.recipe, true);
+      });
     });
 
     function normalizeCatalogEntry(r) {
@@ -201,9 +204,13 @@ window.KomaFilmCatalog = {
         const accent = r.accent || "#e28670";
         const swBg = r.swatch_gradient || `linear-gradient(135deg, ${accent}, #23262f)`;
         card.style.setProperty("--card-accent", accent);
-        const isoLabel = r.iso ? `ISO ${r.iso}` : "";
-        const procLabel = r.process || "C-41";
-        const displayName = isEn ? (r.name_en || r.code || r.name_zh) : (r.name_zh || r.name_en);
+        const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        const isoLabel = r.iso ? `ISO ${esc(r.iso)}` : "";
+        const procLabel = esc(r.process || "C-41");
+        const displayName = esc(isEn ? (r.name_en || r.code || r.name_zh) : (r.name_zh || r.name_en));
+        const subText = esc(r.code || r.name_en) + (!isEn && r.mood ? ` · ${esc(r.mood)}` : "");
+        const taglineText = esc(isEn ? (r.tagline_en || r.tagline || "") : (r.tagline || ""));
+        const brandText = r.brand ? esc(r.brand) : "";
         const flagshipTag = CURATED_FILM_IDS.has(r.id) ? `<span class="vault-flagship-badge">${isEn ? "Flagship" : "招牌"}</span>` : "";
         card.innerHTML = `
           <div class="vault-card-top">
@@ -213,15 +220,15 @@ window.KomaFilmCatalog = {
                 <span class="vault-name">${displayName}</span>
                 ${flagshipTag}
               </div>
-              <span class="vault-sub">${r.code || r.name_en}${!isEn && r.mood ? ` · ${r.mood}` : ""}</span>
+              <span class="vault-sub">${subText}</span>
             </div>
           </div>
-          <div class="vault-tagline">${isEn ? (r.tagline_en || r.tagline || "") : (r.tagline || "")}</div>
+          <div class="vault-tagline">${taglineText}</div>
           <div class="vault-meta-row">
             <div class="vault-tags">
               ${isoLabel ? `<span class="vault-pill">${isoLabel}</span>` : ""}
               <span class="vault-pill">${procLabel}</span>
-              ${r.brand ? `<span class="vault-pill">${r.brand}</span>` : ""}
+              ${brandText ? `<span class="vault-pill">${brandText}</span>` : ""}
             </div>
             <span class="vault-active-check">${isEn ? "Active ✓" : "当前使用 ✓"}</span>
           </div>

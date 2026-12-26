@@ -353,7 +353,7 @@
     if (aRect.width <= 0) return;
     const pad = parseFloat(getComputedStyle(container).paddingLeft) || 3;
     lens.style.width = `${aRect.width}px`;
-    lens.style.transform = `translateX(${aRect.left - cRect.left - pad}px)`;
+    lens.style.transform = `translateX(${aRect.left - cRect.left + (container.scrollLeft || 0) - pad}px)`;
     glass.wake();
   }
 
@@ -467,7 +467,8 @@
   }
   function historyStep(step) {
     if (typingText()) return document.execCommand(step < 0 ? "undo" : "redo");
-    if (!state.hasPhoto || state.loadingPhotoId || state.catalogOpen || lib.gridMode) return;
+    if (!state.hasPhoto || state.loadingPhotoId || state.catalogOpen || lib.gridMode ||
+        lib.lightTableMode || state.burstCompareOpen || state.diptychOpen) return;
     const next = editIndex + step;
     if (next < 0 || next >= edits.length) return;
     finishCurrentEdit();
@@ -605,8 +606,34 @@
     if (!state.hasPhoto || state.loadingPhotoId || !lookEdit) return;
     if (lookEdit.recipeId) {
       state.filmDisabled = !!lookEdit.filmDisabled;
-      applyFilmSelection(state, lookEdit.recipeId, stockVariant(lookEdit.recipeId));
+      applyFilmSelection(state, lookEdit.recipeId, lookEdit.stockCalibration || stockVariant(lookEdit.recipeId));
       selectRecipeById(lookEdit.recipeId, false);
+    }
+    if (typeof lookEdit.outputMode === "number") {
+      state.outputMode = lookEdit.outputMode;
+    }
+    if (typeof lookEdit.scannerHead === "string") {
+      state.scannerHead = lookEdit.scannerHead;
+    }
+    if (typeof lookEdit.formatMm === "number" && lookEdit.formatMm > 0) {
+      state.formatMm = lookEdit.formatMm;
+      document.getElementById("val-format").textContent = `${state.formatMm} mm`;
+      document.querySelectorAll("#tabs-format .glass-tab-item").forEach((b) =>
+        b.classList.toggle("active", b.dataset.val === String(state.formatMm))
+      );
+    }
+    if (typeof lookEdit.pushStops === "number") {
+      state.pushStops = lookEdit.pushStops;
+      const pn = Math.round(state.pushStops);
+      document.getElementById("val-push").textContent = pn === 0 ? "标准 0" : (pn > 0 ? `迫冲 +${pn}` : `降冲 ${pn}`);
+      document.querySelectorAll("#tabs-push .glass-tab-item").forEach((b) =>
+        b.classList.toggle("active", b.dataset.val === String(pn))
+      );
+    }
+    if (typeof lookEdit.printExposureEv === "number") {
+      state.printExposureEv = lookEdit.printExposureEv;
+      slPrint.value = String(state.printExposureEv);
+      document.getElementById("val-print-ev").textContent = `${state.printExposureEv >= 0 ? "+" : ""}${state.printExposureEv.toFixed(2)} EV`;
     }
     if (typeof lookEdit.userExposureEv === "number") {
       state.userExposureEv = lookEdit.userExposureEv;
@@ -638,16 +665,15 @@
     if (lookEdit.dateBack !== undefined) {
       state.dateBack = !!lookEdit.dateBack;
       if (lookEdit.dateStyle !== undefined) state.dateStyle = Number(lookEdit.dateStyle) || 0;
-      const swd = document.getElementById("sw-date-back");
-      if (swd) { swd.classList.toggle("on", state.dateBack); swd.setAttribute("aria-checked", String(state.dateBack)); }
-      document.getElementById("date-back-options")?.classList.toggle("visible", state.dateBack);
     }
     syncFilmSource();
     syncOutputUI();
     syncOpticsSlidersUI();
+    syncFramingUI();
     syncMountUI();
     gradeUI.sync();
     updateMatTypography();
+    requestAnimationFrame(updateAllLenses);
     requestDevelop(true);
     if (label) showToast(`已应用「${label}」 · ⌘Z 撤销`);
   }
@@ -1332,7 +1358,7 @@
 
   viewportZoom = window.KomaViewportZoom.init({
     state, lib, postNative, showToast, glass, hasMount,
-    serializeEdit, applySavedEditToUI, requestDevelop, requestGrading, flushSaveEdit,
+    serializeEdit, applySavedEditToUI, requestDevelop, requestGrading, flushSaveEdit, rememberEdit,
     drawHistogram, drawCurveCanvas, updateAllLenses,
     getGradeUI: () => gradeUI,
     getPhotoUI: () => photoUI,
@@ -1370,34 +1396,35 @@
       closeCatalog();
       return;
     }
-    if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT")) return;
+    if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT" || document.activeElement.tagName === "TEXTAREA")) return;
+    if (state.burstCompareOpen || state.diptychOpen) return;
     if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       if (state.catalogOpen) closeCatalog();
       else openCatalog();
       return;
     }
-    if (state.catalogOpen || state.burstCompareOpen || state.diptychOpen) return;
+    if (state.catalogOpen) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !typingText()) {
       if (e.key === "=" || e.key === "+") { e.preventDefault(); setZoomAt(state.zoom * 1.35); return; }
       if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoomAt(state.zoom / 1.35); return; }
       if (e.key === "0") { e.preventDefault(); resetZoom(); return; }
       if (e.key === "1") { e.preventDefault(); setZoomAt(actualPixelZoom()); return; }
     }
-    if ((e.key === "z" || e.key === "Z") && !e.metaKey && !e.ctrlKey && !e.altKey && state.hasPhoto && !lib.gridMode && state.inspectorTab !== "photo") {
+    if ((e.key === "z" || e.key === "Z") && !e.metaKey && !e.ctrlKey && !e.altKey && state.hasPhoto && !lib.gridMode && !lib.lightTableMode && state.inspectorTab !== "photo") {
       e.preventDefault();
       toggleFitOrActual(0.5, 0.5);
       return;
     }
     if (e.code === "Space" && e.target===filmSwitch)return;
-    if (e.code === "Space" && state.hasPhoto && !state.spaceHeld && !lib.gridMode) {
+    if (e.code === "Space" && state.hasPhoto && !state.spaceHeld && !lib.gridMode && !lib.lightTableMode && state.inspectorTab !== "photo") {
       e.preventDefault();
       state.spaceHeld = true;
       applySplitVisual();
-    } else if (e.key === "ArrowRight" && !e.metaKey) {
+    } else if (e.key === "ArrowRight" && !e.metaKey && !lib.gridMode && !lib.lightTableMode) {
       e.preventDefault();
       stepPhoto(1);
-    } else if (e.key === "ArrowLeft" && !e.metaKey) {
+    } else if (e.key === "ArrowLeft" && !e.metaKey && !lib.gridMode && !lib.lightTableMode) {
       e.preventDefault();
       stepPhoto(-1);
     } else if ((e.key === "l" || e.key === "L") && !e.metaKey) {
@@ -1454,25 +1481,36 @@
     state.rawTemp = 0;
     state.rawTint = 0;
     state.rawHighlightMode = 0;
-    syncRawEntryUI();
-    gradeUI.sync();
-    syncOutputUI();
+    state.outputMode = 0;
+    state.scannerHead = "stock";
+    state.formatMm = 36;
+    state.enableGrain = true;
+    state.dateBack = false;
     state.userExposureEv = 0;
     state.userWarmth = 0;
     state.printExposureEv = 0;
     state.pushStops = 0;
     state.grainAmount = 1.0;
     state.halationAmount = 1.0;
+    syncRawEntryUI();
+    gradeUI.sync();
+    syncOutputUI();
     syncOpticsSlidersUI();
+    syncFramingUI();
+    const swg = document.getElementById("sw-grain");
+    if (swg) { swg.classList.add("on"); swg.setAttribute("aria-checked", "true"); }
     slExp.value = "0";
     slWarm.value = "0";
     slPrint.value = "0";
     document.getElementById("val-exposure").textContent = "+0.00 EV";
     document.getElementById("val-warmth").textContent = "0.00";
     document.getElementById("val-print-ev").textContent = "+0.00 EV";
+    document.getElementById("val-format").textContent = "36 mm";
+    document.querySelectorAll("#tabs-format .glass-tab-item").forEach((b) => b.classList.toggle("active", b.dataset.val === "36"));
     const pushTabs = document.getElementById("tabs-push");
     pushTabs.querySelectorAll(".glass-tab-item").forEach((b) => b.classList.toggle("active", b.dataset.val === "0"));
     document.getElementById("val-push").textContent = "标准 0";
+    updateMatTypography();
     updateAllLenses();
     requestDevelop(true);
     showToast("已复位暗房参数");
@@ -1508,7 +1546,7 @@
     getActiveGesture: () => activeGesture,
     typingText, serializeEdit, defaultGrading, newMount,
     applyFilmSelection, supportsPortraScan, setGridMode, selectPhotoById,
-    applySplitVisual, historyStep, flushSaveEdit, finishCurrentEdit,
+    applySplitVisual, historyStep, flushSaveEdit, finishCurrentEdit, rememberEdit,
     applySavedEditToUI, requestDevelop, renderVariantBar,
     startVariantCompare, clearVariantCompareUI,
   });
@@ -1630,6 +1668,10 @@
       if (!info || info.photoId !== state.photoId) return;
       state.hdPreviewPending = false;
       state.hdPreviewReady = true;
+      if (info.originalVersion && !state.variantCompareId) {
+        compareKey = info.originalVersion;
+        origImg.src = `chromafilm://app/__original?v=${info.originalVersion}`;
+      }
       if (zoomHdBadge) zoomHdBadge.hidden = !(state.zoom > 1.001);
       requestDevelop(true);
     },
@@ -1650,6 +1692,7 @@
         state.activeVariantId = fallback ? fallback.id : "";
         if (fallback) {
           applySavedEditToUI(fallback.edit || {});
+          rememberEdit(true);
           requestDevelop(true);
           flushSaveEdit();
         }
@@ -1934,14 +1977,19 @@
   var studioTools = window.KomaStudioTools.init({
     state, lib, glass,
     postNative, showToast, textHTML, thumbUrl, positionLens,
-    requestDevelop, gradeUI, resetZoom, setGridMode,
+    requestDevelop, flushSaveEdit, gradeUI, resetZoom, setGridMode,
     syncSoftProofUI, renderVariantBar, scheduleMetalCanvasSync, selectPhotoById,
   });
   var compareGrid = window.KomaCompareGrid.init({
     state, lib, postNative, showToast, textHTML,
-    setGridMode, selectPhotoById, syncSoftProofUI, scheduleMetalCanvasSync,
+    setGridMode, selectPhotoById, syncSoftProofUI, scheduleMetalCanvasSync, syncActiveMetaUI,
     onLibraryMutated: () => { renderLibraryGrid(); renderFilmstrip(); },
   });
+  for (const swId of ["sw-grain", "sw-date-back"]) {
+    document.getElementById(swId)?.addEventListener("keydown", (e) => {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.currentTarget.click(); }
+    });
+  }
   window.ChromaUI.compareGrid = compareGrid;
   window.ChromaUI.clearAllFilters = clearAllFilters;
   window.ChromaUI.setInspectorSize = setInspectorSize;

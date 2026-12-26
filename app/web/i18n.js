@@ -479,6 +479,68 @@
     "不透明度 %": "Opacity %",
     "返回成片 · Return": "Done · Return",
     "正在批量导出…": "Batch exporting…",
+
+    // Additional UI / Darkroom / Grading / Curated Look / Mount translations
+    "RA-4 光面": "RA-4 Glossy",
+    "RA-4 绒面": "RA-4 Pearl",
+    "Baryta 哑光": "Baryta Matte",
+    "2383 拷贝": "2383 Print",
+    "正片透射": "Slide Trans.",
+    "升级至 v8": "Upgrade to v8",
+    "JPG 优化 · 开": "JPG Opt · On",
+    "JPG 优化 · 关": "JPG Opt · Off",
+    "柔和过渡": "Soft Roll-Off",
+    "取色色卡": "Color Swatch",
+    "机身": "Camera",
+    "混色器": "Color Mixer",
+    "明度": "Luminance",
+    "强度": "Strength",
+    "柔光半径": "Mist Radius",
+    "直闪氛围": "Direct Flash",
+    "RAW · 18% 灰卡": "RAW · 18% Gray Card",
+    "清空全部筛选": "Clear All Filters",
+    "按机身筛选": "Filter by Camera",
+    "按镜头筛选": "Filter by Lens",
+    "按 ISO 筛选": "Filter by ISO",
+    "全部机身": "All Cameras",
+    "全部镜头": "All Lenses",
+    "全部 ISO": "All ISO",
+    "多图同步对比 · 2-Up / 4-Up 选片台": "Multi-Photo Synced Compare · 2-Up / 4-Up",
+    "滚轮/双击同步缩放至 400% · 拖拽同步平移核对对焦与锐度 · 一键星标收藏": "Scroll/double-click to sync-zoom to 400% · Drag to pan & check focus · Rate & favorite",
+    "切换原片核焦或已调成片对比": "Toggle Focus Check (Original) or Graded view",
+    "标记全部最佳": "Mark All Best",
+    "关闭": "Close",
+    "千禧直闪": "Y2K Flash",
+    "冷感直闪": "Cool Flash",
+    "日系空气": "Airy Fuji",
+    "暖金怀旧": "Golden Nostalgia",
+    "霓虹夜街": "Neon Night",
+    "通透晴空": "Crisp Daylight",
+    "复古宝丽来": "Instant Polaroid",
+    "银盐街拍": "Silver Street",
+    "电影青橙": "Teal & Orange",
+    "低饱和杂志": "Editorial Muted",
+    "柔光人像": "Soft Portrait",
+    "日光暖调": "Warm Daylight",
+    "冷影暖光": "Cool Shadows / Warm Highlights",
+    "褪色低反差": "Faded Low Contrast",
+    "黑白纪实": "B&W Documentary",
+    "直闪 · 黑柔": "Flash · Mist",
+    "蓝灰 · 粉肤": "Cool Slate · Rosy",
+    "清透 · 轻雾": "Airy · Soft Mist",
+    "颗粒强度": "Grain Strength",
+    "光学光晕": "Optical Halation",
+    "点击切换 100% / 适应": "Click to toggle 100% / Fit",
+    "拖动调整右侧面板宽度（双击复位）": "Drag to resize inspector width (double-click to reset)",
+    "拖动调整右侧面板高度（双击复位）": "Drag to resize inspector height (double-click to reset)",
+    "拖动同时调整右侧面板宽高（双击复位）": "Drag to resize inspector width & height (double-click to reset)",
+    "已复位右侧面板默认尺寸": "Reset inspector panel size",
+    "请等待当前导出任务完成": "Please wait for the current export to finish",
+    "显影导出中…": "Developing & Exporting…",
+    "恢复胶片模拟和暗房设置": "Restore film emulation and darkroom settings",
+    "关闭胶片模拟，直接在原片上调色": "Bypass film emulation and grade the original directly",
+    "按住查看调色前的原片": "Hold to view ungraded original",
+    "按住查看仅胶片效果": "Hold to view film-only render",
   };
 
   const PATTERNS = [
@@ -554,9 +616,11 @@
       const cur = node.nodeValue || "";
       if (!cur.trim()) return;
       if (currentLang === "en") {
-        if (!origText.has(node)) {
-          if (/[\u4e00-\u9fff]/.test(cur)) origText.set(node, cur);
-          else return;
+        // Always refresh cached source when JS mutates a text node to a fresh Chinese string
+        if (/[\u4e00-\u9fff]/.test(cur)) {
+          origText.set(node, cur);
+        } else if (!origText.has(node)) {
+          return;
         }
         const base = origText.get(node);
         const translated = translateString(base);
@@ -576,11 +640,11 @@
       if (!val.trim()) continue;
       let map = origAttrs.get(el);
       if (currentLang === "en") {
-        if (!map || !(attr in map)) {
-          if (/[\u4e00-\u9fff]/.test(val)) {
-            if (!map) { map = {}; origAttrs.set(el, map); }
-            map[attr] = val;
-          } else continue;
+        if (/[\u4e00-\u9fff]/.test(val)) {
+          if (!map) { map = {}; origAttrs.set(el, map); }
+          map[attr] = val;
+        } else if (!map || !(attr in map)) {
+          continue;
         }
         const tr = translateString(map[attr]);
         if (tr !== val) el.setAttribute(attr, tr);
@@ -676,6 +740,10 @@
           const v = rec.target?.nodeValue || "";
           if (/[\u4e00-\u9fff]/.test(v)) enqueueNode(rec.target);
           else perfStats.skippedNumeric++;
+        } else if (rec.type === "attributes" && rec.target?.nodeType === Node.ELEMENT_NODE) {
+          const v = rec.target.getAttribute(rec.attributeName) || "";
+          if (/[\u4e00-\u9fff]/.test(v)) enqueueNode(rec.target);
+          else perfStats.skippedNumeric++;
         } else if (rec.type === "childList" && rec.addedNodes.length) {
           for (const n of rec.addedNodes) {
             if (n.nodeType === Node.ELEMENT_NODE) {
@@ -690,7 +758,13 @@
       }
     });
     if (document.body) {
-      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      obs.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ATTRS,
+      });
       translateTree(document.body);
     }
   }

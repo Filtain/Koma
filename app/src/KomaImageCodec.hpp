@@ -1,4 +1,5 @@
 #pragma once
+#include <sys/time.h>
 // KomaImageCodec.hpp — Tone-curve spline, color-space conversion, option parsers,
 // render cache hashing, EXIF metadata preservation, RAW preview cache, and image codecs.
 
@@ -619,7 +620,8 @@ static std::string make_frame_cache_key(const std::string& pid,
                                         const KomaGradeOptions& g,
                                         const CFFilmFrameOptions& fopt,
                                         int renderVersion, bool jpegDisabled,
-                                        CFSoftProofMode softProof = CF_SOFT_PROOF_NONE) {
+                                        CFSoftProofMode softProof = CF_SOFT_PROOF_NONE,
+                                        uint32_t frameW = 0, uint32_t frameH = 0) {
     uint64_t h = 14695981039346656037ULL;
     auto mixInt = [&](int64_t v) {
         uint64_t u = static_cast<uint64_t>(v);
@@ -639,6 +641,10 @@ static std::string make_frame_cache_key(const std::string& pid,
             h *= 1099511628211ULL;
         }
     };
+    if (frameW || frameH) {
+        mixInt(frameW);
+        mixInt(frameH);
+    }
     if (fopt.corrections.count) {
         NSData* json=[NSJSONSerialization dataWithJSONObject:fopt.corrections options:NSJSONWritingSortedKeys error:nil];
         if (json) mixStr(std::string(static_cast<const char*>(json.bytes),json.length));
@@ -994,9 +1000,12 @@ static NSData* encode_hdr_gain_map_data(CGImageRef sdrCG, NSString* formatTag, d
                         const float s11 = sceneHdr->headroom[size_t(y1) * sceneHdr->width + x1];
                         const float sceneBoost = (s00 * (1.f - fx) + s10 * fx) * (1.f - fy) +
                                                  (s01 * (1.f - fx) + s11 * fx) * fy;
-                        // Combine real scene-referred RAW >1.0 highlight gradient with optical specular knee
+                        // Combine real scene-referred RAW >1.0 highlight gradient with optical specular knee,
+                        // gated by final graded SDR luminance so darkened skies/masks stay properly suppressed.
                         if (sceneBoost > 1.005f) {
-                            boost = std::max(boost, sceneBoost);
+                            const float finalGate = std::clamp((lum - 0.12f) / 0.30f, 0.0f, 1.0f);
+                            const float gatedScene = 1.0f + (sceneBoost - 1.0f) * finalGate;
+                            boost = std::max(boost, gatedScene);
                         }
                     }
                     r *= boost;
@@ -1037,8 +1046,16 @@ static NSData* encode_hdr_gain_map_data(CGImageRef sdrCG, NSString* formatTag, d
         };
         NSData* encoded = nil;
         if (isHeic) {
-            encoded = [ciCtx HEIFRepresentationOfImage:sdrCI format:kCIFormatRGBA8 colorSpace:outCS options:repOpts];
-            if (encoded && outBits) *outBits = 8;
+            // Use HEIFRepresentationOfImage with kCIFormatRGBA16 to emit true 10-bit HEIC
+            // WITH an embedded ISO/Apple HDR Gain Map (HEIF10RepresentationOfImage drops Gain Maps).
+            if (CGImageGetBitsPerComponent(sdrCG) == 16) {
+                encoded = [ciCtx HEIFRepresentationOfImage:sdrCI format:kCIFormatRGBA16 colorSpace:outCS options:repOpts];
+                if (encoded && outBits) *outBits = 10;
+            }
+            if (!encoded) {
+                encoded = [ciCtx HEIFRepresentationOfImage:sdrCI format:kCIFormatRGBA8 colorSpace:outCS options:repOpts];
+                if (encoded && outBits) *outBits = 8;
+            }
         } else {
             encoded = [ciCtx JPEGRepresentationOfImage:sdrCI colorSpace:outCS options:repOpts];
             if (encoded && outBits) *outBits = 8;
@@ -1166,6 +1183,46 @@ static bool save_cgimage_to_url(CGImageRef img, NSURL* url, NSString* formatTag,
     return actual!=nil;
 }
 
+// Evict least-recently-used RAW preview cache files when total disk usage exceeds cap (default 2 GiB).
+static void prune_raw_preview_cache(NSString* dir, uint64_t maxBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL) {
+    if (!dir.length) return;
+    static std::atomic<bool> pruning{false};
+    bool expected = false;
+    if (!pruning.compare_exchange_strong(expected, true)) return;
+    struct Guard { std::atomic<bool>& f; ~Guard() { f.store(false); } } guard{pruning};
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSURL* dirURL = [NSURL fileURLWithPath:dir isDirectory:YES];
+    NSArray<NSURL*>* files = [fm contentsOfDirectoryAtURL:dirURL
+                               includingPropertiesForKeys:@[NSURLFileSizeKey, NSURLContentModificationDateKey]
+                                                  options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                    error:nil];
+    if (!files.count) return;
+    struct CacheFile { NSURL* url; uint64_t size; NSTimeInterval mtime; };
+    std::vector<CacheFile> entries;
+    uint64_t total = 0;
+    entries.reserve(files.count);
+    for (NSURL* u in files) {
+        if (![u.pathExtension isEqualToString:@"cfprev"]) continue;
+        NSNumber* sz = nil; NSDate* dt = nil;
+        [u getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
+        [u getResourceValue:&dt forKey:NSURLContentModificationDateKey error:nil];
+        uint64_t b = sz ? sz.unsignedLongLongValue : 0;
+        total += b;
+        entries.push_back({u, b, dt ? dt.timeIntervalSince1970 : 0.0});
+    }
+    if (total <= maxBytes) return;
+    std::sort(entries.begin(), entries.end(), [](const CacheFile& a, const CacheFile& b) {
+        return a.mtime < b.mtime;
+    });
+    const uint64_t target = (maxBytes * 3ULL) / 4ULL;
+    for (const auto& e : entries) {
+        if (total <= target) break;
+        if ([fm removeItemAtURL:e.url error:nil]) {
+            total = (total > e.size) ? (total - e.size) : 0;
+        }
+    }
+}
+
 // A cache hit must match the same source size and modification time.
 static int raw_preview(NSString* path, NSString* cache, bool readOnly,
                        float** pixels, uint32_t* width, uint32_t* height) {
@@ -1190,16 +1247,26 @@ static int raw_preview(NSString* path, NSString* cache, bool readOnly,
         auto* buf = static_cast<float*>(malloc(bytes));
         if (!buf) return -1;
         memcpy(buf,static_cast<const char*>(file.bytes)+sizeof saved,bytes);
+        // Touch mtime on cache hit so disk eviction behaves as true LRU.
+        utimes(cache.fileSystemRepresentation, nullptr);
         *pixels=buf; *width=saved.w; *height=saved.h;
         return 0;
     }
     if (koma_raw(path,1600,pixels,width,height)) return -1;
     if (cache.length) {
         info.w=*width; info.h=*height;
-        [fm createDirectoryAtPath:cache.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString* dir = cache.stringByDeletingLastPathComponent;
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
         NSMutableData* data=[NSMutableData dataWithBytes:&info length:sizeof info];
         [data appendBytes:*pixels length:info.w*info.h*4*sizeof(float)];
-        [data writeToFile:cache atomically:YES];
+        if ([data writeToFile:cache atomically:YES]) {
+            static std::atomic<uint32_t> writeCounter{0};
+            if ((writeCounter.fetch_add(1) & 15u) == 0u) {
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+                    prune_raw_preview_cache(dir);
+                });
+            }
+        }
     }
     return 0;
 }

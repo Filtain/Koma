@@ -91,10 +91,15 @@ KomaIOSDisplayAdvisory koma_ios_display_advisory(UITraitCollection * _Nullable t
         if (isRaw) {
             CIRAWFilter *rawFilter = [CIRAWFilter filterWithImageURL:fileURL];
             if (rawFilter) {
-                // Scene-referred linear decode: disable synthetic boost/local tone mapping
+                // Scene-referred linear decode: match macOS cf_load_image_linear identically
                 // so Koma's physical film pipeline receives clean linear exposure headroom.
                 rawFilter.boostAmount = 0.0f;
                 rawFilter.boostShadowAmount = 0.0f;
+                rawFilter.gamutMappingEnabled = NO;
+                rawFilter.luminanceNoiseReductionAmount = 0.0f;
+                rawFilter.colorNoiseReductionAmount = 0.0f;
+                rawFilter.sharpnessAmount = 0.0f;
+                rawFilter.contrastAmount = 0.0f;
                 if (@available(iOS 16.0, *)) {
                     rawFilter.localToneMapAmount = 0.0f;
                 }

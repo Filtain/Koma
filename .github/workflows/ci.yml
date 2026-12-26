@@ -50,7 +50,13 @@ jobs:
           .ci-venv/bin/python -B app/tests/p7.py "$APP"
           .ci-venv/bin/python -B app/tests/agent.py "$APP"
 
-      - name: Verify MCP, Dual-Track diagnostics, EXIF/HEIC & v1.3.1 suites
+      - name: Verify Platform CMS unit tests (4-OS Color Management)
+        run: |
+          cmake -S platform -B platform/build-ci
+          cmake --build platform/build-ci --parallel
+          ctest --test-dir platform/build-ci --output-on-failure
+
+      - name: Verify MCP, Dual-Track diagnostics, EXIF/HEIC, External Catalog & v1.3.x suites
         run: |
           APP="$PWD/build/release/Koma.app"
           .ci-venv/bin/python -B app/tests/agent_mcp.py "$APP"
@@ -59,7 +65,7 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, "app/tests")
           app = Path(sys.argv[1]).resolve()
-          import agent_systematic, pro_ux, i18n_perf_ai_v2, v12_optics_ai_assistant, v13_pro_workflow
+          import agent_systematic, pro_ux, i18n_perf_ai_v2, v12_optics_ai_assistant, v13_pro_workflow, raw_darkroom_v2
           agent_systematic.verify_headless(app)
           pro_ux.verify_exif_and_heic(app)
           i18n_perf_ai_v2.verify_metal_perf_and_cache(app)
@@ -67,6 +73,7 @@ jobs:
           v12_optics_ai_assistant.verify_optics_and_hdr(app)
           v12_optics_ai_assistant.verify_headless_ai_assistant(app)
           v13_pro_workflow.verify_headless(app)
+          raw_darkroom_v2.test_native_modules_lensdb_external_catalog_diptych_contactsheet()
           PY
 
       - name: Package release archive & verify signature inside ZIP

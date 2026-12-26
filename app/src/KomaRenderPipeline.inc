@@ -330,8 +330,18 @@
 
     std::shared_ptr<DecodedPreviewEntry> res;
     dispatch_semaphore_wait(_decodeSem, DISPATCH_TIME_FOREVER);
-    @autoreleasepool {
-        res = [self decodePreviewSyncAtPath:path photoId:photoId];
+    try {
+        @autoreleasepool {
+            res = [self decodePreviewSyncAtPath:path photoId:photoId];
+        }
+    } catch (...) {
+        dispatch_semaphore_signal(_decodeSem);
+        {
+            std::lock_guard<std::mutex> lk(_cacheMutex);
+            _inflightDecodes.erase(pidStr);
+        }
+        prom->set_value(nullptr);
+        return nullptr;
     }
     dispatch_semaphore_signal(_decodeSem);
 
@@ -421,7 +431,7 @@
         frame.format_width_mm=_lastDevOpt.format_width_mm;
         KomaGradeOptions grade{};
         parse_grading_options(edit[@"grading"],&grade);
-        auto key=make_frame_cache_key(pid.UTF8String,_activeRecipeId,_lastDevOpt,_lastDarkOpt,grade,frame,_renderVersion,_jpegDisabled,self.softProofMode);
+        auto key=make_frame_cache_key(pid.UTF8String,_activeRecipeId,_lastDevOpt,_lastDarkOpt,grade,frame,_renderVersion,_jpegDisabled,self.softProofMode,_prevW,_prevH);
         NSData* jpg=nil;
         if (![self lookupFrameCache:key outJpeg:&jpg outHist:nullptr outInset:nullptr]) {
             if (![self ensureGpuDarkroomReadyForPhoto:pid.UTF8String]) return;
@@ -502,7 +512,6 @@
         fopt.format_width_mm = dev.format_width_mm;
 
         const CFSoftProofMode activeProof = self.softProofMode;
-        std::string frameKey = make_frame_cache_key(pidStr, rid, dev, dark, gopt, fopt, version, jpeg_disabled(effectiveEdit), activeProof);
 
         // Decode on dedicated concurrent _decodeQueue (or 0 ms hit from _previewLRU / coalesced prefetch!)
         dispatch_async(_decodeQueue, ^{
@@ -518,6 +527,7 @@
             double decodeMs = cacheHitPreview ? 0.0 : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tDecode0).count();
             KomaDevelopOptions devWithEv = dev;
             devWithEv.base_exposure_ev = entry->meteredEv(legacy);
+            std::string frameKey = make_frame_cache_key(pidStr, rid, dev, dark, gopt, fopt, version, jpeg_disabled(effectiveEdit), activeProof, entry->width, entry->height);
 
             // Check rendered frame LRU cache (< 10 ms instant switch for already-viewed photos!)
             NSData* cachedFrameJpg = nil;
@@ -702,12 +712,23 @@
     const uint32_t th = std::max<uint32_t>(1, entry.height / step);
     std::vector<float> smallLin(size_t(tw) * th * 4, 0.f);
     for (uint32_t y = 0; y < th; ++y) {
-        uint32_t sy = std::min(y * step, entry.height - 1);
+        uint32_t sy0 = y * step;
+        uint32_t sy1 = std::min(sy0 + step, entry.height);
         for (uint32_t x = 0; x < tw; ++x) {
-            uint32_t sx = std::min(x * step, entry.width - 1);
-            const float* sp = entry.linearRgba.data() + (size_t(sy) * entry.width + sx) * 4;
+            uint32_t sx0 = x * step;
+            uint32_t sx1 = std::min(sx0 + step, entry.width);
+            double sr = 0.0, sg = 0.0, sb = 0.0;
+            uint32_t cnt = 0;
+            for (uint32_t yy = sy0; yy < sy1; ++yy) {
+                const float* rp = entry.linearRgba.data() + size_t(yy) * entry.width * 4;
+                for (uint32_t xx = sx0; xx < sx1; ++xx) {
+                    const float* sp = rp + size_t(xx) * 4;
+                    sr += sp[0]; sg += sp[1]; sb += sp[2]; ++cnt;
+                }
+            }
+            float inv = cnt ? float(1.0 / double(cnt)) : 1.0f;
             float* dp = smallLin.data() + (size_t(y) * tw + x) * 4;
-            dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = 1.f;
+            dp[0] = float(sr) * inv; dp[1] = float(sg) * inv; dp[2] = float(sb) * inv; dp[3] = 1.f;
         }
     }
 
@@ -744,8 +765,8 @@
             if (cf_engine_output_darkroom(_engine, &dark, nullptr, nullptr, nullptr) != 0) return {};
             cachedNegKey = negKey;
         }
-        if (render_grade_to_srgb(_engine, CF_RENDER_VERSION, &grade, outBuf.data(), nullptr, nullptr) != 0) return {};
-        return KomaReferenceMatch::analyze_float_rgba(outBuf.data(), tw, th, false);
+        if (render_grade_to_display(_engine, CF_RENDER_VERSION, &grade, CF_SOFT_PROOF_NONE, outBuf.data(), nullptr, nullptr) != 0) return {};
+        return KomaReferenceMatch::analyze_float_rgba(outBuf.data(), tw, th, true);
     };
 
     NSDictionary* out = nil;
@@ -759,6 +780,86 @@
     _gpuNegativePhotoId.clear();
     _gpuDarkroomPhotoId.clear();
     return out;
+}
+
+// GPU / Agent engine-owner thread only: unified ~320px Display P3 closed-loop auto-grade
+// shared by Desktop UI, Live Editor Agent, and Headless Agent.
+- (NSDictionary*)runClosedLoopAutoGradeForEntry:(const DecodedPreviewEntry&)entry
+                                           path:(NSString*)path
+                                         intent:(NSString*)intent
+                                 explicitRecipe:(NSString*)explicitRecipe
+                                 resolveProfile:(NSDictionary* (^)(NSString* rid))resolveProfile {
+    if (!_engine || entry.linearRgba.empty() || !entry.width || !entry.height) return nil;
+    NSData* baseJpg = entry.wideOrigJpeg.length ? entry.wideOrigJpeg : entry.origJpeg;
+    KomaReferenceMatch::ImageStats baseStats = baseJpg.length
+        ? KomaReferenceMatch::analyze_image_data(baseJpg, nullptr)
+        : (path.length ? KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:path], nullptr)
+                       : KomaReferenceMatch::ImageStats{});
+    if (!baseStats.valid) return nil;
+
+    const uint32_t maxDim = std::max(entry.width, entry.height);
+    const uint32_t step = std::max<uint32_t>(1, maxDim / 320);
+    const uint32_t tw = std::max<uint32_t>(1, entry.width / step);
+    const uint32_t th = std::max<uint32_t>(1, entry.height / step);
+    std::vector<float> smallLin(size_t(tw) * th * 4, 0.f);
+    for (uint32_t y = 0; y < th; ++y) {
+        uint32_t sy0 = y * step;
+        uint32_t sy1 = std::min(sy0 + step, entry.height);
+        for (uint32_t x = 0; x < tw; ++x) {
+            uint32_t sx0 = x * step;
+            uint32_t sx1 = std::min(sx0 + step, entry.width);
+            double sr = 0.0, sg = 0.0, sb = 0.0;
+            uint32_t cnt = 0;
+            for (uint32_t yy = sy0; yy < sy1; ++yy) {
+                const float* rp = entry.linearRgba.data() + size_t(yy) * entry.width * 4;
+                for (uint32_t xx = sx0; xx < sx1; ++xx) {
+                    const float* sp = rp + size_t(xx) * 4;
+                    sr += sp[0]; sg += sp[1]; sb += sp[2]; ++cnt;
+                }
+            }
+            float inv = cnt ? float(1.0 / double(cnt)) : 1.0f;
+            float* dp = smallLin.data() + (size_t(y) * tw + x) * 4;
+            dp[0] = float(sr) * inv; dp[1] = float(sg) * inv; dp[2] = float(sb) * inv; dp[3] = 1.f;
+        }
+    }
+    std::vector<float> outRgba(size_t(tw) * th * 4);
+    NSDictionary* agOut = KomaAutoGrade::run_closed_loop_auto_grade(baseStats, intent, explicitRecipe,
+        [self, &entry, &smallLin, &outRgba, tw, th, resolveProfile](NSDictionary* candEdit) -> KomaReferenceMatch::ImageStats {
+            NSString* candRid = candEdit[@"recipeId"];
+            if (![candRid isKindOfClass:NSString.class] || !candRid.length) return {};
+            NSDictionary* prof = resolveProfile ? resolveProfile(candRid) : nil;
+            if (resolveProfile && !prof) return {};
+            NSMutableDictionary* p = [candEdit mutableCopy];
+            p[@"renderVersion"] = @(CF_RENDER_VERSION);
+            p[@"filmDisabled"] = @NO;
+            if (prof) {
+                if (prof[@"baseRecipeId"]) p[@"recipeId"] = prof[@"baseRecipeId"];
+                if (prof[@"stockCalibration"]) p[@"stockCalibration"] = prof[@"stockCalibration"];
+            }
+            std::string rid = profile_for_edit(p);
+            char err[256]{};
+            if (self->_loadedRecipeId != rid) {
+                if (cf_engine_load_recipe(self->_engine, rid.c_str(), err, sizeof(err)) != 0) return {};
+                self->_loadedRecipeId = rid;
+            }
+            cf_engine_set_source(self->_engine, CF_RENDER_VERSION, entry.isRaw ? 0.f : entry.jpegStrength);
+            KomaDevelopOptions dev = develop_options(p, entry.meteredEv(false));
+            dev.enable_grain = 0;
+            std::vector<float> buf(smallLin.begin(), smallLin.end());
+            if (entry.isRaw && dev.adjustRaw(entry.highlightTrim)) {
+                dev.applyRaw(buf.data(), size_t(tw) * th, entry.highlightTrim, true);
+            }
+            if (cf_engine_develop_negative(self->_engine, buf.data(), tw, th, &dev, nullptr) != 0) return {};
+            CFDarkroomOptions dark = darkroom_options(p);
+            if (cf_engine_output_darkroom(self->_engine, &dark, nullptr, nullptr, nullptr) != 0) return {};
+            KomaGradeOptions g{};
+            parse_grading_options(p[@"grading"], &g);
+            if (render_grade_to_display(self->_engine, CF_RENDER_VERSION, &g, CF_SOFT_PROOF_NONE, outRgba.data(), nullptr, nullptr) != 0) return {};
+            return KomaReferenceMatch::analyze_float_rgba(outRgba.data(), tw, th, true);
+        });
+    _gpuNegativePhotoId.clear();
+    _gpuDarkroomPhotoId.clear();
+    return agOut;
 }
 
 // GPU queue only: render any library photo with its own saved non-destructive edit into a CGImageRef

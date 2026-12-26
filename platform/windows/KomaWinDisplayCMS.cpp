@@ -1,5 +1,6 @@
 #include "KomaWinDisplayCMS.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <utility>
 
@@ -127,6 +128,15 @@ std::string wide_to_utf8(const std::wstring& ws) {
     return out;
 }
 
+std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (len <= 0) return {};
+    std::wstring out(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
+    return out;
+}
+
 std::wstring query_monitor_icc_path_w(const MONITORINFOEXW& mi) {
     // 1. Prefer WCS per-user / system default RGB profile for this display device
     WCHAR profileName[MAX_PATH] = {};
@@ -243,7 +253,9 @@ const WinDisplayCmsController::CachedMonitorEntry& WinDisplayCmsController::upda
 
     std::vector<uint8_t> iccBytes;
     if (state.hasMonitorIccProfile && !state.iccProfilePath.empty()) {
-        std::ifstream ifs(state.iccProfilePath, std::ios::binary | std::ios::ate);
+        // Convert UTF-8 path back to UTF-16 so non-ASCII Windows paths open reliably under MSVC.
+        std::filesystem::path iccFsPath(utf8_to_wide(state.iccProfilePath));
+        std::ifstream ifs(iccFsPath, std::ios::binary | std::ios::ate);
         if (ifs) {
             const std::streamsize sz = ifs.tellg();
             if (sz >= 132 && sz <= 64 * 1024 * 1024) {

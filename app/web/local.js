@@ -458,8 +458,8 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
     Object.assign(current(),{red,green,blue});pending=null;tool="shape";overlay=true;update();
   }
   window.addEventListener("keydown",e=>{
-    if(mode!=="local"||state.inspectorTab!=="color"||state.catalogOpen||e.metaKey||e.ctrlKey||
-      e.target.matches("input[type=text],textarea")||document.body.classList.contains("grid-mode"))return;
+    if(mode!=="local"||state.inspectorTab!=="color"||state.catalogOpen||state.burstCompareOpen||state.diptychOpen||e.metaKey||e.ctrlKey||
+      e.target.matches("input[type=text],textarea")||document.body.classList.contains("grid-mode")||document.body.classList.contains("light-table-mode"))return;
     if(e.key==="Escape"){
       cancel();pending=null;if(tool==="sample")tool="shape";
       overlay=false;update(false);return;
@@ -812,7 +812,13 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
       b.className = "ref-prop-btn" + (idx === refPropIdx ? " active" : "");
       const scoreBadge = prop.matchScore ? `${Math.round(prop.matchScore)}%` : "";
       const subText = [prop.badge || "", scoreBadge].filter(Boolean).join(" · ");
-      b.innerHTML = `<span class="ref-prop-title">${prop.name}</span><span class="ref-prop-sub">${subText}</span>`;
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "ref-prop-title";
+      titleSpan.textContent = prop.name || "";
+      const subSpan = document.createElement("span");
+      subSpan.className = "ref-prop-sub";
+      subSpan.textContent = subText;
+      b.replaceChildren(titleSpan, subSpan);
       b.onclick = () => {
         refPropIdx = idx;
         refAiSubject.checked = !!prop.suggestSubjectMask;
@@ -855,12 +861,13 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
     refStrengthVal.textContent = "100%";
     refAiSubject.checked = !!info.proposals?.[0]?.suggestSubjectMask;
     renderRefProposals();
-    // Switch to 风格 tab if not already on it and preview proposal 1 immediately
-    if (mode !== "presets") {
-      leave(); resetTools(); mode = "presets"; update(false);
-    }
+    // Switch to 风格 tab if not already on it and preview proposal 1 immediately (single render)
     if (info.proposals?.[0]?.edit?.grading) {
       preview = scaleGrading(info.proposals[0].edit.grading, 1.0);
+    }
+    if (mode !== "presets") {
+      leave(); resetTools(); mode = "presets"; update(false);
+    } else if (preview) {
       render(false);
     }
     toast(`已分析参考图「${info.name || "参考图"}」· 3 套方案已生成`);
@@ -885,10 +892,18 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
     const entry={name,grading};
     if($("preset-full").checked){
       entry.recipeId=state.recipeId;
+      entry.stockCalibration=state.stockCalibration;
+      entry.scannerHead=state.scannerHead;
       entry.filmDisabled=state.filmDisabled?1:0;
+      entry.outputMode=state.outputMode;
+      entry.formatMm=state.formatMm;
+      entry.pushStops=state.pushStops;
+      entry.printExposureEv=state.printExposureEv;
       entry.userExposureEv=state.userExposureEv;
       entry.userWarmth=state.userWarmth;
       entry.enableGrain=state.enableGrain?1:0;
+      entry.grainAmount=state.grainAmount;
+      entry.halationAmount=state.halationAmount;
       if(state.mount?.style && state.mount.style!=="none") entry.mount=copy(state.mount);
       if(state.dateBack){ entry.dateBack=1; entry.dateStyle=state.dateStyle; }
     }

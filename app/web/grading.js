@@ -438,7 +438,8 @@ window.KomaGrade = function({state, defaults, develop, render, post, toast, draw
     badge.title+=(flag===1?" · 蓝色":" · 红色")+"，微调面板中点击切换，J 同时查看";
   }
   window.addEventListener("keydown",e=>{
-    if(state.inspectorTab!=="color"||state.catalogOpen||document.body.classList.contains("grid-mode"))return;
+    if(state.inspectorTab!=="color"||state.catalogOpen||state.burstCompareOpen||state.diptychOpen||
+       document.body.classList.contains("grid-mode")||document.body.classList.contains("light-table-mode"))return;
     if(e.key==="Escape" && (picker||view())){cancelPick();clip=0;range=false;before=false;update(false)}
     if(!e.metaKey&&!e.altKey&&!e.ctrlKey&&!e.repeat&&e.key.toLowerCase()==="j"&&!e.target.matches("input[type=text], input[type=number]"))toggleClip(3);
   });

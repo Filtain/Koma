@@ -328,6 +328,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
                 }
                 activeController=next;
                 NSApp.delegate=next;
+                self->_sessionStopped.store(true);
                 ++self->_latestLoadTicket;
                 [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"chromafilm"];
                 [self.webView stopLoading];

@@ -154,6 +154,21 @@ struct MistParams {
     float _pad1;
 };
 
+struct MistFieldParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t tile_x0;
+    uint32_t tile_y0;
+    uint32_t full_width;
+    uint32_t full_height;
+    float amount;
+    float warmth;
+    uint32_t is_wide;
+    float _pad0;
+    float _pad1;
+    float _pad2;
+};
+
 struct OutputTransformParams {
     uint32_t width;
     uint32_t height;
@@ -243,6 +258,7 @@ struct CFMetalEngine {
     id<MTLComputePipelineState> pso_post_grading_wide = nil;
     id<MTLComputePipelineState> pso_mist_extract = nil;
     id<MTLComputePipelineState> pso_mist_composite = nil;
+    id<MTLComputePipelineState> pso_mist_composite_field = nil;
     id<MTLComputePipelineState> pso_histogram_256 = nil;
     id<MTLComputePipelineState> pso_output_transform = nil;
 
@@ -250,6 +266,30 @@ struct CFMetalEngine {
     id<MTLBuffer> buf_curve_luts = nil;
     id<MTLBuffer> buf_histogram = nil;
     id<MTLBuffer> buf_v8_enl_psens = nil; // 81-band dynamic dichroic enlarger * paper sensitivity (v8)
+    // Reusable mask buffers (avoids per-frame multi-MB allocations & Metal 4KB setBytes limit)
+    id<MTLBuffer> buf_mask_layers = nil;
+    id<MTLBuffer> buf_mask_segments = nil;
+    id<MTLBuffer> buf_mask_grid = nil;
+    size_t mask_layers_len = 0;
+    size_t mask_segments_len = 0;
+    size_t mask_grid_len = 0;
+
+    bool upload_reusable_buffer(id<MTLBuffer> __strong& buf, size_t& cachedLen, const void* data, size_t len) {
+        if (!data || !len) return true;
+        if (!buf || buf.length < len) {
+            size_t allocLen = std::max<size_t>(len, 4096);
+            buf = [device newBufferWithLength:allocLen options:MTLResourceStorageModeShared];
+            if (!buf) { cachedLen = 0; return false; }
+            std::memcpy(buf.contents, data, len);
+            cachedLen = len;
+            return true;
+        }
+        if (cachedLen != len || std::memcmp(buf.contents, data, len) != 0) {
+            std::memcpy(buf.contents, data, len);
+            cachedLen = len;
+        }
+        return true;
+    }
 
     // Loaded optics & active recipe
     cf::SharedOpticsData shared;
@@ -619,10 +659,11 @@ CFEngineRef cf_engine_create(
             {&eng->pso_original_wide,     "k_original",             2, true,  false},
             {&eng->pso_post_grading,      "k_post_grading",         2, false, false},
             {&eng->pso_post_grading_wide, "k_post_grading",         2, true,  false},
-            {&eng->pso_mist_extract,      "k_mist_extract",         0, false, false},
-            {&eng->pso_mist_composite,    "k_mist_composite",       0, false, false},
-            {&eng->pso_histogram_256,     "k_histogram_256",        0, false, false},
-            {&eng->pso_output_transform,  "k_output_transform",     0, false, false},
+            {&eng->pso_mist_extract,         "k_mist_extract",         0, false, false},
+            {&eng->pso_mist_composite,       "k_mist_composite",       0, false, false},
+            {&eng->pso_mist_composite_field, "k_mist_composite_field", 0, false, false},
+            {&eng->pso_histogram_256,        "k_histogram_256",        0, false, false},
+            {&eng->pso_output_transform,     "k_output_transform",     0, false, false},
         };
 
         std::vector<MTLComputePipelineDescriptor*> builtDescs(specs.size(), nil);
@@ -714,7 +755,7 @@ CFEngineRef cf_engine_create(
             !eng->pso_rd_step || !eng->pso_grain_accum || !eng->pso_grain_night || !eng->pso_grain_density ||
             !eng->pso_original || !eng->pso_original_wide ||
             !eng->pso_post_grading || !eng->pso_post_grading_wide ||
-            !eng->pso_mist_extract || !eng->pso_mist_composite ||
+            !eng->pso_mist_extract || !eng->pso_mist_composite || !eng->pso_mist_composite_field ||
             !eng->pso_histogram_256 || !eng->pso_output_transform) {
             delete eng;
             return nullptr;
@@ -1257,7 +1298,8 @@ static int develop_region(
         // ------------------------------------------------------------------
         // 2. Stage 1.3: Physical TIR Halation + Optical Bloom + Emulsion MTF
         // ------------------------------------------------------------------
-        {
+        const bool pointwise = (opt.optics_flags & CF_OPTICS_FLAG_POINTWISE) != 0;
+        if (!pointwise) {
             // Preview already has a full spectral exposure. Reuse it in this
             // command buffer, without a second spectral pass or CPU readback.
             const float halation_amount = effective_halation_amount(opt);
@@ -1378,7 +1420,7 @@ static int develop_region(
             static_cast<int32_t>(k_i_vec.size() - 1) / 2,
             static_cast<int32_t>(k_c_vec.size() - 1) / 2,
         };
-        bool do_rd_diff = (sig_i_step > 1e-5 || sig_c_step > 1e-5);
+        bool do_rd_diff = !pointwise && (sig_i_step > 1e-5 || sig_c_step > 1e-5);
 
         for (int step = 0; step < n_steps; ++step) {
             {
@@ -1451,7 +1493,7 @@ static int develop_region(
         // 4. Stage 1.5: Coordinate-Deterministic Seamless Boolean Dye-Cloud Grain
         // ------------------------------------------------------------------
         const float grain_amount = effective_grain_amount(opt);
-        if (opt.enable_grain && grain_amount > 1e-4f) {
+        if (!pointwise && opt.enable_grain && grain_amount > 1e-4f) {
             // Synchronized 1:1 with grain.py _SUBLAYERS and depth-stratified color layer radius scales!
             const float sub_rmult[3]   = {1.62f, 1.00f, 0.56f};
             const float sub_capw[3]    = {0.36f, 0.42f, 0.22f};
@@ -2033,9 +2075,10 @@ static void read_histogram_buffer(CFMetalEngine* eng, uint32_t w, uint32_t h, CF
     out_hist->highlight_clip_pct = total > 0 ? (100.0f * static_cast<float>(raw[1025]) / static_cast<float>(total)) : 0.0f;
 }
 
-int cf_engine_apply_grading(
+static int apply_grading_internal(
     CFEngineRef eng,
     const CFGradingOptions* opt_in,
+    id<MTLTexture> mist_field,
     float* out_srgb_rgba,
     CFHistogramData* out_hist,
     double* out_gpu_ms
@@ -2103,15 +2146,25 @@ int cf_engine_apply_grading(
             gp.mask_count=masks ? masks->count : 0;
             for(int i=2;i<=4;++i) [enc setBuffer:eng->buf_curve_luts offset:0 atIndex:i];
             if (gp.mask_count) {
-                [enc setBytes:masks->layers length:gp.mask_count*sizeof(CFMask) atIndex:2];
-                auto bind=[&](const void* data,size_t length,int index) {
-                    if (!length) return true;
-                    id<MTLBuffer> b=[eng->device newBufferWithBytes:data length:length options:MTLResourceStorageModeShared];
-                    if (!b) return false;
-                    [enc setBuffer:b offset:0 atIndex:index]; return true;
-                };
-                if (!bind(masks->segments,masks->segment_count*sizeof(CFSegment),3) ||
-                    !bind(masks->grid,masks->grid_count*sizeof(uint32_t),4)) { [enc endEncoding]; return -5; }
+                if (!eng->upload_reusable_buffer(eng->buf_mask_layers, eng->mask_layers_len,
+                                                 masks->layers, gp.mask_count * sizeof(CFMask))) {
+                    [enc endEncoding]; return -5;
+                }
+                [enc setBuffer:eng->buf_mask_layers offset:0 atIndex:2];
+                if (masks->segment_count) {
+                    if (!eng->upload_reusable_buffer(eng->buf_mask_segments, eng->mask_segments_len,
+                                                     masks->segments, masks->segment_count * sizeof(CFSegment))) {
+                        [enc endEncoding]; return -5;
+                    }
+                    [enc setBuffer:eng->buf_mask_segments offset:0 atIndex:3];
+                }
+                if (masks->grid_count) {
+                    if (!eng->upload_reusable_buffer(eng->buf_mask_grid, eng->mask_grid_len,
+                                                     masks->grid, masks->grid_count * sizeof(uint32_t))) {
+                        [enc endEncoding]; return -5;
+                    }
+                    [enc setBuffer:eng->buf_mask_grid offset:0 atIndex:4];
+                }
             }
             [enc setBytes:&gp length:sizeof(gp) atIndex:0];
             [enc setBuffer:eng->buf_curve_luts offset:0 atIndex:1];
@@ -2120,36 +2173,57 @@ int cf_engine_apply_grading(
 
             // Optional Stage C2: Optical Black Pro-Mist / Bloom highlight diffusion
             if (opt.tools.mist_amount > 1e-4f && opt.tools.diagnostic == 0.0f) {
-                MistParams mp{};
-                mp.width = w;
-                mp.height = h;
-                mp.amount = std::clamp(opt.tools.mist_amount, 0.0f, 1.0f);
-                mp.threshold = std::clamp(opt.tools.mist_threshold, 0.0f, 1.0f);
-                mp.warmth = std::clamp(opt.tools.mist_warmth, -1.0f, 1.0f);
-                mp.is_wide = is_wide ? 1u : 0u;
+                if (mist_field != nil) {
+                    MistFieldParams mfp{};
+                    mfp.width = w;
+                    mfp.height = h;
+                    mfp.tile_x0 = gp.tile_x0;
+                    mfp.tile_y0 = gp.tile_y0;
+                    mfp.full_width = gp.full_width;
+                    mfp.full_height = gp.full_height;
+                    mfp.amount = std::clamp(opt.tools.mist_amount, 0.0f, 1.0f);
+                    mfp.warmth = std::clamp(opt.tools.mist_warmth, -1.0f, 1.0f);
+                    mfp.is_wide = is_wide ? 1u : 0u;
 
-                id<MTLComputeCommandEncoder> menc = [cb computeCommandEncoder];
-                [menc setTexture:eng->tex_graded_srgb atIndex:0];
-                [menc setTexture:eng->tex_tmp_a atIndex:1];
-                [menc setBytes:&mp length:sizeof(mp) atIndex:0];
-                dispatch_2d(menc, eng->pso_mist_extract, w, h);
-                [menc endEncoding];
+                    id<MTLComputeCommandEncoder> cenc = [cb computeCommandEncoder];
+                    [cenc setTexture:eng->tex_graded_srgb atIndex:0];
+                    [cenc setTexture:mist_field atIndex:1];
+                    [cenc setTexture:eng->tex_tmp_c atIndex:2];
+                    [cenc setBytes:&mfp length:sizeof(mfp) atIndex:0];
+                    dispatch_2d(cenc, eng->pso_mist_composite_field, w, h);
+                    [cenc endEncoding];
+                } else {
+                    MistParams mp{};
+                    mp.width = w;
+                    mp.height = h;
+                    mp.amount = std::clamp(opt.tools.mist_amount, 0.0f, 1.0f);
+                    mp.threshold = std::clamp(opt.tools.mist_threshold, 0.0f, 1.0f);
+                    mp.warmth = std::clamp(opt.tools.mist_warmth, -1.0f, 1.0f);
+                    mp.is_wide = is_wide ? 1u : 0u;
 
-                const double long_edge = static_cast<double>(std::max(gp.full_width, gp.full_height));
-                const float r_norm = std::clamp(opt.tools.mist_radius, 0.0f, 1.0f);
-                double sigma_px = long_edge * (0.0055 + 0.0165 * r_norm);
-                if (w < gp.full_width || h < gp.full_height) {
-                    sigma_px = std::min(sigma_px, 48.0);
+                    id<MTLComputeCommandEncoder> menc = [cb computeCommandEncoder];
+                    [menc setTexture:eng->tex_graded_srgb atIndex:0];
+                    [menc setTexture:eng->tex_tmp_a atIndex:1];
+                    [menc setBytes:&mp length:sizeof(mp) atIndex:0];
+                    dispatch_2d(menc, eng->pso_mist_extract, w, h);
+                    [menc endEncoding];
+
+                    const double long_edge = static_cast<double>(std::max(gp.full_width, gp.full_height));
+                    const float r_norm = std::clamp(opt.tools.mist_radius, 0.0f, 1.0f);
+                    double sigma_px = long_edge * (0.0055 + 0.0165 * r_norm);
+                    if (w < gp.full_width || h < gp.full_height) {
+                        sigma_px = std::min(sigma_px, 48.0);
+                    }
+                    eng->encode_separable_blur(cb, eng->tex_tmp_a, eng->tex_tmp_b, eng->tex_tmp_c, sigma_px);
+
+                    id<MTLComputeCommandEncoder> cenc = [cb computeCommandEncoder];
+                    [cenc setTexture:eng->tex_graded_srgb atIndex:0];
+                    [cenc setTexture:eng->tex_tmp_b atIndex:1];
+                    [cenc setTexture:eng->tex_tmp_c atIndex:2];
+                    [cenc setBytes:&mp length:sizeof(mp) atIndex:0];
+                    dispatch_2d(cenc, eng->pso_mist_composite, w, h);
+                    [cenc endEncoding];
                 }
-                eng->encode_separable_blur(cb, eng->tex_tmp_a, eng->tex_tmp_b, eng->tex_tmp_c, sigma_px);
-
-                id<MTLComputeCommandEncoder> cenc = [cb computeCommandEncoder];
-                [cenc setTexture:eng->tex_graded_srgb atIndex:0];
-                [cenc setTexture:eng->tex_tmp_b atIndex:1];
-                [cenc setTexture:eng->tex_tmp_c atIndex:2];
-                [cenc setBytes:&mp length:sizeof(mp) atIndex:0];
-                dispatch_2d(cenc, eng->pso_mist_composite, w, h);
-                [cenc endEncoding];
 
                 id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
                 [blit copyFromTexture:eng->tex_tmp_c
@@ -2188,6 +2262,16 @@ int cf_engine_apply_grading(
         }
         return 0;
     }
+}
+
+int cf_engine_apply_grading(
+    CFEngineRef eng,
+    const CFGradingOptions* opt_in,
+    float* out_srgb_rgba,
+    CFHistogramData* out_hist,
+    double* out_gpu_ms
+) {
+    return apply_grading_internal(eng, opt_in, nil, out_srgb_rgba, out_hist, out_gpu_ms);
 }
 
 int cf_engine_compute_histogram(
@@ -2372,7 +2456,9 @@ static int render_tiles(
         const bool grade = grade_opt_in && grade_opt_in->enabled;
         const bool need_transform = (eng->render_version >= 8) || (target_space != CF_COLOR_SPACE_SRGB);
         if (tile_size < 256) tile_size = 1536;
-        uint32_t halo = (grade && grade_opt_in->tools.mist_amount > 1e-4f) ? 160 : 96;
+        const bool multi_tile = (width > tile_size || height > tile_size);
+        const bool use_mist_field = multi_tile && grade && grade_opt_in->tools.mist_amount > 1e-4f && grade_opt_in->tools.diagnostic == 0.0f;
+        uint32_t halo = (grade && !use_mist_field && grade_opt_in->tools.mist_amount > 1e-4f) ? 160 : 96;
 
         auto t0 = std::chrono::steady_clock::now();
         CFDevelopOptions base_dev = dev_opt_in ? *dev_opt_in : CFDevelopOptions{};
@@ -2384,6 +2470,85 @@ static int render_tiles(
         if (film && eng->render_version >= 6) {
             double pitch = double(base_dev.format_width_mm) * base_dev.crop_fraction * 1000.0 / std::max(width, height);
             if (!prepare_field(eng, rgba_linear, width, height, base_dev, pitch, field)) return -4;
+        }
+
+        // Precompute a resolution-independent full-frame Black Pro-Mist bloom field (~1024px)
+        // so 45MP/100MP tiled exports match preview glow radius with zero tile seams or 48px clamp.
+        id<MTLTexture> mist_field_tex = nil;
+        if (use_mist_field) {
+            const uint32_t max_dim = std::max(width, height);
+            const double scale = std::min(1.0, 1024.0 / double(max_dim));
+            const uint32_t mw = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(width * scale)));
+            const uint32_t mh = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(height * scale)));
+            std::vector<float> small_in(size_t(mw) * mh * 4, 0.0f);
+            const double sx_step = double(width) / double(mw);
+            const double sy_step = double(height) / double(mh);
+            for (uint32_t y = 0; y < mh; ++y) {
+                uint32_t y0_b = std::min<uint32_t>(uint32_t(y * sy_step), height - 1);
+                uint32_t y1_b = std::max<uint32_t>(y0_b + 1, std::min<uint32_t>(uint32_t((y + 1) * sy_step), height));
+                for (uint32_t x = 0; x < mw; ++x) {
+                    uint32_t x0_b = std::min<uint32_t>(uint32_t(x * sx_step), width - 1);
+                    uint32_t x1_b = std::max<uint32_t>(x0_b + 1, std::min<uint32_t>(uint32_t((x + 1) * sx_step), width));
+                    double sr = 0.0, sg = 0.0, sb = 0.0;
+                    uint32_t cnt = 0;
+                    uint32_t dy_s = std::max<uint32_t>(1u, (y1_b - y0_b) / 3u);
+                    uint32_t dx_s = std::max<uint32_t>(1u, (x1_b - x0_b) / 3u);
+                    for (uint32_t yy = y0_b; yy < y1_b; yy += dy_s) {
+                        const float* rowp = rgba_linear + size_t(yy) * width * 4;
+                        for (uint32_t xx = x0_b; xx < x1_b; xx += dx_s) {
+                            const float* p = rowp + size_t(xx) * 4;
+                            sr += p[0]; sg += p[1]; sb += p[2]; ++cnt;
+                        }
+                    }
+                    float inv = cnt ? float(1.0 / double(cnt)) : 1.0f;
+                    float* dp = small_in.data() + (size_t(y) * mw + x) * 4;
+                    dp[0] = float(sr) * inv; dp[1] = float(sg) * inv; dp[2] = float(sb) * inv; dp[3] = 1.0f;
+                }
+            }
+            CFDevelopOptions mdev = base_dev;
+            mdev.enable_grain = 0;
+            mdev.tile_x0 = 0; mdev.tile_y0 = 0;
+            mdev.full_width = mw; mdev.full_height = mh;
+            CFGradingOptions mg = *grade_opt_in;
+            mg.tile_x0 = 0; mg.tile_y0 = 0;
+            mg.full_width = mw; mg.full_height = mh;
+            mg.tools.mist_amount = 0.0f;
+            int mrc = 0;
+            if (film) {
+                mrc = develop_region(nullptr, eng, small_in.data(), mw, mh, &mdev, nullptr);
+                if (mrc == 0) mrc = cf_engine_output_darkroom(eng, dark_opt_in, nullptr, nullptr, nullptr);
+            } else {
+                mrc = cf_engine_prepare_original(eng, small_in.data(), mw, mh, source == TileSource::OriginalRAW, mdev.base_exposure_ev, nullptr);
+            }
+            if (mrc == 0) mrc = apply_grading_internal(eng, &mg, nil, nullptr, nullptr, nullptr);
+            if (mrc == 0) {
+                id<MTLTexture> fieldTex = make_tex2d(eng->device, mw, mh, MTLPixelFormatRGBA16Float);
+                if (fieldTex) {
+                    id<MTLCommandBuffer> mcb = [eng->queue commandBuffer];
+                    MistParams mp{};
+                    mp.width = mw;
+                    mp.height = mh;
+                    mp.amount = std::clamp(grade_opt_in->tools.mist_amount, 0.0f, 1.0f);
+                    mp.threshold = std::clamp(grade_opt_in->tools.mist_threshold, 0.0f, 1.0f);
+                    mp.warmth = std::clamp(grade_opt_in->tools.mist_warmth, -1.0f, 1.0f);
+                    mp.is_wide = eng->cached_graded_is_wide ? 1u : 0u;
+                    id<MTLComputeCommandEncoder> menc = [mcb computeCommandEncoder];
+                    [menc setTexture:eng->tex_graded_srgb atIndex:0];
+                    [menc setTexture:eng->tex_tmp_a atIndex:1];
+                    [menc setBytes:&mp length:sizeof(mp) atIndex:0];
+                    dispatch_2d(menc, eng->pso_mist_extract, mw, mh);
+                    [menc endEncoding];
+                    const double m_long = static_cast<double>(std::max(mw, mh));
+                    const float r_norm = std::clamp(grade_opt_in->tools.mist_radius, 0.0f, 1.0f);
+                    const double sigma_mist = m_long * (0.0055 + 0.0165 * r_norm);
+                    eng->encode_separable_blur(mcb, eng->tex_tmp_a, fieldTex, eng->tex_tmp_c, sigma_mist);
+                    [mcb commit];
+                    [mcb waitUntilCompleted];
+                    if (mcb.status == MTLCommandBufferStatusCompleted) {
+                        mist_field_tex = fieldTex;
+                    }
+                }
+            }
         }
 
         uint32_t max_tw = std::min(width, tile_size + 2 * halo);
@@ -2424,9 +2589,9 @@ static int render_tiles(
                 } else if (cf_engine_prepare_original(eng,tile_in.data(),tw,th,source==TileSource::OriginalRAW,
                                                        topt.base_exposure_ev,nullptr)!=0) return -2;
                 if (need_transform) {
-                    if (grade && cf_engine_apply_grading(eng, &gopt, nullptr, nullptr, nullptr) != 0) return -4;
+                    if (grade && apply_grading_internal(eng, &gopt, mist_field_tex, nullptr, nullptr, nullptr) != 0) return -4;
                     if (cf_engine_output_transform(eng, grade ? 1 : 0, target_space, CF_SOFT_PROOF_NONE, tile_out.data(), nullptr) != 0) return -4;
-                } else if ((grade || !film) && cf_engine_apply_grading(eng, &gopt, tile_out.data(), nullptr, nullptr) != 0) {
+                } else if ((grade || !film) && apply_grading_internal(eng, &gopt, mist_field_tex, tile_out.data(), nullptr, nullptr) != 0) {
                     return -4;
                 }
 

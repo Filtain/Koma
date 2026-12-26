@@ -2110,7 +2110,8 @@ kernel void k_post_grading(
     if (P.diagnostic==2) { dst_srgb.write(float4(c,1),gid); return; }
     // A point selection is evaluated before the fixed eight bands. Hue is circular.
     if (P.range_h>0 && (P.diagnostic==4 || P.shift_h!=0 || P.shift_s!=0 || P.shift_l!=0)) {
-        float3 hsl=rgb_to_hsl_cf(c);
+        float3 c_key = wide_gamut ? srgb_encode_3(fit_rgb(rec2020_to_srgb(srgb_decode_3(c)), 1.f)) : c;
+        float3 hsl=rgb_to_hsl_cf(c_key);
         float angle=abs(hsl.x-P.point_h);
         float3 dist=float3(min(angle,360.f-angle),abs(hsl.y-P.point_s),abs(hsl.z-P.point_l));
         float3 t=1.f-smoothstep(float3(.3f),float3(1),dist/float3(P.range_h,P.range_s,P.range_l));
@@ -2120,10 +2121,20 @@ kernel void k_post_grading(
             return;
         }
         if (w>0) {
-            hsl.x+=P.shift_h*60.f*w;
-            hsl.y+=P.shift_s*w*(P.shift_s<0?hsl.y:1.f-hsl.y);
-            hsl.z+=P.shift_l*.35f*w;
-            c=hsl_to_rgb_cf(hsl);
+            if (wide_gamut) {
+                float3 lab = lin_rec2020_to_oklab(srgb_decode_3(c));
+                float C = length(lab.yz);
+                float ch_ang = atan2(lab.z, lab.y) + P.shift_h * (60.0f * 0.0174532925f) * w;
+                float C_new = max(C * (1.0f + P.shift_s * 0.85f * w), 0.0f);
+                float L_new = clamp(lab.x + P.shift_l * 0.28f * w * (1.0f - fabs(2.0f * lab.x - 1.0f)), 0.0f, 1.0f);
+                float3 target = float3(L_new, C_new * cos(ch_ang), C_new * sin(ch_ang));
+                c = clamp(srgb_encode_3(fit_lab_rec2020(target, 1.f)), float3(0.0f), float3(1.0f));
+            } else {
+                hsl.x+=P.shift_h*60.f*w;
+                hsl.y+=P.shift_s*w*(P.shift_s<0?hsl.y:1.f-hsl.y);
+                hsl.z+=P.shift_l*.35f*w;
+                c=hsl_to_rgb_cf(hsl);
+            }
         }
     }
     // 6. 8-Hue Perceptual OkLCH HSL with C1 raised-cosine unity partition
@@ -2132,8 +2143,8 @@ kernel void k_post_grading(
                     dot(fabs(P.hsl_sat_0), float4(1.0f)) + dot(fabs(P.hsl_sat_1), float4(1.0f)) +
                     dot(fabs(P.hsl_lum_0), float4(1.0f)) + dot(fabs(P.hsl_lum_1), float4(1.0f))) > 1e-5f;
     if (has_hsl) {
-        float3 hsl_key = rgb_to_hsl_cf(c);
         float3 lin_cur = srgb_decode_3(c);
+        float3 hsl_key = rgb_to_hsl_cf(wide_gamut ? srgb_encode_3(fit_rgb(rec2020_to_srgb(lin_cur), 1.f)) : c);
         float3 lab = wide_gamut ? lin_rec2020_to_oklab(lin_cur) : lin_srgb_to_oklab(lin_cur);
         float C = length(lab.yz);
         float sat_gate = smoothstep(0.012f, 0.075f, C);
@@ -2344,6 +2355,50 @@ kernel void k_mist_composite(
     // Filmic screen-like highlight bloom (wraps softly without hard-clipping whites)
     float3 out_lin = lin + glow * (amt * 0.92f) * (1.0f - 0.52f * lin);
     // Subtle optical shadow-veil characteristic of Tiffen Black Pro-Mist glass
+    float veil = amt * 0.010f * (1.0f - smoothstep(0.0f, 0.32f, y));
+    out_lin += veil * mist_tint_color(P.warmth);
+    float max_c = max3(out_lin.x, out_lin.y, out_lin.z);
+    if (max_c > 0.93f) {
+        float over = max_c - 0.93f;
+        out_lin *= (0.93f + 0.07f * (1.0f - exp(-over / 0.16f))) / max_c;
+    }
+    dst.write(float4(clamp(srgb_encode_3(max(out_lin, float3(0.0f))), float3(0.0f), float3(1.0f)), 1.0f), gid);
+}
+
+struct MistFieldParams {
+    uint width;
+    uint height;
+    uint tile_x0;
+    uint tile_y0;
+    uint full_width;
+    uint full_height;
+    float amount;
+    float warmth;
+    uint is_wide;
+    float _pad0;
+    float _pad1;
+    float _pad2;
+};
+
+kernel void k_mist_composite_field(
+    texture2d<float, access::read> base_tex [[texture(0)]],
+    texture2d<float, access::sample> field_tex [[texture(1)]],
+    texture2d<float, access::write> dst [[texture(2)]],
+    constant MistFieldParams& P [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 uv = (float2(float(P.tile_x0 + gid.x) + 0.5f, float(P.tile_y0 + gid.y) + 0.5f)) /
+                max(float2(float(P.full_width), float(P.full_height)), float2(1.0f));
+    float3 b = clamp(base_tex.read(gid).rgb, float3(0.0f), float3(1.0f));
+    float3 lin = srgb_decode_3(b);
+    float3 glow = max(field_tex.sample(s, uv).rgb, float3(0.0f));
+    float amt = clamp(P.amount, 0.0f, 1.0f);
+    const float3 Yw = P.is_wide ? float3(0.26270021f, 0.67799807f, 0.05930172f)
+                                : float3(0.2126f, 0.7152f, 0.0722f);
+    float y = dot(lin, Yw);
+    float3 out_lin = lin + glow * (amt * 0.92f) * (1.0f - 0.52f * lin);
     float veil = amt * 0.010f * (1.0f - smoothstep(0.0f, 0.32f, y));
     out_lin += veil * mist_tint_color(P.warmth);
     float max_c = max3(out_lin.x, out_lin.y, out_lin.z);

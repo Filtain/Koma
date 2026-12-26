@@ -13,6 +13,8 @@ struct SidecarMeta {
     bool found = false;
     int rating = -1;     // -1 = absent, 0..5 = valid rating
     int colorTag = -1;   // -1 = absent, 0..7 = Koma color tag
+    int favorite = -1;   // -1 = absent, 0 = false, 1 = true
+    bool rejected = false;
     NSString* recipeId = nil;
 };
 
@@ -74,6 +76,23 @@ static inline NSString* extract_xmp_value(NSString* xml, NSString* tagName) {
     return nil;
 }
 
+static inline NSString* xml_attr_or_child(NSArray<NSXMLNode*>* descs, NSArray<NSString*>* names) {
+    for (NSXMLNode* n in descs) {
+        if (![n isKindOfClass:NSXMLElement.class]) continue;
+        NSXMLElement* el = (NSXMLElement*)n;
+        for (NSString* name in names) {
+            NSXMLNode* attr = [el attributeForName:name];
+            if (attr && attr.stringValue.length) return attr.stringValue;
+            for (NSXMLNode* ch in el.children) {
+                if (ch.kind == NSXMLElementKind && [ch.name isEqualToString:name] && ch.stringValue.length) {
+                    return [ch.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                }
+            }
+        }
+    }
+    return nil;
+}
+
 [[maybe_unused]] static SidecarMeta read_sidecar(NSString* photoPath) {
     SidecarMeta out;
     NSString* xp = sidecar_path_for_photo(photoPath, true);
@@ -82,16 +101,45 @@ static inline NSString* extract_xmp_value(NSString* xml, NSString* tagName) {
     if (!xml.length) return out;
     out.found = true;
 
-    NSString* rStr = extract_xmp_value(xml, @"xmp:Rating");
+    NSString* rStr = nil;
+    NSString* lStr = nil;
+    NSString* favStr = nil;
+    NSString* rec = nil;
+
+    NSError* parseErr = nil;
+    NSXMLDocument* doc = [[NSXMLDocument alloc] initWithXMLString:xml options:0 error:&parseErr];
+    if (doc && !parseErr) {
+        NSArray<NSXMLNode*>* descs = [doc nodesForXPath:@"//*[local-name()='Description']" error:nil];
+        if (descs.count) {
+            rStr = xml_attr_or_child(descs, @[@"xmp:Rating", @"xap:Rating"]);
+            lStr = xml_attr_or_child(descs, @[@"xmp:Label", @"xap:Label"]);
+            favStr = xml_attr_or_child(descs, @[@"koma:Favorite"]);
+            rec = xml_attr_or_child(descs, @[@"koma:RecipeId"]);
+        }
+    } else {
+        rStr = extract_xmp_value(xml, @"xmp:Rating") ?: extract_xmp_value(xml, @"xap:Rating");
+        lStr = extract_xmp_value(xml, @"xmp:Label") ?: extract_xmp_value(xml, @"xap:Label");
+        favStr = extract_xmp_value(xml, @"koma:Favorite");
+        rec = extract_xmp_value(xml, @"koma:RecipeId");
+    }
+
     if (rStr.length) {
         int r = [rStr intValue];
-        if (r >= 0 && r <= 5) out.rating = r;
+        if (r == -1) {
+            out.rejected = true;
+            out.rating = 0;
+        } else if (r >= 0 && r <= 5) {
+            out.rating = r;
+        }
     }
-    NSString* lStr = extract_xmp_value(xml, @"xmp:Label");
     if (lStr.length) {
         out.colorTag = label_to_color_tag(lStr);
     }
-    NSString* rec = extract_xmp_value(xml, @"koma:RecipeId");
+    if (favStr.length) {
+        NSString* fl = favStr.lowercaseString;
+        if ([fl isEqualToString:@"true"] || [fl isEqualToString:@"1"]) out.favorite = 1;
+        else if ([fl isEqualToString:@"false"] || [fl isEqualToString:@"0"]) out.favorite = 0;
+    }
     if (rec.length) out.recipeId = rec;
     return out;
 }
@@ -150,12 +198,27 @@ static inline void ensure_xml_namespace(NSXMLElement* elem, NSString* prefix, NS
                     ensure_xml_namespace(desc, @"xmp", @"http://ns.adobe.com/xap/1.0/");
                     ensure_xml_namespace(desc, @"koma", @"https://koma.dev/ns/darkroom/1.0/");
 
-                    // Remove conflicting child-element forms of Rating/Label before writing canonical attributes
-                    NSArray<NSXMLNode*>* children = [desc.children copy];
-                    for (NSXMLNode* ch in children) {
-                        if (ch.kind == NSXMLElementKind &&
-                            ([ch.name isEqualToString:@"xmp:Rating"] || [ch.name isEqualToString:@"xmp:Label"])) {
-                            [ch detach];
+                    // Clean conflicting Rating/Label/koma:* attributes & child elements across ALL Description blocks
+                    // so multi-Description Lightroom/Photo Mechanic XMP files never retain stale ratings.
+                    for (NSXMLNode* dn in descs) {
+                        if (![dn isKindOfClass:NSXMLElement.class]) continue;
+                        NSXMLElement* dEl = (NSXMLElement*)dn;
+                        if (dEl != desc) {
+                            for (NSString* dupAttr in @[@"xmp:Rating", @"xap:Rating", @"xmp:Label", @"xap:Label",
+                                                        @"koma:Favorite", @"koma:RecipeId", @"koma:FilmCode", @"koma:RenderVersion"]) {
+                                [dEl removeAttributeForName:dupAttr];
+                            }
+                        } else {
+                            [dEl removeAttributeForName:@"xap:Rating"];
+                            [dEl removeAttributeForName:@"xap:Label"];
+                        }
+                        NSArray<NSXMLNode*>* children = [dEl.children copy];
+                        for (NSXMLNode* ch in children) {
+                            if (ch.kind == NSXMLElementKind &&
+                                ([ch.name isEqualToString:@"xmp:Rating"] || [ch.name isEqualToString:@"xap:Rating"] ||
+                                 [ch.name isEqualToString:@"xmp:Label"] || [ch.name isEqualToString:@"xap:Label"])) {
+                                [ch detach];
+                            }
                         }
                     }
 
@@ -169,7 +232,9 @@ static inline void ensure_xml_namespace(NSXMLElement* elem, NSString* prefix, NS
                     set_or_replace_xml_attr(desc, @"koma:FilmCode", filmCode);
                     set_or_replace_xml_attr(desc, @"koma:RenderVersion", [NSString stringWithFormat:@"%d", rv]);
 
-                    NSString* merged = [doc XMLStringWithOptions:NSXMLNodePrettyPrint];
+                    // Serialize with standard Adobe double-quoted attributes while preserving
+                    // existing whitespace and <?xpacket?> processing instructions parsed with NSXMLNodePreserveAll.
+                    NSString* merged = [doc XMLStringWithOptions:NSXMLNodeOptionsNone];
                     if (merged.length) {
                         if (![merged hasSuffix:@"\n"]) merged = [merged stringByAppendingString:@"\n"];
                         NSError* err = nil;

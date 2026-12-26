@@ -328,17 +328,21 @@
                         [messages addObject:[NSString stringWithFormat:@"%@　%@",path ?: name,issue]];
                     }
                     ++processed;
-                    if (output.error) break;
+                    // Only pause the whole batch on destination folder/disk errors; per-photo
+                    // memory/dimension errors (ENOMEM/EFBIG) should record the failure and continue.
+                    if (output.error && output.error != ENOMEM && output.error != EFBIG) break;
+                    output.error = 0;
                 }
             }
-            NSDictionary* info=@{@"state":output.error ? @"paused" : (processed<ids.count ? @"cancelled":@"done"),
+            const bool fatalDestError = (output.error && output.error != ENOMEM && output.error != EFBIG);
+            NSDictionary* info=@{@"state":fatalDestError ? @"paused" : (processed<ids.count ? @"cancelled":@"done"),
                 @"done":@(processed-failed.count),@"total":@(ids.count),@"numbered":@(numbered),
                 @"failed":@(failed.count),@"remaining":@(ids.count-processed),@"folderName":folder.lastPathComponent ?: @""};
             dispatch_async(dispatch_get_main_queue(), ^{
                 self->_batchActive=false;
                 [self callJS:@"onBatchExportProgress" withDict:info];
                 if (!failed.count) return;
-                if (output.error) {
+                if (fatalDestError) {
                     if (processed<ids.count) [failed addObjectsFromArray:[ids subarrayWithRange:NSMakeRange(processed,ids.count-processed)]];
                     [self presentInterrupted:messages remaining:ids.count-processed resume:^(NSURL* newFolder) {
                         [self startBatch:failed fallback:fallback folder:newFolder format:fmt ext:ext];

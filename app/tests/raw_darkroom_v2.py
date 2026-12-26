@@ -349,7 +349,23 @@ int main(int argc, char** argv) {
         assert sha256_file(c1_db) == c1_sha_before, "Capture One .cocatalogdb was modified!"
         assert not (root / "MyShoot.lrcat-wal").exists()
         assert not (c1_pkg / "Studio.cocatalogdb-wal").exists()
-        print("PASS external catalogs strictly untouched byte-for-byte (SHA-256 verified)")
+
+        # Verify WAL-mode Lightroom catalog (with live uncommitted -wal frames) also mounts cleanly read-only!
+        wal_cat = root / "WalShoot.lrcat"
+        shutil.copy2(lrcat, wal_cat)
+        wcon = sqlite3.connect(str(wal_cat))
+        wcon.execute("PRAGMA journal_mode=WAL;")
+        wcon.execute("PRAGMA wal_autocheckpoint=0;")
+        wcon.execute("UPDATE Adobe_images SET rating=4 WHERE id_local=1001;")
+        wcon.commit()
+        assert (root / "WalShoot.lrcat-wal").exists() and (root / "WalShoot.lrcat-wal").stat().st_size > 0
+        try:
+            res_wal = subprocess.run([str(harness_bin), str(wal_cat), str(c1_pkg), str(p1), str(p2)],
+                                     capture_output=True, text=True, check=True)
+            assert "PASS native LensDB" in res_wal.stdout
+        finally:
+            wcon.close()
+        print("PASS external catalogs strictly untouched byte-for-byte + live WAL-mode catalog mount verified")
 
 
 def main():

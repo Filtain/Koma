@@ -68,17 +68,54 @@
             [self pushLibraryRefresh];
         }
         // Silently backfill structured EXIF columns (lens/focal/aperture/ISO/shutter) for legacy catalogs
-        dispatch_async(_libQueue, ^{
-            NSInteger totalUpdated = 0;
-            for (int round = 0; round < 32; ++round) {
+        // in low-priority non-blocking slices so startup photo load & saves never stall on _libQueue.
+        __block void (^runBackfillSlice)(int, NSInteger) = nil;
+        __block __weak void (^weakBackfill)(int, NSInteger) = nil;
+        runBackfillSlice = ^(int round, NSInteger totalUpdated) {
+            if (self->_sessionStopped.load()) {
+                runBackfillSlice = nil;
+                return;
+            }
+            if (round >= 32) {
+                if (totalUpdated > 0 && !self->_sessionStopped.load()) {
+                    dispatch_async(self->_libQueue, ^{
+                        if (self->_sessionStopped.load()) return;
+                        NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (!self->_sessionStopped.load()) [self callJS:@"onLibraryData" withDict:snap];
+                        });
+                    });
+                }
+                runBackfillSlice = nil;
+                return;
+            }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                if (self->_sessionStopped.load()) {
+                    runBackfillSlice = nil;
+                    return;
+                }
                 NSInteger n = [self.library backfillMissingExifBatch:64];
-                if (n < 0) break;
-                totalUpdated += n;
-            }
-            if (totalUpdated > 0) {
-                NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
-                dispatch_async(dispatch_get_main_queue(), ^{ [self callJS:@"onLibraryData" withDict:snap]; });
-            }
+                if (n < 0 || self->_sessionStopped.load()) {
+                    if (totalUpdated > 0 && !self->_sessionStopped.load()) {
+                        dispatch_async(self->_libQueue, ^{
+                            if (self->_sessionStopped.load()) return;
+                            NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (!self->_sessionStopped.load()) [self callJS:@"onLibraryData" withDict:snap];
+                            });
+                        });
+                    }
+                    runBackfillSlice = nil;
+                    return;
+                }
+                void (^next)(int, NSInteger) = weakBackfill;
+                if (next) next(round + 1, totalUpdated + n);
+            });
+        };
+        weakBackfill = runBackfillSlice;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
+                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            if (runBackfillSlice) runBackfillSlice(0, 0);
         });
         return;
     }
@@ -222,14 +259,22 @@
                 _prevH = hdEntry->height;
                 _gpuNegativePhotoId.clear();
                 _gpuDarkroomPhotoId.clear();
+#ifdef KOMA_USE_METAL_CANVAS
+                _canvasComparePhotoId.clear();
+                _canvasCompareGeomKey.clear();
+#endif
+                NSData* alignedOrig = hdEntry->original(_renderVersion == 1, _lastFrameOpt.corrections, _renderVersion >= 8);
+                uint64_t origVer = ++_frameSeq;
                 {
                     std::lock_guard<std::mutex> lk(_imgMutex);
-                    _origJpeg = hdEntry->origJpeg;
+                    _origJpeg = alignedOrig;
+                    _originalVersion = origVer;
                 }
                 [self callJS:@"onPreviewHDReady" withDict:@{
                     @"photoId": pid,
                     @"width": @(hdEntry->width),
                     @"height": @(hdEntry->height),
+                    @"originalVersion": @(origVer),
                 }];
             });
         });
@@ -251,21 +296,38 @@
         panel.accessoryView = accessory;
         [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse resp) {
             if (resp != NSModalResponseOK || !panel.URL) return;
+            NSDictionary* expOpts = [accessory settings];
+            if (!expOpts) {
+                [self callJS:@"onToast" withDict:@{@"message": en
+                    ? @"Invalid output dimensions. Check pixel/percent values."
+                    : @"输出尺寸无效，未导出。请检查像素值或百分比。"}];
+                return;
+            }
             NSURL* dirURL = panel.URL;
             NSString* fmt = [accessory tagName];
             NSString* ext = [accessory fileExtension];
-            NSDictionary* expOpts = [accessory settings];
+            self->_batchActive = true;
+            self->_batchCancelRequested.store(false);
             dispatch_async(self->_libQueue, ^{
                 NSArray* variants = [self.library variantsForPhotoId:pid];
-                if (!variants.count) return;
+                if (!variants.count) {
+                    dispatch_async(dispatch_get_main_queue(), ^{ self->_batchActive = false; });
+                    return;
+                }
                 NSString* stem = path.lastPathComponent.stringByDeletingPathExtension;
-                self->_batchActive = true;
-                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                int total = (int)variants.count;
+                [self callJS:@"onBatchExportProgress" withDict:@{@"state": @"working", @"done": @0, @"total": @(total)}];
+                // Serialize on _gpuQueue so CFMetalEngine & GPU texture state never race with live UI renders!
+                dispatch_async(self->_gpuQueue, ^{
                     int okCnt = 0;
-                    int total = (int)variants.count;
+                    int processed = 0;
                     for (int idx = 0; idx < total; ++idx) @autoreleasepool {
+                        if (self->_batchCancelRequested.load()) break;
                         NSDictionary* v = variants[idx];
                         NSString* vname = [v[@"name"] isKindOfClass:NSString.class] ? v[@"name"] : [NSString stringWithFormat:@"v%d", idx + 1];
+                        [self callJS:@"onBatchExportProgress" withDict:@{
+                            @"state": @"working", @"done": @(processed), @"total": @(total), @"fileName": vname
+                        }];
                         NSMutableCharacterSet* bad = [NSMutableCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|"];
                         [bad formUnionWithCharacterSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
                         NSString* safe = [[vname componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
@@ -278,12 +340,21 @@
                         if ([self exportPhoto:path photoId:pid params:p formatTag:fmt targetURL:target savedURL:&saved destination:&dest]) {
                             ++okCnt;
                         }
+                        ++processed;
                     }
-                    self->_batchActive = false;
-                    NSString* msg = en
-                        ? [NSString stringWithFormat:@"Exported %d/%d virtual copies", okCnt, total]
-                        : [NSString stringWithFormat:@"已导出 %d/%d 个虚拟副本", okCnt, total];
-                    [self callJS:@"onToast" withDict:@{@"message": msg}];
+                    const bool cancelled = self->_batchCancelRequested.load();
+                    NSDictionary* doneInfo = @{
+                        @"state": cancelled ? @"cancelled" : @"done",
+                        @"done": @(okCnt),
+                        @"total": @(total),
+                        @"failed": @(processed - okCnt),
+                        @"remaining": @(total - processed),
+                        @"folderName": dirURL.lastPathComponent ?: @"",
+                    };
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        self->_batchActive = false;
+                        [self callJS:@"onBatchExportProgress" withDict:doneInfo];
+                    });
                 });
             });
         }];
@@ -331,14 +402,15 @@
             cf_engine_set_source(_engine, vver, (vDirect || vJpegOff) ? 0.f : _activePreview->jpegStrength);
             auto pixels = _activePreview->linearRgba.data();
             std::unique_ptr<float,decltype(&free)> corrected(nullptr,&free);
-            const bool useInput = _isRaw && !vDirect && vdev.adjustRaw(_activePreview->highlightTrim);
+            const bool useInput = _isRaw && ((!vDirect && vdev.adjustRaw(_activePreview->highlightTrim)) ||
+                                             (vDirect && (vdev.hasRawWb() || vdev.rawHighlightMode != 0)));
             if (useInput || KomaPhoto::hasCorrections(vframe.corrections)) {
                 const size_t bytes = size_t(_prevW) * _prevH * 4 * sizeof(float);
                 corrected.reset(static_cast<float*>(malloc(bytes)));
                 if (!corrected) return;
                 memcpy(corrected.get(), pixels, bytes);
                 pixels = corrected.get();
-                if (useInput) vdev.applyRaw(pixels, size_t(_prevW) * _prevH, _activePreview->highlightTrim);
+                if (useInput) vdev.applyRaw(pixels, size_t(_prevW) * _prevH, _activePreview->highlightTrim, !vDirect);
                 if (!KomaPhoto::correct(pixels, _prevW, _prevH, vframe.corrections)) return;
             }
             bool renderOk = false;
@@ -445,9 +517,10 @@
         NSDictionary* fallback = body[@"fallbackEdit"];
         if (![ids isKindOfClass:NSArray.class] || ![mount isKindOfClass:NSDictionary.class] ||
             ![fallback isKindOfClass:NSDictionary.class]) return;
+        NSArray* uniqueIds = [[NSOrderedSet orderedSetWithArray:ids] array];
         dispatch_async(_libQueue, ^{
             NSMutableDictionary* edits=[NSMutableDictionary dictionary];
-            for (NSString* pid in ids) {
+            for (NSString* pid in uniqueIds) {
                 @autoreleasepool {
                     NSDictionary* row = [self.library photoById:pid];
                     if (!row) continue;
@@ -467,10 +540,14 @@
                     if (data) edits[pid]=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
                 }
             }
-            if (edits.count!=ids.count || ![self.library saveEditBatch:edits]) { [self catalogWriteFailed]; return; }
+            if (edits.count!=uniqueIds.count || ![self.library saveEditBatch:edits]) { [self catalogWriteFailed]; return; }
+            {
+                std::lock_guard<std::mutex> lk(_cacheMutex);
+                _frameLRU.clear();
+            }
             NSInteger count=edits.count;
             [self callJS:@"onLibraryData" withDict:[self.library queryLibrary:self.lastLibraryFilter]];
-            [_pendingWrites removeObjectsForKeys:ids]; _saveFailed=(_pendingWrites.count!=0);
+            [_pendingWrites removeObjectsForKeys:uniqueIds]; _saveFailed=(_pendingWrites.count!=0);
             [self callJS:@"onToast" withDict:@{@"message":[NSString stringWithFormat:@"已为 %ld 张照片应用装裱",(long)count]}];
         });
         return;
@@ -480,11 +557,12 @@
         NSArray* pids = body[@"photoIds"];
         NSDictionary* editObj = body[@"edit"];
         if ([pids isKindOfClass:[NSArray class]] && pids.count > 0 && [editObj isKindOfClass:[NSDictionary class]]) {
+            NSArray* uniquePids = [[NSOrderedSet orderedSetWithArray:pids] array];
             dispatch_async(_libQueue, ^{
                 // Composition, repairs and RAW calibration belong to the target, even
                 // when replacing all portable color and darkroom settings.
                 NSMutableDictionary* edits=[NSMutableDictionary dictionary];
-                for (NSString* pid in pids) @autoreleasepool {
+                for (NSString* pid in uniquePids) @autoreleasepool {
                     NSDictionary* row=[self.library photoById:pid];
                     if (!row) continue;
                     NSString* json=_pendingWrites[pid] ?: row[@"editJson"];
@@ -499,8 +577,12 @@
                     if (data) edits[pid]=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
                 }
                 NSInteger cnt=edits.count;
-                if (edits.count!=pids.count || ![self.library saveEditBatch:edits]) { [self catalogWriteFailed]; return; }
-                [_pendingWrites removeObjectsForKeys:pids]; _saveFailed=(_pendingWrites.count!=0);
+                if (edits.count!=uniquePids.count || ![self.library saveEditBatch:edits]) { [self catalogWriteFailed]; return; }
+                {
+                    std::lock_guard<std::mutex> lk(_cacheMutex);
+                    _frameLRU.clear();
+                }
+                [_pendingWrites removeObjectsForKeys:uniquePids]; _saveFailed=(_pendingWrites.count!=0);
                 NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
                 [self callJS:@"onLibraryData" withDict:snap];
                 [self callJS:@"onToast" withDict:@{@"message": [NSString stringWithFormat:@"已将胶卷与色彩配方应用到 %ld 张照片", (long)cnt]}];
@@ -541,10 +623,13 @@
         if (aid.length > 0) {
             dispatch_async(_libQueue, ^{
                 if (![self.library deleteAlbum:aid]) { [self catalogWriteFailed]; return; }
-                NSMutableDictionary* remaining = [self.lastLibraryFilter mutableCopy];
-                remaining[@"scope"] = @"all";
-                [remaining removeObjectForKey:@"albumId"];
-                self.lastLibraryFilter = remaining;
+                if ([self.lastLibraryFilter[@"scope"] isEqualToString:@"album"] &&
+                    [self.lastLibraryFilter[@"albumId"] isEqualToString:aid]) {
+                    NSMutableDictionary* remaining = [self.lastLibraryFilter mutableCopy];
+                    remaining[@"scope"] = @"all";
+                    [remaining removeObjectForKey:@"albumId"];
+                    self.lastLibraryFilter = remaining;
+                }
                 NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
                 [self callJS:@"onLibraryData" withDict:snap];
             });
@@ -571,6 +656,14 @@
         if ([pids isKindOfClass:[NSArray class]] && pids.count > 0) {
             dispatch_async(_libQueue, ^{
                 if (![self.library removePhotoIdsFromLibrary:pids]) { [self catalogWriteFailed]; return; }
+                for (NSString* pid in pids) {
+                    NSString* rp = [self rawPreviewCachePathForPhotoId:pid];
+                    if (rp.length) [NSFileManager.defaultManager removeItemAtPath:rp error:nil];
+                }
+                {
+                    std::lock_guard<std::mutex> lk(_cacheMutex);
+                    _frameLRU.clear();
+                }
                 [_pendingWrites removeObjectsForKeys:pids]; _saveFailed=(_pendingWrites.count!=0);
                 NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
                 [self callJS:@"onLibraryData" withDict:snap];
@@ -605,16 +698,18 @@
         uint64_t ticket = ++_latestDevTicket;
         dispatch_async(_gpuQueue, ^{
             if (ticket != _latestDevTicket.load() || !_activePreview || !_engine) return;
+            std::string pidStr = activePid ? activePid.UTF8String : "";
+            if (!pidStr.empty() && _activePreview->photoId != pidStr) return;
 
             KomaDevelopOptions dev=develop_options(editDict,0.f);
             _renderVersion = render_version(editDict);
             _jpegDisabled = jpeg_disabled(editDict);
             dev.base_exposure_ev = _activePreview->meteredEv(_renderVersion == 1);
-            dev.user_exposure_ev = userEv;
-            dev.push_stops = pushStops;
-            dev.format_width_mm = formatMm;
+            if (body[@"userExposureEv"]) dev.user_exposure_ev = userEv;
+            if (body[@"pushStops"]) dev.push_stops = pushStops;
+            if (body[@"formatMm"] && formatMm > 0.f) dev.format_width_mm = formatMm;
             dev.crop_fraction = 1.0f;
-            dev.enable_grain = enableGrain;
+            if (body[@"enableGrain"]) dev.enable_grain = enableGrain;
             if (grainAmtNum) {
                 dev.optics_flags |= CF_OPTICS_FLAG_GRAIN_AMOUNT;
                 dev.grain_amount = std::clamp([grainAmtNum floatValue], 0.0f, 2.0f);
@@ -628,7 +723,7 @@
             CFFilmFrameOptions fopt{};
             cf_parse_film_frame_options(editDict, _currentCapturedAt, activePid, &fopt, _currentMetadata);
             fopt.recipe_id = frame_stock_id(rid);
-            fopt.format_width_mm = formatMm;
+            fopt.format_width_mm = dev.format_width_mm;
 
             _activeRecipeId = rid;
             _lastDevOpt = dev;
@@ -639,7 +734,6 @@
             double devMs = 0.0, darkMs = 0.0, gradeMs = 0.0;
             std::vector<float> outSrgb(static_cast<size_t>(_prevW) * _prevH * 4);
             CFHistogramData hist{};
-            std::string pidStr = activePid ? activePid.UTF8String : "";
             _gpuNegativePhotoId.clear();
             _gpuDarkroomPhotoId.clear();
             if (![self prepareGradeInput:pidStr developMs:&devMs darkMs:&darkMs]) return;
@@ -654,7 +748,7 @@
             if (!jpg.length) { [self callJS:@"onError" withDict:@{@"message":@"无法生成修整预览"}]; return; }
             NSDictionary* histDict = histogram_to_dict(hist);
             if (!pidStr.empty()) {
-                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode);
+                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode, _prevW, _prevH);
                 [self storeFrameCache:fkey jpeg:jpg hist:histDict inset:frameInset];
             }
             uint64_t ver = ++_frameSeq;
@@ -691,6 +785,7 @@
         dispatch_async(_gpuQueue, ^{
             if (ticket != _latestDarkTicket.load() || !_activePreview || !_engine) return;
             std::string pidStr = activePid ? activePid.UTF8String : "";
+            if (!pidStr.empty() && _activePreview->photoId != pidStr) return;
             if (_activeRecipeId==originalProfile) return;
 
             _lastDarkOpt = dark;
@@ -717,7 +812,7 @@
             if (!jpg.length) { [self callJS:@"onError" withDict:@{@"message":@"无法生成修整预览"}]; return; }
             NSDictionary* histDict = histogram_to_dict(hist);
             if (!pidStr.empty()) {
-                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode);
+                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode, _prevW, _prevH);
                 [self storeFrameCache:fkey jpeg:jpg hist:histDict inset:frameInset];
             }
             uint64_t ver = ++_frameSeq;
@@ -822,6 +917,7 @@
         dispatch_async(_gpuQueue, ^{
             if (ticket != _latestGradeTicket.load() || !_activePreview || !_engine) return;
             std::string pidStr = activePid ? activePid.UTF8String : "";
+            if (!pidStr.empty() && _activePreview->photoId != pidStr) return;
             if (![self ensureGpuDarkroomReadyForPhoto:pidStr]) return;
             _lastGrading = gopt;
             if (editDict) {
@@ -864,7 +960,7 @@
             if (!jpg.length) { [self callJS:@"onError" withDict:@{@"message":@"无法生成修整预览"}]; return; }
             NSDictionary* histDict = histogram_to_dict(hist);
             if (!view && !pidStr.empty()) {
-                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode);
+                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode, _prevW, _prevH);
                 [self storeFrameCache:fkey jpeg:jpg hist:histDict inset:frameInset];
             }
             uint64_t ver = ++_frameSeq;
@@ -892,6 +988,7 @@
         dispatch_async(_gpuQueue, ^{
             if (ticket != _latestFrameTicket.load() || !_activePreview || !_engine) return;
             std::string pidStr = activePid ? activePid.UTF8String : "";
+            if (!pidStr.empty() && _activePreview->photoId != pidStr) return;
             if (![self ensureGpuDarkroomReadyForPhoto:pidStr]) return;
 
             cf_parse_film_frame_options(editDict, _currentCapturedAt, activePid, &_lastFrameOpt, _currentMetadata);
@@ -912,7 +1009,7 @@
             if (!jpg.length) { [self callJS:@"onError" withDict:@{@"message":@"无法生成修整预览"}]; return; }
             NSDictionary* histDict = histogram_to_dict(hist);
             if (!pidStr.empty()) {
-                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode);
+                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, self.softProofMode, _prevW, _prevH);
                 [self storeFrameCache:fkey jpeg:jpg hist:histDict inset:frameInset];
             }
             uint64_t ver = ++_frameSeq;
@@ -940,6 +1037,7 @@
         dispatch_async(_gpuQueue, ^{
             if (ticket != _latestGradeTicket.load() || !_activePreview || !_engine) return;
             std::string pidStr = activePid ? activePid.UTF8String : "";
+            if (!pidStr.empty() && _activePreview->photoId != pidStr) return;
             if (![self ensureGpuDarkroomReadyForPhoto:pidStr]) return;
 
             double gradeMs = 0.0;
@@ -956,7 +1054,7 @@
             if (!jpg.length) return;
             NSDictionary* histDict = histogram_to_dict(hist);
             if (!pidStr.empty()) {
-                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, nextMode);
+                std::string fkey = make_frame_cache_key(pidStr, _activeRecipeId, _lastDevOpt, _lastDarkOpt, _lastGrading, _lastFrameOpt, _renderVersion, _jpegDisabled, nextMode, _prevW, _prevH);
                 [self storeFrameCache:fkey jpeg:jpg hist:histDict inset:frameInset];
             }
             uint64_t ver = ++_frameSeq;
@@ -1038,15 +1136,16 @@
         panel.allowedContentTypes = @[UTTypeImage];
         [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse resp) {
             if (resp != NSModalResponseOK || !panel.URL) return;
-            NSData* refData = [NSData dataWithContentsOfURL:panel.URL];
-            if (!refData.length) {
-                [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"无法读取参考图文件"}];
-                return;
-            }
-            NSString* refName = panel.URL.lastPathComponent ?: @"参考图";
+            NSURL* refURL = panel.URL;
+            NSString* refName = refURL.lastPathComponent ?: @"参考图";
             dispatch_async(_gpuQueue, ^{
+                NSData* refData = [NSData dataWithContentsOfURL:refURL];
+                if (!refData.length) {
+                    [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"无法读取参考图文件"}];
+                    return;
+                }
                 auto entry = _activePreview;
-                NSData* srcData = entry ? entry->origJpeg : nil;
+                NSData* srcData = entry ? (entry->wideOrigJpeg.length ? entry->wideOrigJpeg : entry->origJpeg) : nil;
                 if (!srcData.length) {
                     [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"请先打开一张要调色的照片"}];
                     return;
@@ -1074,23 +1173,22 @@
     if ([action isEqualToString:@"analyzeReferencePhoto"]) {
         NSString* b64 = [body[@"base64"] isKindOfClass:[NSString class]] ? body[@"base64"] : nil;
         NSString* refPath = [body[@"path"] isKindOfClass:[NSString class]] ? body[@"path"] : nil;
-        NSString* refName = [body[@"name"] isKindOfClass:[NSString class]] ? body[@"name"] : @"参考图";
-        NSData* refData = nil;
-        if (b64.length > 0) {
-            NSRange comma = [b64 rangeOfString:@","];
-            NSString* rawB64 = comma.location != NSNotFound ? [b64 substringFromIndex:comma.location + 1] : b64;
-            refData = [[NSData alloc] initWithBase64EncodedString:rawB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
-        } else if (refPath.length > 0) {
-            refData = [NSData dataWithContentsOfFile:refPath];
-            if (!body[@"name"]) refName = refPath.lastPathComponent;
-        }
-        if (!refData.length) {
-            [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"未读取到有效的参考图数据"}];
-            return;
-        }
+        NSString* refName = [body[@"name"] isKindOfClass:[NSString class]] ? body[@"name"] : (refPath.length ? refPath.lastPathComponent : @"参考图");
         dispatch_async(_gpuQueue, ^{
+            NSData* refData = nil;
+            if (b64.length > 0) {
+                NSRange comma = [b64 rangeOfString:@","];
+                NSString* rawB64 = comma.location != NSNotFound ? [b64 substringFromIndex:comma.location + 1] : b64;
+                refData = [[NSData alloc] initWithBase64EncodedString:rawB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+            } else if (refPath.length > 0) {
+                refData = [NSData dataWithContentsOfFile:refPath];
+            }
+            if (!refData.length) {
+                [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"未读取到有效的参考图数据"}];
+                return;
+            }
             auto entry = _activePreview;
-            NSData* srcData = entry ? entry->origJpeg : nil;
+            NSData* srcData = entry ? (entry->wideOrigJpeg.length ? entry->wideOrigJpeg : entry->origJpeg) : nil;
             if (!srcData.length) {
                 [self callJS:@"onReferenceAnalyzed" withDict:@{@"ok":@NO, @"message":@"请先打开一张要调色的照片"}];
                 return;
@@ -1157,6 +1255,10 @@
     }
 
     if ([action isEqualToString:@"exportDiptych"]) {
+        if (_singleActive || _batchActive || _switching || _migrating) {
+            [self callJS:@"onToast" withDict:@{@"message": @"请等待当前导出任务完成"}];
+            return;
+        }
         NSString* leftId = [body[@"leftPhotoId"] isKindOfClass:NSString.class] ? body[@"leftPhotoId"] : nil;
         NSString* rightId = [body[@"rightPhotoId"] isKindOfClass:NSString.class] ? body[@"rightPhotoId"] : nil;
         int style = [body[@"style"] intValue];
@@ -1174,6 +1276,7 @@
             NSString* fmtTag = [ext isEqualToString:@"png"] ? @"png"
                              : (([ext isEqualToString:@"tif"] || [ext isEqualToString:@"tiff"]) ? @"tiff16" : @"jpg");
             BOOL bits16 = [fmtTag isEqualToString:@"tiff16"];
+            self->_singleActive = true;
             [self callJS:@"onToast" withDict:@{@"message": @"正在高分辨率冲印半格双联…"}];
             dispatch_async(_gpuQueue, ^{
                 std::string ridL, codeL;
@@ -1182,6 +1285,7 @@
                 if (!imgL || !imgR) {
                     if (imgL) CGImageRelease(imgL);
                     if (imgR) CGImageRelease(imgR);
+                    dispatch_async(dispatch_get_main_queue(), ^{ self->_singleActive = false; });
                     [self callJS:@"onToast" withDict:@{@"message": @"半格双联渲染失败，请检查原片是否在线"}];
                     return;
                 }
@@ -1196,6 +1300,7 @@
                 ExportDestination dest(targetURL.URLByDeletingLastPathComponent);
                 bool ok = composed && save_cgimage_to_url(composed, targetURL, fmtTag, &saved, &dest, 0.95);
                 if (composed) CGImageRelease(composed);
+                dispatch_async(dispatch_get_main_queue(), ^{ self->_singleActive = false; });
                 [self callJS:@"onToast" withDict:@{@"message": ok
                     ? [NSString stringWithFormat:@"已导出半格双联：%@", saved.lastPathComponent]
                     : dest.message()}];
@@ -1205,6 +1310,10 @@
     }
 
     if ([action isEqualToString:@"exportContactSheet"]) {
+        if (_singleActive || _batchActive || _switching || _migrating) {
+            [self callJS:@"onToast" withDict:@{@"message": @"请等待当前导出任务完成"}];
+            return;
+        }
         NSArray* pids = [body[@"photoIds"] isKindOfClass:NSArray.class] ? body[@"photoIds"] : nil;
         NSString* title = [body[@"title"] isKindOfClass:NSString.class] ? body[@"title"] : @"KOMA LIGHT TABLE · CONTACT SHEET";
         int theme = [body[@"theme"] intValue];
@@ -1221,12 +1330,15 @@
                              : (([ext isEqualToString:@"tif"] || [ext isEqualToString:@"tiff"]) ? @"tiff16" : @"jpg");
             BOOL bits16 = [fmtTag isEqualToString:@"tiff16"];
             NSArray* capped = pids.count > 48 ? [pids subarrayWithRange:NSMakeRange(0, 48)] : pids;
+            self->_singleActive = true;
+            self->_batchCancelRequested.store(false);
             [self callJS:@"onToast" withDict:@{@"message": [NSString stringWithFormat:@"正在冲印 %lu 张接触印相表…", (unsigned long)capped.count]}];
             dispatch_async(_gpuQueue, ^{
                 NSMutableArray* items = [NSMutableArray arrayWithCapacity:capped.count];
                 std::vector<CGImageRef> owned;
                 owned.reserve(capped.count);
                 for (NSUInteger i = 0; i < capped.count; ++i) @autoreleasepool {
+                    if (self->_batchCancelRequested.load()) break;
                     NSString* pid = capped[i];
                     if (![pid isKindOfClass:NSString.class]) continue;
                     float fmtMm = 36.f;
@@ -1241,15 +1353,17 @@
                         @"label": code.empty() ? @"KOMA" : [NSString stringWithUTF8String:code.c_str()],
                     }];
                 }
-                CGImageRef sheet = cf_render_contact_sheet(items, title, theme, bits16);
+                CGImageRef sheet = (!self->_batchCancelRequested.load() && items.count)
+                    ? cf_render_contact_sheet(items, title, theme, bits16) : nullptr;
                 for (CGImageRef r : owned) CGImageRelease(r);
                 NSURL* saved = nil;
                 ExportDestination dest(targetURL.URLByDeletingLastPathComponent);
                 bool ok = sheet && save_cgimage_to_url(sheet, targetURL, fmtTag, &saved, &dest, 0.95);
                 if (sheet) CGImageRelease(sheet);
+                dispatch_async(dispatch_get_main_queue(), ^{ self->_singleActive = false; });
                 [self callJS:@"onToast" withDict:@{@"message": ok
                     ? [NSString stringWithFormat:@"已导出灯箱接触印相表：%@", saved.lastPathComponent]
-                    : dest.message()}];
+                    : (self->_batchCancelRequested.load() ? @"已取消接触印相表导出" : dest.message())}];
             });
         }];
         return;
@@ -1281,45 +1395,13 @@
                 [self callJS:@"onAutoGradeResult" withDict:@{@"ok": @NO, @"message": @"预览未就绪"}];
                 return;
             }
-            KomaReferenceMatch::ImageStats baseStats = entry->origJpeg.length
-                ? KomaReferenceMatch::analyze_image_data(entry->origJpeg, nullptr)
-                : KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:activePath], nullptr);
-            if (!baseStats.valid) {
-                [self callJS:@"onAutoGradeResult" withDict:@{@"ok": @NO, @"message": @"无法分析当前照片"}];
-                return;
-            }
-            NSDictionary* agOut = KomaAutoGrade::run_closed_loop_auto_grade(baseStats, intent, explicitRecipe,
-                [self, entry, defaultCalibFor](NSDictionary* candEdit) -> KomaReferenceMatch::ImageStats {
-                    NSString* candRid = candEdit[@"recipeId"];
-                    if (![candRid isKindOfClass:NSString.class] || !candRid.length) return {};
-                    NSMutableDictionary* p = [candEdit mutableCopy];
-                    p[@"renderVersion"] = @(CF_RENDER_VERSION);
-                    p[@"filmDisabled"] = @NO;
-                    p[@"stockCalibration"] = defaultCalibFor(candRid);
-                    std::string rid = profile_for_edit(p);
-                    char err[256]{};
-                    if (self->_loadedRecipeId != rid) {
-                        if (cf_engine_load_recipe(self->_engine, rid.c_str(), err, sizeof(err)) != 0) return {};
-                        self->_loadedRecipeId = rid;
-                    }
-                    cf_engine_set_source(self->_engine, CF_RENDER_VERSION, entry->isRaw ? 0.f : entry->jpegStrength);
-                    KomaDevelopOptions dev = develop_options(p, entry->meteredEv(false));
-                    dev.enable_grain = 0;
-                    std::vector<float> buf(entry->linearRgba.begin(), entry->linearRgba.end());
-                    if (entry->isRaw && dev.adjustRaw(entry->highlightTrim)) {
-                        dev.applyRaw(buf.data(), size_t(entry->width) * entry->height, entry->highlightTrim, true);
-                    }
-                    if (cf_engine_develop_negative(self->_engine, buf.data(), entry->width, entry->height, &dev, nullptr) != 0) return {};
-                    CFDarkroomOptions dark = darkroom_options(p);
-                    if (cf_engine_output_darkroom(self->_engine, &dark, nullptr, nullptr, nullptr) != 0) return {};
-                    KomaGradeOptions g{};
-                    parse_grading_options(p[@"grading"], &g);
-                    std::vector<float> outRgba(size_t(entry->width) * entry->height * 4);
-                    if (render_grade_to_display(self->_engine, CF_RENDER_VERSION, &g, CF_SOFT_PROOF_NONE, outRgba.data(), nullptr, nullptr) != 0) return {};
-                    return KomaReferenceMatch::analyze_float_rgba(outRgba.data(), entry->width, entry->height, true);
-                });
-            self->_gpuNegativePhotoId.clear();
-            self->_gpuDarkroomPhotoId.clear();
+            NSDictionary* agOut = [self runClosedLoopAutoGradeForEntry:*entry
+                                                                  path:activePath
+                                                                intent:intent
+                                                        explicitRecipe:explicitRecipe
+                                                        resolveProfile:^NSDictionary*(NSString* candRid) {
+                return @{@"baseRecipeId": candRid, @"stockCalibration": defaultCalibFor(candRid)};
+            }];
             if (!agOut) {
                 [self callJS:@"onAutoGradeResult" withDict:@{@"ok": @NO, @"message": @"闭环自动调色未收敛"}];
                 return;

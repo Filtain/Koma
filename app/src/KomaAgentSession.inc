@@ -531,45 +531,13 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                     if (!entry || !self->_engine) {
                         reply(failure(@"decode_failed",@"Photo preview is unavailable.")); return;
                     }
-                    KomaReferenceMatch::ImageStats baseStats=entry->origJpeg.length
-                        ? KomaReferenceMatch::analyze_image_data(entry->origJpeg,nullptr)
-                        : KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:path],nullptr);
-                    if (!baseStats.valid) {
-                        reply(failure(@"decode_failed",@"Cannot analyze source photo.")); return;
-                    }
-                    NSDictionary* agOut=KomaAutoGrade::run_closed_loop_auto_grade(baseStats,intent,explicitRecipe,
-                        [self,entry,profiles](NSDictionary* candEdit) -> KomaReferenceMatch::ImageStats {
-                            NSDictionary* prof=agentProfileForId(profiles,candEdit[@"recipeId"]);
-                            if (!prof) return {};
-                            NSMutableDictionary* p=[candEdit mutableCopy];
-                            p[@"renderVersion"]=@(CF_RENDER_VERSION);
-                            p[@"filmDisabled"]=@NO;
-                            p[@"recipeId"]=prof[@"baseRecipeId"];
-                            p[@"stockCalibration"]=prof[@"stockCalibration"];
-                            std::string rid=profile_for_edit(p);
-                            char err[256]{};
-                            if (self->_loadedRecipeId!=rid) {
-                                if (cf_engine_load_recipe(self->_engine,rid.c_str(),err,sizeof(err))!=0) return {};
-                                self->_loadedRecipeId=rid;
-                            }
-                            cf_engine_set_source(self->_engine,CF_RENDER_VERSION,entry->isRaw ? 0.f : entry->jpegStrength);
-                            KomaDevelopOptions dev=develop_options(p,entry->meteredEv(false));
-                            dev.enable_grain=0; // fast deterministic closed-loop trial
-                            std::vector<float> buf(entry->linearRgba.begin(),entry->linearRgba.end());
-                            if (entry->isRaw && dev.adjustRaw(entry->highlightTrim)) {
-                                dev.applyRaw(buf.data(),size_t(entry->width)*entry->height,entry->highlightTrim,true);
-                            }
-                            if (cf_engine_develop_negative(self->_engine,buf.data(),entry->width,entry->height,&dev,nullptr)!=0) return {};
-                            CFDarkroomOptions dark=darkroom_options(p);
-                            if (cf_engine_output_darkroom(self->_engine,&dark,nullptr,nullptr,nullptr)!=0) return {};
-                            KomaGradeOptions g{};
-                            parse_grading_options(p[@"grading"],&g);
-                            std::vector<float> outRgba(size_t(entry->width)*entry->height*4);
-                            if (render_grade_to_display(self->_engine,CF_RENDER_VERSION,&g,CF_SOFT_PROOF_NONE,outRgba.data(),nullptr,nullptr)!=0) return {};
-                            return KomaReferenceMatch::analyze_float_rgba(outRgba.data(),entry->width,entry->height,true);
-                        });
-                    self->_gpuNegativePhotoId.clear();
-                    self->_gpuDarkroomPhotoId.clear();
+                    NSDictionary* agOut = [self runClosedLoopAutoGradeForEntry:*entry
+                                                                          path:path
+                                                                        intent:intent
+                                                                explicitRecipe:explicitRecipe
+                                                                resolveProfile:^NSDictionary*(NSString* candRid) {
+                        return agentProfileForId(profiles, candRid);
+                    }];
                     if (!agOut) {
                         reply(failure(@"auto_grade_failed",@"Auto-grade failed to converge.")); return;
                     }
@@ -829,9 +797,16 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             CGImageRef origCg=nullptr;
             if (!plane.identity() && !entry->linearRgba.empty()) {
                 // Project original linear preview through the exact same crop/rotation plane so L/R align 1:1
+                // Match k_original's RAW metering gain & soft highlight shoulder identically to the main viewport.
                 std::vector<float> origSrgb(size_t(_prevW)*_prevH*4);
-                const float gain = _isRaw ? std::exp2(entry->autoEv) : 1.0f;
-                auto toSrgb = [](float v) {
+                const float gain = _isRaw ? std::exp2(std::clamp(entry->meteredEv(_renderVersion == 1) * 0.65f, 0.f, 1.6f)) : 1.0f;
+                auto toSrgb = [gain, raw=_isRaw](float v) {
+                    v = std::max(0.f, v);
+                    if (raw) {
+                        v *= gain;
+                        float d = std::max(v - 0.75f, 0.f);
+                        v = std::min(v, 0.75f) + 0.25f * d / (d + 0.35f);
+                    }
                     v = std::clamp(v, 0.f, 1.f);
                     return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
                 };
@@ -839,9 +814,9 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                 for (size_t i = 0; i < nPix; ++i) {
                     const float* s = entry->linearRgba.data() + 4 * i;
                     float* d = origSrgb.data() + 4 * i;
-                    d[0] = toSrgb(s[0] * gain);
-                    d[1] = toSrgb(s[1] * gain);
-                    d[2] = toSrgb(s[2] * gain);
+                    d[0] = toSrgb(s[0]);
+                    d[1] = toSrgb(s[1]);
+                    d[2] = toSrgb(s[2]);
                     d[3] = 1.f;
                 }
                 std::unique_ptr<float,decltype(&free)> origProj(KomaPhoto::project(origSrgb.data(), plane), &free);
@@ -1150,6 +1125,10 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             NSString* title=args[@"title"] ?: lutParams[@"filmCode"] ?: lutParams[@"recipeId"] ?: @"Koma Look";
             NSString* bakeErr=nil;
             NSData* cube=KomaLutExport::bake_cube_lut(self->_engine,self->_loadedRecipeId,lutParams,lutSize,csName,title,&bakeErr);
+            // Baking a 33x1089 / 65x4225 lattice overwrites internal GPU textures; invalidate cached photo state.
+            self->_gpuNegativePhotoId.clear();
+            self->_gpuDarkroomPhotoId.clear();
+            lastBase=nil;
             if (!cube.length) return failure(@"lut_failed",bakeErr ?: @"Failed to bake .cube LUT.");
             NSURL* targetUrl=[output URLByAppendingPathComponent:outFile isDirectory:NO];
             int folder=open(output.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
@@ -1227,41 +1206,14 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                 return failure(@"invalid_edit",@"Unknown recipeId. See koma_describe.");
             auto entry=[self acquirePreviewAtPath:path photoId:path hitCache:nullptr];
             if (!entry) return failure(@"decode_failed",@"Cannot decode input image.");
-            KomaReferenceMatch::ImageStats baseStats=entry->origJpeg.length
-                ? KomaReferenceMatch::analyze_image_data(entry->origJpeg,nullptr)
-                : KomaReferenceMatch::analyze_image_url([NSURL fileURLWithPath:path],nullptr);
-            if (!baseStats.valid) return failure(@"decode_failed",@"Cannot analyze input image.");
-            NSDictionary* agOut=KomaAutoGrade::run_closed_loop_auto_grade(baseStats,intent,explicitRecipe,
-                [self,entry,profiles](NSDictionary* candEdit) -> KomaReferenceMatch::ImageStats {
-                    NSDictionary* prof=agentProfileForId(profiles,candEdit[@"recipeId"]);
-                    if (!prof) return {};
-                    NSMutableDictionary* p=[candEdit mutableCopy];
-                    p[@"renderVersion"]=@(CF_RENDER_VERSION);
-                    p[@"filmDisabled"]=@NO;
-                    p[@"recipeId"]=prof[@"baseRecipeId"];
-                    p[@"stockCalibration"]=prof[@"stockCalibration"];
-                    std::string rid=profile_for_edit(p);
-                    char err[256]{};
-                    if (self->_loadedRecipeId!=rid) {
-                        if (cf_engine_load_recipe(self->_engine,rid.c_str(),err,sizeof(err))!=0) return {};
-                        self->_loadedRecipeId=rid;
-                    }
-                    cf_engine_set_source(self->_engine,CF_RENDER_VERSION,entry->isRaw ? 0.f : entry->jpegStrength);
-                    KomaDevelopOptions dev=develop_options(p,entry->meteredEv(false));
-                    dev.enable_grain=0;
-                    std::vector<float> buf(entry->linearRgba.begin(),entry->linearRgba.end());
-                    if (entry->isRaw && dev.adjustRaw(entry->highlightTrim)) {
-                        dev.applyRaw(buf.data(),size_t(entry->width)*entry->height,entry->highlightTrim,true);
-                    }
-                    if (cf_engine_develop_negative(self->_engine,buf.data(),entry->width,entry->height,&dev,nullptr)!=0) return {};
-                    CFDarkroomOptions dark=darkroom_options(p);
-                    if (cf_engine_output_darkroom(self->_engine,&dark,nullptr,nullptr,nullptr)!=0) return {};
-                    KomaGradeOptions g{};
-                    parse_grading_options(p[@"grading"],&g);
-                    std::vector<float> outRgba(size_t(entry->width)*entry->height*4);
-                    if (render_grade_to_display(self->_engine,CF_RENDER_VERSION,&g,CF_SOFT_PROOF_NONE,outRgba.data(),nullptr,nullptr)!=0) return {};
-                    return KomaReferenceMatch::analyze_float_rgba(outRgba.data(),entry->width,entry->height,true);
-                });
+            NSDictionary* agOut=[self runClosedLoopAutoGradeForEntry:*entry
+                                                                path:path
+                                                              intent:intent
+                                                      explicitRecipe:explicitRecipe
+                                                      resolveProfile:^NSDictionary*(NSString* candRid) {
+                return agentProfileForId(profiles, candRid);
+            }];
+            lastBase=nil;
             if (!agOut) return failure(@"auto_grade_failed",@"Auto-grade failed to converge.");
             NSMutableDictionary* outDict=[agOut mutableCopy];
             outDict[@"ok"]=@YES;

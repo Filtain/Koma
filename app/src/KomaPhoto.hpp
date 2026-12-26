@@ -256,7 +256,9 @@ static bool chromatic(float* data,int w,int h,int channel,double perMille) {
         int j=int(v);
         const float *a=plane+size_t(std::max(j-1,0))*w,*b=plane+size_t(j)*w,
             *c=plane+size_t(std::min(h-1,j+1))*w,*d=plane+size_t(std::min(h-1,j+2))*w;
-        for(int x=0;x<w;++x) data[(y*w+x)*4+channel]=std::max(0.f,cubic(a[x],b[x],c[x],d[x],float(v-j)));
+        // Preserve negative ExtendedLinearSRGB components for out-of-sRGB wide-gamut colors (Display P3 / Rec.2020)
+        // while clamping catastrophic Catmull-Rom ringing overshoot.
+        for(int x=0;x<w;++x) data[(y*w+x)*4+channel]=std::clamp(cubic(a[x],b[x],c[x],d[x],float(v-j)),-2.f,65504.f);
     });
     return true;
 }
@@ -289,7 +291,9 @@ static bool patch(float* data,int w,int h,NSDictionary* spot) {
         auto sample=bicubic(data,w,h,sx+i-x,sy+j-y)+mean+dx*u+dy*v;
         float t=feather>0?std::min(1.f,(1-d)/feather):1;
         auto src=read(data+(size_t(j)*w+i)*4);
-        auto result=src+(simd_max(sample,simd_float4{})-src)*(opacity*t*t*(3-2*t));
+        // Preserve wide-gamut negative ExtendedLinearSRGB coordinates (Display P3 / Rec.2020).
+        auto clamped=simd_clamp(sample,simd_float4{-2.f,-2.f,-2.f,0.f},simd_float4{65504.f,65504.f,65504.f,1.f});
+        auto result=src+(clamped-src)*(opacity*t*t*(3-2*t));
         result.w=src.w;
         buf[(j-y0)*(x1-x0)+i-x0]=result;
     }

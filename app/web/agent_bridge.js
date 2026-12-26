@@ -9,7 +9,7 @@ window.KomaAgentBridge = {
         getRevision, getHistoryMeta, getActiveGesture, typingText,
         serializeEdit, defaultGrading, newMount, applyFilmSelection, supportsPortraScan,
         setGridMode, selectPhotoById, applySplitVisual, historyStep, flushSaveEdit,
-        finishCurrentEdit, applySavedEditToUI, requestDevelop, renderVariantBar,
+        finishCurrentEdit, rememberEdit, applySavedEditToUI, requestDevelop, renderVariantBar,
         startVariantCompare, clearVariantCompareUI,
       } = ctx;
 
@@ -222,7 +222,7 @@ window.KomaAgentBridge = {
           const { name: _n, archived: _a, grading, mount, recipeId, ...rest } = pr.lookEdit;
           if (recipeId) {
             const entry = state.catalogById[recipeId];
-            applyFilmSelection(next, recipeId, entry?.default_calibration || "original");
+            applyFilmSelection(next, recipeId, entry?.stockCalibration || "original");
             next.filmDisabled = false;
           }
           Object.assign(next, rest);
@@ -328,6 +328,7 @@ window.KomaAgentBridge = {
           finishCurrentEdit();
           gradeUI.leave(false);
           applySavedEditToUI(v.edit || {});
+          rememberEdit(true);
           requestDevelop(true);
           flushSaveEdit();
           renderVariantBar();

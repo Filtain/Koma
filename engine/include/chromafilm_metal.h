@@ -42,6 +42,7 @@ typedef enum CFOutputMode {
 
 #define CF_OPTICS_FLAG_GRAIN_AMOUNT    (1u << 0)
 #define CF_OPTICS_FLAG_HALATION_AMOUNT (1u << 1)
+#define CF_OPTICS_FLAG_POINTWISE       (1u << 2) // Skip spatial scatter/MTF/RD diffusion & grain (zero-bleed 3D LUT baking)
 
 typedef struct CFDevelopOptions {
     float base_exposure_ev;

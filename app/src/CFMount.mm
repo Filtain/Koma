@@ -21,12 +21,14 @@ NSDictionary* cf_photo_metadata(NSString* path) {
     CFRelease(src);
     NSDictionary* t = p[(__bridge NSString*)kCGImagePropertyTIFFDictionary];
     NSDictionary* e = p[(__bridge NSString*)kCGImagePropertyExifDictionary];
+    NSDictionary* aux = p[(__bridge NSString*)kCGImagePropertyExifAuxDictionary];
     NSMutableDictionary* data = [NSMutableDictionary dictionary];
     NSString* make = clean(t[@"Make"]), *model = clean(t[@"Model"]);
     if (make.length && ![model.lowercaseString hasPrefix:make.lowercaseString])
         model = clean([NSString stringWithFormat:@"%@ %@", make, model]);
     if (model.length) data[@"camera"] = model;
     NSString* lens = clean(e[@"LensModel"]);
+    if (!lens.length) lens = clean(aux[(__bridge NSString*)kCGImagePropertyExifAuxLensModel]);
     if (lens.length) data[@"lens"] = lens;
     double mm = [e[@"FocalLength"] doubleValue], f = [e[@"FNumber"] doubleValue];
     double time = [e[@"ExposureTime"] doubleValue];

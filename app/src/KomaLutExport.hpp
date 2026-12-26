@@ -31,10 +31,12 @@ static NSString* sanitize_title(NSString* raw) {
     NSMutableString* out = [NSMutableString string];
     for (NSUInteger i = 0; i < raw.length && out.length < 64; ++i) {
         unichar ch = [raw characterAtIndex:i];
-        if (ch == '"' || ch == '\r' || ch == '\n') continue;
+        // Strict printable ASCII (excluding double-quote) for maximum Resolve / in-camera LUT compatibility
+        if (ch < 0x20 || ch > 0x7E || ch == '"') continue;
         [out appendFormat:@"%C", ch];
     }
-    return out.length ? out : @"Koma Film Look";
+    NSString* trimmed = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    return trimmed.length ? trimmed : @"Koma Film Look";
 }
 
 // Bake current Koma edit into a standards-compliant Adobe .cube 3D LUT string.
@@ -100,9 +102,11 @@ static NSData* bake_cube_lut(CFEngineRef engine,
 
     KomaDevelopOptions dev = develop_options(edit, 0.0f);
     dev.base_exposure_ev = 0.0f;
-    dev.format_width_mm = 120.0f; // Large pixel pitch disables spatial MTF/DIR cross-node bleed
+    dev.format_width_mm = 120.0f;
     dev.enable_grain = 0;
-    dev.optics_flags |= (CF_OPTICS_FLAG_GRAIN_AMOUNT | CF_OPTICS_FLAG_HALATION_AMOUNT);
+    // CF_OPTICS_FLAG_POINTWISE strictly bypasses spatial scatter, MTF, and RD diffusion
+    // so adjacent 3D lattice nodes (even at 65^3) never bleed across RGB slice boundaries.
+    dev.optics_flags |= (CF_OPTICS_FLAG_GRAIN_AMOUNT | CF_OPTICS_FLAG_HALATION_AMOUNT | CF_OPTICS_FLAG_POINTWISE);
     dev.grain_amount = 0.0f;
     dev.halation_amount = 0.0f;
     // Apply linear Kelvin/Tint WB if customized in RAW input panel so baked LUT preserves WB intent

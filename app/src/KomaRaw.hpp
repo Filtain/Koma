@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #include <algorithm>
 #include <array>
+#include <signal.h>
 #include <unistd.h>
 #include <cerrno>
 #include <cstdlib>
@@ -252,7 +253,8 @@ inline void recover_highlights(float* rgba, size_t count, float ev, float stops,
 
 // Concurrency limiter for external LibRaw helper processes: scales cleanly across
 // Apple Silicon cores (2..4 concurrent processes) instead of serializing to 1.
-static dispatch_semaphore_t koma_raw_semaphore(void) {
+// `inline` ensures a single process-wide semaphore shared across all translation units.
+inline dispatch_semaphore_t koma_raw_semaphore(void) {
     static dispatch_semaphore_t sem = nullptr;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -286,7 +288,17 @@ static int koma_raw_ex(NSString* path, uint32_t edge, int librawHighlight, float
         __weak NSTask* weakTask = task;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_SEC),dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
             NSTask* active = weakTask;
-            if (active.running) [active terminate];
+            if (active.running) {
+                pid_t pid = active.processIdentifier;
+                [active terminate];
+                if (pid > 0) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
+                                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        NSTask* still = weakTask;
+                        if (still.running) kill(pid, SIGKILL);
+                    });
+                }
+            }
         });
         int fd = pipe.fileHandleForReading.fileDescriptor;
         auto exact = [fd](void* data,size_t bytes) {

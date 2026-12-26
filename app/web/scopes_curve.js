@@ -4,8 +4,17 @@ window.KomaScopesCurve = {
   create({ state, getGradeUI }) {
     const histCanvas = document.getElementById("hist-canvas");
     const histCtx = histCanvas ? histCanvas.getContext("2d") : null;
-    const curveCanvas = document.getElementById("curve-canvas");
-    const curveCtx = curveCanvas ? curveCanvas.getContext("2d") : null;
+    // #curve-canvas is injected dynamically by KomaGrade() after KomaScopesCurve.create();
+    // resolve lazily so Tone Curve always draws reliably regardless of module init order.
+    let curveCanvas = null;
+    let curveCtx = null;
+    function ensureCurveCanvas() {
+      if (!curveCanvas || !curveCanvas.isConnected) {
+        curveCanvas = document.getElementById("curve-canvas");
+        curveCtx = curveCanvas ? curveCanvas.getContext("2d") : null;
+      }
+      return !!(curveCanvas && curveCtx);
+    }
 
     function evalMonotonicSpline(pts, x) {
       if (!pts || pts.length < 2) return x;
@@ -47,7 +56,7 @@ window.KomaScopesCurve = {
     }
 
     function drawCurveCanvas() {
-      if (!curveCanvas || !curveCtx) return;
+      if (!ensureCurveCanvas()) return;
       const dpr = window.devicePixelRatio || 1;
       const cw = curveCanvas.clientWidth || 248;
       const ch = curveCanvas.clientHeight || 156;
@@ -87,6 +96,7 @@ window.KomaScopesCurve = {
 
       const chColors = {
         curveLuma: "#f8fafc",
+        curveLight: "#f5b579",
         curveR: "#f87171",
         curveG: "#4ade80",
         curveB: "#60a5fa",

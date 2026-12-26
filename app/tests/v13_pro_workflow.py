@@ -99,7 +99,19 @@ def has_hdr_gain_map(path: Path) -> bool:
 def verify_bundle_hygiene(app: Path):
     bad = [p for p in app.rglob("*") if p.name.startswith("._") or p.name == ".DS_Store"]
     assert not bad, f"Found AppleDouble/.DS_Store residue in bundle: {bad[:5]}"
-    print("PASS Bundle Hygiene (0 AppleDouble/._* or .DS_Store files inside Koma.app)")
+    # Verify every CSS class referenced in index.html exists in app/web/*.css
+    import re
+    web_dir = app / "Contents/Resources/web"
+    html = (web_dir / "index.html").read_text(encoding="utf-8")
+    css_all = "\n".join(p.read_text(encoding="utf-8") for p in web_dir.glob("*.css"))
+    html_classes = set()
+    for m in re.finditer(r'class="([^"]+)"', html):
+        for c in m.group(1).split():
+            html_classes.add(c)
+    state_only = {"hidden", "active", "open", "selected", "disabled", "on"}
+    missing = sorted(c for c in html_classes if f".{c}" not in css_all and c not in state_only)
+    assert not missing, f"Undefined CSS classes in index.html: {missing}"
+    print("PASS Bundle Hygiene (0 AppleDouble/.DS_Store & 0 undefined CSS classes in index.html)")
 
 
 def verify_headless(app: Path):
@@ -132,11 +144,19 @@ def verify_headless(app: Path):
             red_node = trips_bw[32]  # (R=1, G=0, B=0)
             assert max(red_node) - min(red_node) < 0.02, f"B&W LUT should stay neutral on red node: {red_node}"
 
-            # 3. 65^3 High-Precision Cinema LUT
-            r_65 = k.export_lut("portra65.cube", edit={"recipeId": "portra400_documentary"}, size=65)
+            # 3. 65^3 High-Precision Cinema LUT + Zero Cross-Slice Bleed + ASCII Title Sanitization
+            r_65 = k.export_lut("portra65.cube", edit={"recipeId": "portra400_documentary"}, size=65, title="胶片 · Portra 65")
             assert r_65["ok"] and r_65["size"] == 65
-            sz65, _, trips65 = parse_cube_lut(out / "portra65.cube")
+            sz65, ttl65, trips65 = parse_cube_lut(out / "portra65.cube")
             assert sz65 == 65 and len(trips65) == 65 ** 3
+            assert all(32 <= ord(ch) <= 126 for ch in ttl65), f"Non-ASCII LUT title: {ttl65!r}"
+            # Node (R=0,G=0,B=1) sits directly adjacent to bright white node (R=64,G=64,B=0) in 2D row packing.
+            # With CF_OPTICS_FLAG_POINTWISE, R and G must NOT bleed from the white row above!
+            n000 = trips65[0]
+            n001 = trips65[65 * 65]
+            assert abs(n001[0] - n000[0]) < 0.04 and abs(n001[1] - n000[1]) < 0.04, (
+                f"65^3 LUT cross-slice spatial bleed detected: n000={n000} n001={n001}"
+            )
 
             # 3b. RAW linear Kelvin WB shift is faithfully baked into the .cube 3D LUT
             r_cool = k.export_lut("wb_cool.cube", edit={"recipeId": "portra400_documentary", "rawTemp": 3400}, size=17)
@@ -147,13 +167,86 @@ def verify_headless(app: Path):
             mid_idx = 8 * 17 * 17 + 8 * 17 + 8
             assert (tw[mid_idx][0] - tw[mid_idx][2]) > (tc[mid_idx][0] - tc[mid_idx][2]) + 0.08, (tc[mid_idx], tw[mid_idx])
 
-            # 4. Scene-referred HDR Gain Map export
+            # 3c. Wide-gamut Display P3 preservation under Lateral CA + Spot Healing (no sRGB negative clamp!)
+            p3_icc_path = Path("/System/Library/ColorSync/Profiles/Display P3.icc")
+            if p3_icc_path.exists():
+                p3_img = Image.new("RGB", (320, 240), (255, 0, 0))
+                p3_img.save(src / "p3_red.png", format="PNG", icc_profile=p3_icc_path.read_bytes())
+                r_plain = k.call("koma_export", input="p3_red.png", output="p3_red_plain.tiff",
+                                 edit={}, exportOptions={"colorSpace": "displayP3"})
+                r_ca = k.call(
+                    "koma_export", input="p3_red.png", output="p3_red_ca.tiff",
+                    edit={
+                        "corrections": {
+                            "caRed": 1.5,
+                            "caBlue": -0.8,
+                            "spots": [{"mode": "heal", "x": 0.5, "y": 0.5, "sx": 0.35, "sy": 0.5, "radius": 0.08}],
+                        },
+                    },
+                    exportOptions={"colorSpace": "displayP3"},
+                )
+                assert r_plain["ok"] and r_ca["ok"]
+                with Image.open(out / r_plain["output"]) as im_pl, Image.open(out / r_ca["output"]) as im_ca:
+                    px_pl = im_pl.getpixel((160, 120))
+                    px_ca = im_ca.getpixel((160, 120))
+                    # Must match plain wide-gamut P3 red identically (sRGB clipping shifts green +30 levels to ~51)
+                    assert all(abs(px_ca[c] - px_pl[c]) <= 1 for c in range(3)) and px_ca[1] <= 25, (
+                        f"CA/Spot Healing clipped Display P3 wide-gamut red: plain={px_pl}, ca+spot={px_ca}"
+                    )
+
+            # 3d. Black Pro-Mist resolution-independent tiled full-res export consistency
+            for tag, (lw, lh) in (("sm", (900, 600)), ("lg", (2400, 1600))):
+                lamp = Image.new("RGB", (lw, lh), (12, 12, 16))
+                ld = ImageDraw.Draw(lamp)
+                rad = int(round(lw * 0.04))
+                ld.ellipse([lw // 2 - rad, lh // 2 - rad, lw // 2 + rad, lh // 2 + rad], fill=(255, 252, 246))
+                lamp.save(src / f"lamp_{tag}.png", format="PNG")
+            mist_edit = {
+                "grading": {"enabled": True, "mistAmount": 0.85, "mistRadius": 1.0, "mistThreshold": 0.30},
+            }
+            r_sm = k.call("koma_export", input="lamp_sm.png", output="mist_sm.png", edit=mist_edit)
+            r_lg = k.call("koma_export", input="lamp_lg.png", output="mist_lg.png", edit=mist_edit)
+            assert r_sm["ok"] and r_lg["ok"]
+            def sample_mist_ring(path: Path) -> float:
+                with Image.open(path) as im:
+                    w0, h0 = im.size
+                    cx, cy = w0 // 2, h0 // 2
+                    # Sample at 7.5% of width from center (well outside the 4% lamp disc, inside full mist halo)
+                    d_px = int(round(w0 * 0.075))
+                    vals = [
+                        sum(im.getpixel((cx + d_px, cy))) / 3.0,
+                        sum(im.getpixel((cx - d_px, cy))) / 3.0,
+                        sum(im.getpixel((cx, cy + d_px))) / 3.0,
+                        sum(im.getpixel((cx, cy - d_px))) / 3.0,
+                    ]
+                    return sum(vals) / len(vals)
+            ring_sm = sample_mist_ring(out / r_sm["output"])
+            ring_lg = sample_mist_ring(out / r_lg["output"])
+            assert ring_sm > 18.0 and ring_lg > ring_sm * 0.70, (
+                f"Tiled Black Pro-Mist bloom shrank vs single-tile preview: sm={ring_sm:.1f}, lg={ring_lg:.1f}"
+            )
+
+            # 4. Scene-referred HDR Gain Map export (10-bit HEIC preferred on macOS 15+)
             r_hdr = k.call("koma_export", input="shot1.jpg", output="shot1_hdr.heic",
                            edit={"recipeId": "velvia50_slide", "enableGrain": False},
                            exportOptions={"colorSpace": "displayP3", "hdrGainMap": True})
             assert r_hdr["ok"] and has_hdr_gain_map(out / "shot1_hdr.heic")
 
-            print("PASS Headless .cube 3D LUT Baking (33^3 color/B&W P3 + 65^3 cinema) & Scene-Referred HDR Gain Map")
+            # 5. Headless GPU texture cache invalidation across preview -> export_lut -> preview & auto_grade -> preview
+            base_ed = {"recipeId": "portra400_documentary", "enableGrain": False}
+            p_before = k.preview("shot1.jpg", edit=base_ed)
+            assert p_before["ok"] and p_before["width"] == 400 and p_before["height"] == 300
+            lut_mid = k.export_lut("mid_check.cube", edit=base_ed, size=33, color_space="sRGB")
+            assert lut_mid["ok"]
+            p_after_lut = k.preview("shot1.jpg", edit={**base_ed, "grading": {"enabled": True, "exposureEv": 0.1}})
+            assert p_after_lut["ok"] and p_after_lut["width"] == 400 and p_after_lut["height"] == 300
+            assert p_after_lut["meanLuma"] > p_before["meanLuma"], "Stale LUT GPU texture reused after koma_export_lut!"
+            ag_mid = k.auto_grade("shot1.jpg", intent="editorial_film")
+            assert ag_mid["ok"] and ag_mid["iterations"] >= 1
+            p_after_ag = k.preview("shot1.jpg", edit=base_ed)
+            assert p_after_ag["ok"] and abs(p_after_ag["meanLuma"] - p_before["meanLuma"]) < 1e-3
+
+            print("PASS Headless .cube 3D LUT (0-bleed 65^3 + ASCII title), Wide-Gamut CA/Spot, Tiled Black Pro-Mist, HDR Gain Map & GPU Cache Safety")
 
 
 def verify_desktop_exif_xmp_and_ui(app: Path):
@@ -216,6 +309,17 @@ def verify_desktop_exif_xmp_and_ui(app: Path):
             "const inspRect = document.getElementById('inspector')?.getBoundingClientRect();"
             "if (!inspRect || Math.abs(inspRect.width - 420) > 4 || Math.abs(inspRect.height - 520) > 4) throw new Error('Inspector resize failed: ' + JSON.stringify(inspRect));"
             "window.ChromaUI?.resetInspectorSize?.(true);"
+            "document.querySelector('#tabs-inspector-mode [data-val=\"color\"]')?.click();"
+            "await new Promise(r=>setTimeout(r,150));"
+            "const cc = document.getElementById('curve-canvas');"
+            "const cdata = cc?.getContext('2d')?.getImageData(0, 0, cc.width || 1, cc.height || 1)?.data;"
+            "let nonZeroPx = 0; if (cdata) { for (let i = 3; i < cdata.length; i += 4) if (cdata[i] > 0) nonZeroPx++; }"
+            "if (nonZeroPx < 50) throw new Error('Tone curve canvas is blank! nonZeroPx=' + nonZeroPx);"
+            "window.ChromaUI?.clearAllFilters?.(false);"
+            "const activeCol = document.querySelector('#lib-filter-colors .color-dot-btn.active')?.dataset?.color;"
+            "if (activeCol !== '-1') throw new Error('clearAllFilters broke colorTag button: ' + activeCol);"
+            "document.querySelector('#tabs-inspector-mode [data-val=\"film\"]')?.click();"
+            "await new Promise(r=>setTimeout(r,100));"
             "window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }));"
             "window.dispatchEvent(new KeyboardEvent('keydown', { key: '0', metaKey: true }));"
             "document.getElementById('btn-auto-grade')?.click();"

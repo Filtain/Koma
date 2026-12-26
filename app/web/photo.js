@@ -599,8 +599,8 @@ window.KomaPhotoUI = function KomaPhotoUI({state,toast,render,develop,selectTab}
     if(state.inspectorTab!=="photo"){mode=tool;selectTab("photo")}else setMode(tool);
   }
   window.addEventListener("keydown",e=>{
-    if(!state.hasPhoto||state.loadingPhotoId||state.catalogOpen||e.metaKey||e.ctrlKey||e.altKey||
-      document.body.classList.contains("grid-mode")||e.target.matches("input,select,textarea,[contenteditable=true]"))return;
+    if(!state.hasPhoto||state.loadingPhotoId||state.catalogOpen||state.burstCompareOpen||state.diptychOpen||e.metaKey||e.ctrlKey||e.altKey||
+      document.body.classList.contains("grid-mode")||document.body.classList.contains("light-table-mode")||e.target.matches("input,select,textarea,[contenteditable=true]"))return;
     const key=e.key.toLowerCase();
     if(key==="c"&&!e.repeat){
       e.preventDefault();if(view()===64)$("photo-done").click();else open("crop");

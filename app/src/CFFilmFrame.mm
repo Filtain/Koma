@@ -28,9 +28,9 @@ enum class StockEdgeKind {
 };
 
 struct StockEdgeSpec {
-    const char* top_stamp;      // Primary manufacturer edge imprint
-    const char* bottom_stamp;   // Secondary code / emulsion / Keykode prefix
-    const char* sheet_stamp;    // 4x5 sheet film rebate stamp
+    std::string top_stamp;      // Primary manufacturer edge imprint
+    std::string bottom_stamp;   // Secondary code / emulsion / Keykode prefix
+    std::string sheet_stamp;    // 4x5 sheet film rebate stamp
     StockEdgeKind kind;
     bool is_bw;
     bool is_positive;
@@ -94,7 +94,7 @@ static StockEdgeSpec lookup_stock_spec(const std::string& recipeId, const std::s
     auto it = tbl.find(recipeId);
     if (it != tbl.end()) return it->second;
     StockEdgeSpec def{};
-    def.top_stamp = fallbackCode.empty() ? "KOMA 400" : fallbackCode.c_str();
+    def.top_stamp = fallbackCode.empty() ? "KOMA 400" : fallbackCode;
     def.bottom_stamp = "SAFETY FILM  DX";
     def.sheet_stamp = "KOMA  4×5";
     def.kind = StockEdgeKind::KodakC41;
@@ -692,12 +692,12 @@ static CGImageRef render_35mm_or_half_border(CGImageRef photo,
     NSString* topLeft  = isHalfFrame
         ? [NSString stringWithFormat:@"▲ %d    %dA ▲", fnum, fnum]
         : [NSString stringWithFormat:@"▲ %d", fnum];
-    NSString* topMid   = [NSString stringWithUTF8String:spec.top_stamp];
+    NSString* topMid   = [NSString stringWithUTF8String:spec.top_stamp.c_str()];
     NSString* topRight = isHalfFrame
         ? @"HALF FRAME"
         : [NSString stringWithFormat:@"%dA ▲", fnum];
 
-    NSString* botLeft  = [NSString stringWithUTF8String:spec.bottom_stamp];
+    NSString* botLeft  = [NSString stringWithUTF8String:spec.bottom_stamp.c_str()];
     NSString* botRight = (spec.kind == StockEdgeKind::CinemaECN2)
         ? [NSString stringWithFormat:@"▪ %02d+08", fnum]
         : [NSString stringWithFormat:@"%d", fnum];
@@ -770,9 +770,9 @@ static CGImageRef render_120_border(CGImageRef photo,
     const CGFloat botTextY = rebateBand * 0.50 - fontSize * 0.58;
 
     int fnum120 = ((std::max(opt.frame_number, 1) - 1) % 12) + 1;
-    NSString* topLeft  = [NSString stringWithFormat:@"%s   120", spec.top_stamp];
+    NSString* topLeft  = [NSString stringWithFormat:@"%s   120", spec.top_stamp.c_str()];
     NSString* topRight = [NSString stringWithFormat:@"► %d ◄", fnum120];
-    NSString* botLeft  = [NSString stringWithUTF8String:spec.bottom_stamp];
+    NSString* botLeft  = [NSString stringWithUTF8String:spec.bottom_stamp.c_str()];
     NSString* botRight = @"SAFETY FILM";
 
     draw_edge_text_with_glow(ctx, topLeft,  CGPointMake(interGap + longEdge * 0.05, topTextY), fontSize, ink, true, 0.16);
@@ -845,7 +845,7 @@ static CGImageRef render_4x5_sheet_border(CGImageRef photo,
     NSColor* ink = edge_ink_color(spec.kind);
     const CGFloat fontSize = std::clamp(botRebate * 0.28, 9.0, 80.0);
     const CGFloat textY = botRebate * 0.46 - fontSize * 0.58;
-    NSString* stampL = [NSString stringWithUTF8String:spec.sheet_stamp];
+    NSString* stampL = [NSString stringWithUTF8String:spec.sheet_stamp.c_str()];
     NSString* stampR = [NSString stringWithFormat:@"SHEET #%02d", std::clamp(opt.frame_number, 1, 99)];
     draw_edge_text_with_glow(ctx, stampL, CGPointMake(sideRebate + W * 0.02, textY), fontSize, ink, true, 0.15);
     draw_edge_text_with_glow(ctx, stampR, CGPointMake(sideRebate + W * 0.80, textY), fontSize * 0.90, ink, false, 0.12);
@@ -1401,7 +1401,12 @@ CGImageRef cf_render_contact_sheet(NSArray<NSDictionary*>* items,
         NSString* cap = t.label.length
             ? [NSString stringWithFormat:@"%02d · %@ · %@", t.frameNum, fmtStr, t.label]
             : [NSString stringWithFormat:@"%02d · %@ (%.0f×%.0fmm)", t.frameNum, fmtStr, t.wMm, t.hMm];
-        [cap drawAtPoint:NSMakePoint(bx, by - captionMm * 0.78 * pxPerMm) withAttributes:capAttr];
+        NSMutableParagraphStyle* pStyle = [NSMutableParagraphStyle new];
+        pStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSMutableDictionary* tileCapAttr = [capAttr mutableCopy];
+        tileCapAttr[NSParagraphStyleAttributeName] = pStyle;
+        CGRect capRect = CGRectMake(bx, by - captionMm * 0.92 * pxPerMm, bw, captionMm * 0.90 * pxPerMm);
+        [cap drawWithRect:capRect options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine attributes:tileCapAttr];
     }
 
     // Bottom scale bar (50 mm physical reference)

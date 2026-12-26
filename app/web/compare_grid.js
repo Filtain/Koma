@@ -3,7 +3,7 @@ window.KomaCompareGrid = {
   init(ctx) {
     const {
       state, lib, postNative, showToast, textHTML,
-      setGridMode, selectPhotoById, syncSoftProofUI, scheduleMetalCanvasSync,
+      setGridMode, selectPhotoById, syncSoftProofUI, scheduleMetalCanvasSync, syncActiveMetaUI,
       onLibraryMutated,
     } = ctx;
 
@@ -86,8 +86,12 @@ window.KomaCompareGrid = {
     function ratePhoto(pid, val) {
       const p = lib.photos.find((x) => x.id === pid);
       if (!p) return;
-      const next = (p.rating || 0) === val ? 0 : val;
+      const next = val === 0 ? 0 : ((p.rating || 0) === val ? 0 : val);
       p.rating = next;
+      if (pid === state.photoId) {
+        state.rating = next;
+        syncActiveMetaUI?.();
+      }
       postNative("updateMeta", { photoIds: [pid], rating: next });
       const card = panesEl?.querySelector(`.bc-pane[data-photo-id="${CSS.escape(pid)}"]`);
       card?.querySelectorAll(".bc-star").forEach((b) =>
@@ -118,7 +122,8 @@ window.KomaCompareGrid = {
         for (let s = 1; s <= 5; ++s) {
           starsHtml += `<button type="button" class="bc-star ${(p.rating || 0) >= s ? "on" : ""}" data-star="${s}" title="${s}${t(" 星", "★")}">★</button>`;
         }
-        const imgUrl = `chromafilm://app/__compare_photo?id=${encodeURIComponent(pid)}&mode=${compareMode}`;
+        const cacheBust = compareMode === "graded" ? `&v=${Date.now()}` : "";
+        const imgUrl = `chromafilm://app/__compare_photo?id=${encodeURIComponent(pid)}&mode=${compareMode}${cacheBust}`;
         card.innerHTML = `
           <div class="bc-pane-head">
             <div class="bc-pane-meta">
@@ -178,6 +183,10 @@ window.KomaCompareGrid = {
         card.querySelector(".bc-fav")?.addEventListener("click", (ev) => {
           p.favorite = !p.favorite;
           ev.currentTarget.classList.toggle("active", p.favorite);
+          if (pid === state.photoId) {
+            state.favorite = p.favorite;
+            syncActiveMetaUI?.();
+          }
           postNative("updateMeta", { photoIds: [pid], favorite: p.favorite });
           if (onLibraryMutated) onLibraryMutated();
         });
@@ -317,7 +326,8 @@ window.KomaCompareGrid = {
       open(ids.length ? ids : res.bestPicks.slice(0, 4).map((b) => b.photoId), res);
     }
 
-    // Keyboard shortcuts while Compare modal is open: Escape, Left/Right clusters, 1-5 rate focused pane
+    // Keyboard shortcuts while Compare modal is open (capture phase so we intercept before app.js):
+    // Escape, Left/Right clusters, 0-5 rate focused pane
     window.addEventListener("keydown", (e) => {
       if (!state.burstCompareOpen) return;
       if (e.key === "Escape") {
@@ -334,12 +344,12 @@ window.KomaCompareGrid = {
         e.preventDefault();
         e.stopImmediatePropagation();
         selectClusterByIndex(activeClusterIdx + 1);
-      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key >= "1" && e.key <= "5" && focusedPaneId) {
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key >= "0" && e.key <= "5" && focusedPaneId) {
         e.preventDefault();
         e.stopImmediatePropagation();
         ratePhoto(focusedPaneId, parseInt(e.key, 10));
       }
-    });
+    }, true);
 
     document.getElementById("btn-grid-compare")?.addEventListener("click", () => open());
     btnCluster?.addEventListener("click", runVisionClustering);
