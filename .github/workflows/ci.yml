@@ -1,4 +1,4 @@
-name: macOS Build & Verify
+name: Koma 4-Platform Build & Verify
 
 on:
   push:
@@ -24,7 +24,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  core-cross-platform:
+    name: Core & 4-OS CMS (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure & build core + platform CMS (CMake)
+        run: |
+          cmake -S . -B build-core
+          cmake --build build-core --parallel
+
+      - name: Run cross-platform CMS unit tests (CTest)
+        run: ctest --test-dir build-core --output-on-failure -C Debug
+
+      - name: Syntax-check shared Desktop Studio Web UI
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          for f in ui/studio-web/*.js; do
+            node --check "$f"
+          done
+
+  macos-app-and-e2e:
+    name: macOS App Bundle & E2E Darkroom Suite
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -36,34 +64,28 @@ jobs:
           .ci-venv/bin/python -m pip install --quiet numpy pillow 'mcp>=1.12,<2'
 
       - name: Verify or fetch pinned external assets
-        run: bash app/scripts/fetch_assets.sh
+        run: bash scripts/fetch_assets.sh
 
       - name: Build & codesign Koma.app
         run: |
           export PATH="$PWD/.ci-venv/bin:$PATH"
-          PYTHON="$PWD/.ci-venv/bin/python" bash app/scripts/build.sh build/release/Koma.app
+          PYTHON="$PWD/.ci-venv/bin/python" bash apps/macos/scripts/build.sh build/release/Koma.app
 
       - name: Verify bundle metadata & headless CLI
         run: |
           APP="$PWD/build/release/Koma.app"
           codesign --verify --strict --deep "$APP"
-          .ci-venv/bin/python -B app/tests/p7.py "$APP"
-          .ci-venv/bin/python -B app/tests/agent.py "$APP"
-
-      - name: Verify Platform CMS unit tests (4-OS Color Management)
-        run: |
-          cmake -S platform -B platform/build-ci
-          cmake --build platform/build-ci --parallel
-          ctest --test-dir platform/build-ci --output-on-failure
+          .ci-venv/bin/python -B tests/macos/p7.py "$APP"
+          .ci-venv/bin/python -B tests/macos/agent.py "$APP"
 
       - name: Verify MCP, Dual-Track diagnostics, EXIF/HEIC, External Catalog & v1.3.x suites
         run: |
           APP="$PWD/build/release/Koma.app"
-          .ci-venv/bin/python -B app/tests/agent_mcp.py "$APP"
+          .ci-venv/bin/python -B tests/macos/agent_mcp.py "$APP"
           .ci-venv/bin/python -B - "$APP" <<'PY'
           import sys
           from pathlib import Path
-          sys.path.insert(0, "app/tests")
+          sys.path.insert(0, "tests/macos")
           app = Path(sys.argv[1]).resolve()
           import agent_systematic, pro_ux, i18n_perf_ai_v2, v12_optics_ai_assistant, v13_pro_workflow, raw_darkroom_v2
           agent_systematic.verify_headless(app)
@@ -78,4 +100,4 @@ jobs:
 
       - name: Package release archive & verify signature inside ZIP
         run: |
-          bash app/scripts/pack_test_mac.sh build/release/Koma.app build/release/Koma-ci.zip
+          bash apps/macos/scripts/pack_test_mac.sh build/release/Koma.app build/release/Koma-ci.zip

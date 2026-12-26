@@ -12,10 +12,10 @@ Thank you for your interest in contributing to **Koma**!
 
 ```bash
 # Ensure optional external assets (SkySegmentation CoreML weights & LibRaw) are present and verified
-bash app/scripts/fetch_assets.sh
+bash scripts/fetch_assets.sh
 
 # Build signed Koma.app
-bash app/scripts/build.sh build/Koma.app
+bash apps/macos/scripts/build.sh build/Koma.app
 ```
 
 ## Running the Verification Suite
@@ -24,20 +24,20 @@ Before opening a pull request, run the offline smoke test and agent test suites 
 
 ```bash
 APP="$PWD/build/Koma.app"
-bash app/tests/Check-Koma.command "$APP"
-python3 -B app/tests/p7.py "$APP"
-python3 -B app/tests/agent.py "$APP"
-uv run --no-project --with 'mcp>=1.12,<2' python -B app/tests/agent_mcp.py "$APP"
-uv run --no-project --with pillow python -B app/tests/agent_systematic.py "$APP"
-uv run --no-project --with 'mcp>=1.12,<2' --with pillow python -B app/tests/agent_editor.py "$APP"
+bash tests/macos/Check-Koma.command "$APP"
+python3 -B tests/macos/p7.py "$APP"
+python3 -B tests/macos/agent.py "$APP"
+uv run --no-project --with 'mcp>=1.12,<2' python -B tests/macos/agent_mcp.py "$APP"
+uv run --no-project --with pillow python -B tests/macos/agent_systematic.py "$APP"
+uv run --no-project --with 'mcp>=1.12,<2' --with pillow python -B tests/macos/agent_editor.py "$APP"
 ```
 
-If you touch the cross-platform colorimetry or display management modules (`platform/`), also run the CMake/CTest verification suite:
+If you touch the cross-platform colorimetry or display management modules (`core/color/`, `platform/`), also run the root CMake/CTest verification suite:
 
 ```bash
-cmake -S platform -B platform/build
-cmake --build platform/build
-ctest --test-dir platform/build --output-on-failure
+make core-test
+# Or invoke CMake directly:
+cmake -S . -B build/cmake-core && cmake --build build/cmake-core --parallel && ctest --test-dir build/cmake-core --output-on-failure
 ```
 
 ## Core Engineering Invariants
@@ -49,5 +49,5 @@ ctest --test-dir platform/build --output-on-failure
 ## Licensing of Contributions
 
 - **Source code contributions** are licensed under **Apache-2.0** (see [`LICENSE`](LICENSE)).
-- **Modifications or additions to derived film profiles / LUTs under `recipes/v1/`** are licensed under **CC BY-SA 4.0** (see [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt)) and must be documented in [`recipes/v1/CHANGELOG.txt`](recipes/v1/CHANGELOG.txt).
+- **Modifications or additions to derived film profiles / LUTs under `assets/recipes/v1/`** are licensed under **CC BY-SA 4.0** (see [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt)) and must be documented in [`assets/recipes/v1/CHANGELOG.txt`](assets/recipes/v1/CHANGELOG.txt).
 - **Never** modify [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt) or strip third-party attribution notices from [`NOTICE.md`](NOTICE.md).

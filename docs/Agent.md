@@ -1,6 +1,6 @@
 # 用自己的 Agent 调用 Koma
 
-使用 [Koma 1.3.1](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
+使用 [Koma 1.3.1](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
 
 已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.1`、`build = 119`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
@@ -8,7 +8,7 @@
 
 1. 在新包内打开照片，选择「文件 → 复制 Agent 连接配置…」。选择输入目录和输出目录。只用窗口工具时，输入目录可为空文件夹。
 2. 勾选「允许 Agent 控制编辑窗口并记住授权」并复制配置。已有带 `--editor` 的连接配置时，可直接选择「文件 → 允许 Agent 控制编辑窗口 → 允许并记住」。如果希望视觉模型直接看图和取色，另勾选「允许向 Agent 返回 JPEG 预览图和局部取色」。两个权限独立。
-3. 在客户端合并生成的 `mcpServers.koma` 条目，保留其他服务和逐次调用审批。如果客户端要求分栏填写，将 `command` 作为程序路径，`args` 数组逐项作为参数。重新连接后，可通过 `tools/list` 检查是否有 28 个工具（后台模式为 9 个）。MCP `initialize` 响应内建**主动式双路并行（定量数据 + 实时实图）暗房诊断指令**，也可直接加载 [skills/koma-darkroom/SKILL.md](../skills/koma-darkroom/SKILL.md)。
+3. 在客户端合并生成的 `mcpServers.koma` 条目，保留其他服务和逐次调用审批。如果客户端要求分栏填写，将 `command` 作为程序路径，`args` 数组逐项作为参数。重新连接后，可通过 `tools/list` 检查是否有 28 个工具（后台模式为 9 个）。MCP `initialize` 响应内建**主动式双路并行（定量数据 + 实时实图）暗房诊断指令**，也可直接加载 [sdk/skills/koma-darkroom/SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
 4. 首次安装默认关闭。确认一次后，切换图库时保持连接，退出后断开，下次启动自动恢复。再次点击「文件 → 允许 Agent 控制编辑窗口」即可立即断开并撤销以后的自动开启。菜单显示短横线表示已授权但未能监听，可点击撤销。移动应用、更换测试包或修改目录后需更新客户端配置。客户端必须指向当前打开的同一个应用包。
 
 > 帮我给 Koma 当前这张照片提亮主体 0.3 EV，压暗天空 0.4 EV，保留现有蒙版。打开分屏让我看效果，等我确认后再导出 16 位 TIFF。
@@ -110,12 +110,12 @@
 
 ## 从源码调用
 
-[Python 客户端](../tools/koma_agent.py) 只依赖标准库。先打开同一应用包、启用窗口控制并选中照片。从 Koma 根目录运行下面的示例。`call` 可调用 MCP 同名工具，`KomaError.code` 提供机器可读的错误码。以下示例会实际新增一层蒙版，使用窗口的撤销功能可以恢复。
+[Python 客户端](../sdk/python/koma_agent.py) 只依赖标准库。先打开同一应用包、启用窗口控制并选中照片。从 Koma 根目录运行下面的示例。`call` 可调用 MCP 同名工具，`KomaError.code` 提供机器可读的错误码。以下示例会实际新增一层蒙版，使用窗口的撤销功能可以恢复。
 
 ```python
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tools.koma_agent import Koma
+from sdk.python.koma_agent import Koma
 
 app = Path("build/release/Koma.app")
 with TemporaryDirectory() as work, Koma(app, work, work, editor=True) as k:
@@ -195,11 +195,11 @@ JSON
 
 ```sh
 app="$PWD/build/release/Koma.app"
-bash app/scripts/build.sh "$app"
-bash app/tests/Check-Koma.command "$app"
-python3 -B app/tests/p7.py "$app"
-python3 -B app/tests/agent.py "$app"
-uv run --no-project --with 'mcp>=1.12,<2' python -B app/tests/agent_mcp.py "$app"
-uv run --no-project --with pillow python -B app/tests/agent_systematic.py "$app"
-uv run --no-project --with 'mcp>=1.12,<2' --with pillow python -B app/tests/agent_editor.py "$app"
+bash apps/macos/scripts/build.sh "$app"
+bash tests/macos/Check-Koma.command "$app"
+python3 -B tests/macos/p7.py "$app"
+python3 -B tests/macos/agent.py "$app"
+uv run --no-project --with 'mcp>=1.12,<2' python -B tests/macos/agent_mcp.py "$app"
+uv run --no-project --with pillow python -B tests/macos/agent_systematic.py "$app"
+uv run --no-project --with 'mcp>=1.12,<2' --with pillow python -B tests/macos/agent_editor.py "$app"
 ```

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../common/koma_color_space.hpp"
+#include "koma_color_space.hpp"
 
 #include <cstdint>
 #include <string>

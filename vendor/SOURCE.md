@@ -4,4 +4,4 @@ https://codeload.github.com/LibRaw/LibRaw/zip/42f89c165763272a5482a254c446337f80
 
 SHA-256 95a5c092fd12c16359b8a13afac58bf1b4aaad50e27d2c9221f275c496b79ca2
 
-The source archive is included in the Koma source tree. Run bash raw/build.sh from the repository root to rebuild the standalone helper and its dynamically linked libraw-koma.dylib. The application uses the helper as a subprocess. The library resides in Contents/Frameworks.
+The source archive is included in the Koma source tree. Run bash core/raw/build.sh from the repository root to rebuild the standalone helper and its dynamically linked libraw-koma.dylib. The application uses the helper as a subprocess. The library resides in Contents/Frameworks.

@@ -7,9 +7,10 @@ Copyright 2026 Koma Contributors
 ## 1. Koma Source Code (Apache License 2.0)
 
 Unless explicitly noted below, all original source code in this repository —
-including the Metal optical darkroom engine (`engine/`), macOS application and
-WebKit UI (`app/`), RAW helper (`raw/`), MCP / CLI / Python agent protocol
-(`tools/`, `skills/`), and cross-platform color management modules (`platform/`) —
+including the pure C++ core (`core/`), optical darkroom engine (`engine/`),
+cross-platform color management modules (`platform/`), shared desktop studio UI
+(`ui/`), platform application shells (`apps/`), MCP / CLI / Python agent SDK &
+skills (`sdk/`), build scripts (`scripts/`), and tests (`tests/`) —
 is licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE)).
 
 Photographs and rendered images exported by users with Koma belong solely to
@@ -20,16 +21,16 @@ the user with no copyleft or royalty obligations.
 ## 2. Film Profiles, Sensitometry & Spectral LUT Derivatives (CC BY-SA 4.0)
 
 Portions of the film sensitometry curves, paper profiles, and baked spectral
-LUT derivatives under [`recipes/v1/`](recipes/v1/) are derived from:
+LUT derivatives under [`assets/recipes/v1/`](assets/recipes/v1/) are derived from:
 
 - **spektrafilm** by **Andrea Volpato**
 - Canonical source: <https://github.com/andreavolpato/spektrafilm>
 - License: **Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**
   (see unmodified [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt))
 - Modifications made by Koma Contributors are documented in
-  [`recipes/v1/CHANGELOG.txt`](recipes/v1/CHANGELOG.txt).
+  [`assets/recipes/v1/CHANGELOG.txt`](assets/recipes/v1/CHANGELOG.txt).
 
-Per CC BY-SA 4.0, all derived profiles and LUTs under `recipes/v1/` remain
+Per CC BY-SA 4.0, all derived profiles and LUTs under `assets/recipes/v1/` remain
 licensed under **CC BY-SA 4.0** and must retain attribution to Andrea Volpato
 and the canonical source above. The name "spektrafilm" is not part of Koma's
 branding and is referenced purely for factual attribution.
@@ -48,7 +49,7 @@ under the **GNU Lesser General Public License version 2.1 (LGPL-2.1)** option:
 - Isolation & rebuildability: LibRaw is compiled as a standalone dynamic library
   (`Contents/Frameworks/libraw-koma.dylib`) invoked only by the separate helper
   subprocess (`Contents/Helpers/koma-raw`). Anyone can rebuild or replace
-  `libraw-koma.dylib` via `bash raw/build.sh`.
+  `libraw-koma.dylib` via `bash core/raw/build.sh`.
 
 ---
 
@@ -67,7 +68,7 @@ Local AI sky segmentation uses converted U²-Net CoreML weights:
 
 ## 5. Spectral Calibration Reference Datasets
 
-The spectral tables and film/paper colorimetric profiles bundled under `recipes/v1/`
+The spectral tables and film/paper colorimetric profiles bundled under `assets/recipes/v1/`
 were validated against the following publicly published colorimetric datasets:
 
 - **CIE Standard Illuminants D55, D65, D75 & CIE 1931 2° Color Matching Functions**

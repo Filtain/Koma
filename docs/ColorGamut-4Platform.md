@@ -33,10 +33,10 @@ Stage E: Single-Pass Perceptual OutputTransform + Soft Proofing (`k_output_trans
 
 | Layer | Scope | Key Files |
 |---|---|---|
-| **Engine** | Metal v8 Rec.2020 Working Space, `k_output_transform`, `RAW5` Wide Ingest | [`engine/include/chromafilm_metal.h`](../engine/include/chromafilm_metal.h), [`engine/src/cf_metal_engine.mm`](../engine/src/cf_metal_engine.mm), [`engine/shaders/chromafilm_kernels.metal`](../engine/shaders/chromafilm_kernels.metal) |
-| **macOS App** | Wide-Gamut Export, Mount Preservation, LibRaw `RAW5` Client | [`app/src/ChromaFilmApp.mm`](../app/src/ChromaFilmApp.mm), [`app/src/KomaOutput.hpp`](../app/src/KomaOutput.hpp), [`app/src/KomaRaw.hpp`](../app/src/KomaRaw.hpp), [`app/src/CFMount.mm`](../app/src/CFMount.mm), [`app/src/CFFilmFrame.mm`](../app/src/CFFilmFrame.mm) |
-| **4-Platform CMS** | Colorimetry, ICC 33³ LUT Baker, WGSL Shader & Native Viewports | [`platform/common/koma_color_space.hpp`](../platform/common/koma_color_space.hpp), [`platform/common/koma_color_space.cpp`](../platform/common/koma_color_space.cpp), [`platform/shaders/koma_output_transform.wgsl`](../platform/shaders/koma_output_transform.wgsl), [`platform/macos/KomaMetalCanvas.mm`](../platform/macos/KomaMetalCanvas.mm), [`platform/ios/KomaIOSCanvasView.mm`](../platform/ios/KomaIOSCanvasView.mm), [`platform/ios/KomaIOSPhotoIngest.mm`](../platform/ios/KomaIOSPhotoIngest.mm), [`platform/windows/KomaWinDisplayCMS.cpp`](../platform/windows/KomaWinDisplayCMS.cpp), [`platform/android/KomaAndroidColor.cpp`](../platform/android/KomaAndroidColor.cpp), [`platform/android/KomaWideColorSurface.kt`](../platform/android/KomaWideColorSurface.kt) |
-| **Tests** | Platform CMS Unit Suite | [`platform/tests/test_platform_cms.cpp`](../platform/tests/test_platform_cms.cpp) |
+| **Engine** | Metal v8 Rec.2020 Working Space, `k_output_transform`, `RAW5` Wide Ingest | [`engine/include/chromafilm_metal.h`](../engine/include/chromafilm_metal.h), [`engine/backends/metal/cf_metal_engine.mm`](../engine/backends/metal/cf_metal_engine.mm), [`engine/shaders/metal/chromafilm_kernels.metal`](../engine/shaders/metal/chromafilm_kernels.metal) |
+| **macOS App** | Wide-Gamut Export, Mount Preservation, LibRaw `RAW5` Client | [`apps/macos/src/ChromaFilmApp.mm`](../apps/macos/src/ChromaFilmApp.mm), [`apps/macos/src/KomaOutput.hpp`](../apps/macos/src/KomaOutput.hpp), [`apps/macos/src/KomaRaw.hpp`](../apps/macos/src/KomaRaw.hpp), [`apps/macos/src/CFMount.mm`](../apps/macos/src/CFMount.mm), [`apps/macos/src/CFFilmFrame.mm`](../apps/macos/src/CFFilmFrame.mm) |
+| **Core & 4-Platform CMS** | Colorimetry, ICC 33³ LUT Baker, WGSL Shader & Native Viewports | [`core/color/koma_color_space.hpp`](../core/color/koma_color_space.hpp), [`core/color/koma_color_space.cpp`](../core/color/koma_color_space.cpp), [`engine/shaders/wgsl/koma_output_transform.wgsl`](../engine/shaders/wgsl/koma_output_transform.wgsl), [`platform/macos/KomaMetalCanvas.mm`](../platform/macos/KomaMetalCanvas.mm), [`platform/ios/KomaIOSCanvasView.mm`](../platform/ios/KomaIOSCanvasView.mm), [`platform/ios/KomaIOSPhotoIngest.mm`](../platform/ios/KomaIOSPhotoIngest.mm), [`platform/windows/KomaWinDisplayCMS.cpp`](../platform/windows/KomaWinDisplayCMS.cpp), [`platform/android/KomaAndroidColor.cpp`](../platform/android/KomaAndroidColor.cpp), [`platform/android/KomaWideColorSurface.kt`](../platform/android/KomaWideColorSurface.kt) |
+| **Tests** | Cross-Platform CMS Unit Suite | [`tests/core/test_platform_cms.cpp`](../tests/core/test_platform_cms.cpp) |
 
 ---
 
@@ -92,9 +92,9 @@ Verified on Apple Silicon across all `6 CFColorSpace × 5 CFSoftProofMode = 30` 
 
 ---
 
-### 2.3 Platform CMS Unit Tests (`ctest` in `platform/build`)
+### 2.3 Platform CMS Unit Tests (`ctest` via root `CMakeLists.txt`)
 
-All **8/8** test suites in [`platform/tests/test_platform_cms.cpp`](../platform/tests/test_platform_cms.cpp) pass:
+All **8/8** test suites in [`tests/core/test_platform_cms.cpp`](../tests/core/test_platform_cms.cpp) pass:
 
 - `test_matrix_roundtrips`: max error = **`1.79e-07`**
 - `test_oetf_eotf_roundtrips`: max error = **`1.79e-07`**
