@@ -1323,7 +1323,7 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     NSMutableArray<NSArray<NSString*>*>* todo = [NSMutableArray array];
     {
         std::lock_guard<std::mutex> lk(_mu);
-        if (!_db) return 0;
+        if (!_db) return -1;
         const char* sql =
             "SELECT id, path FROM photos "
             "WHERE lens='' AND focal_mm=0 AND aperture=0 AND iso=0 AND shutter='' "
@@ -1365,7 +1365,7 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     NSInteger updated = 0;
     {
         std::lock_guard<std::mutex> lk(_mu);
-        if (!_db) return 0;
+        if (!_db) return -1;
         sqlite3_exec(_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
         sqlite3_stmt* ust = nullptr;
         const char* usql =

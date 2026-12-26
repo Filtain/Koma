@@ -365,7 +365,25 @@ int main(int argc, char** argv) {
             assert "PASS native LensDB" in res_wal.stdout
         finally:
             wcon.close()
-        print("PASS external catalogs strictly untouched byte-for-byte + live WAL-mode catalog mount verified")
+
+        # Verify strictly read-only (0444) Lightroom & Capture One catalog files also mount cleanly!
+        ro_lr = root / "ReadOnlyShoot.lrcat"
+        shutil.copy2(lrcat, ro_lr)
+        ro_lr_sha = sha256_file(ro_lr)
+        os.chmod(ro_lr, 0o444)
+        os.chmod(c1_db, 0o444)
+        try:
+            res_ro = subprocess.run([str(harness_bin), str(ro_lr), str(c1_pkg), str(p1), str(p2)],
+                                    capture_output=True, text=True, check=True)
+            assert "PASS native LensDB" in res_ro.stdout
+            assert sha256_file(ro_lr) == ro_lr_sha, "Read-only .lrcat was modified!"
+            assert sha256_file(c1_db) == c1_sha_before, "Read-only .cocatalogdb was modified!"
+            assert (ro_lr.stat().st_mode & 0o777) == 0o444
+            assert (c1_db.stat().st_mode & 0o777) == 0o444
+        finally:
+            os.chmod(ro_lr, 0o600)
+            os.chmod(c1_db, 0o600)
+        print("PASS external catalogs strictly untouched byte-for-byte + live WAL + 0444 read-only catalog mount verified")
 
 
 def main():

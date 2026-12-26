@@ -3,6 +3,7 @@
 # license notices, Agent client/skill, and documentation into a macOS ZIP archive.
 set -euo pipefail
 export COPYFILE_DISABLE=1
+caller="$PWD"
 cd "$(dirname "$0")/../../.."
 title="$(plutil -extract CFBundleName raw apps/macos/Info.plist)"
 version="$(plutil -extract CFBundleShortVersionString raw apps/macos/Info.plist)"
@@ -15,8 +16,18 @@ else
     name="Koma-${release}-Mac-Test"
     guide="docs/${release}.md"
 fi
-src="${1:-build/$title.app}"
-out="${2:-build/release/$name.zip}"
+if [[ $# -ge 1 && -n "${1:-}" ]]; then
+    src="$1"
+    [[ "$src" == /* ]] || src="$caller/$src"
+else
+    src="build/$title.app"
+fi
+if [[ $# -ge 2 && -n "${2:-}" ]]; then
+    out="$2"
+    [[ "$out" == /* ]] || out="$caller/$out"
+else
+    out="build/release/$name.zip"
+fi
 if [[ -e "$out" || -L "$out" ]]; then echo '请选择尚不存在的输出路径' >&2; exit 1; fi
 codesign --verify --strict --deep "$src"
 for key in CFBundleIdentifier CFBundleName CFBundleShortVersionString CFBundleVersion KomaLibraryName; do

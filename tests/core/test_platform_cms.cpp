@@ -2,6 +2,7 @@
 #include "windows/KomaWinDisplayCMS.hpp"
 #include "android/KomaAndroidColor.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

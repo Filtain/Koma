@@ -284,7 +284,7 @@
     if ([action isEqualToString:@"exportAllVariants"]) {
         NSString* pid = [body[@"photoId"] isKindOfClass:[NSString class]] ? body[@"photoId"] : self.currentPhotoId;
         NSString* path = self.currentPhotoPath;
-        if (!pid.length || !path.length || _batchActive || _singleActive) return;
+        if (!pid.length || !path.length || _batchActive || _singleActive || _switching || _migrating) return;
         const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
         NSOpenPanel* panel = [NSOpenPanel openPanel];
         panel.canChooseFiles = NO;

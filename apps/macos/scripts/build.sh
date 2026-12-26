@@ -1,9 +1,15 @@
 #!/bin/bash
 set -euo pipefail
+caller="$PWD"
 cd "$(dirname "$0")/../../.."
 [[ $# -le 1 ]] || { echo "Usage: bash apps/macos/scripts/build.sh [new.app]" >&2; exit 2; }
 title="$(plutil -extract CFBundleName raw apps/macos/Info.plist)"
-dest="${1:-build/$title.app}"
+if [[ $# -eq 1 && -n "$1" ]]; then
+    dest="$1"
+    [[ "$dest" == /* ]] || dest="$caller/$dest"
+else
+    dest="build/$title.app"
+fi
 if [[ -e "$dest" || -L "$dest" ]]; then echo "Choose a new bundle path: $dest" >&2; exit 1; fi
 [[ "$dest" == *.app ]] || { echo "Expected a .app path" >&2; exit 2; }
 mkdir -p build

@@ -38,7 +38,7 @@ jobs:
       - name: Configure & build core + platform CMS (CMake)
         run: |
           cmake -S . -B build-core
-          cmake --build build-core --parallel
+          cmake --build build-core --config Debug --parallel
 
       - name: Run cross-platform CMS unit tests (CTest)
         run: ctest --test-dir build-core --output-on-failure -C Debug

@@ -456,10 +456,15 @@ static NSDictionary* inspect_readonly(NSString* inputPath, NSSet<NSString*>* sup
         if (![fm copyItemAtPath:dbPath toPath:copyPath error:nil]) {
             return @{@"ok": @NO, @"error": @"无法复制外部目录快照，请检查文件读取权限"};
         }
+        // Ensure private snapshot copy is writable even if source .lrcat/.cocatalogdb is 0444 or on a read-only archive volume
+        [fm setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:copyPath error:nil];
         // Copy WAL if present so uncommitted metadata in LR/C1 is also visible without touching source
         NSString* walSrc = [dbPath stringByAppendingString:@"-wal"];
         if ([fm fileExistsAtPath:walSrc]) {
-            [fm copyItemAtPath:walSrc toPath:[copyPath stringByAppendingString:@"-wal"] error:nil];
+            NSString* walCopy = [copyPath stringByAppendingString:@"-wal"];
+            if ([fm copyItemAtPath:walSrc toPath:walCopy error:nil]) {
+                [fm setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:walCopy error:nil];
+            }
         }
 
         // Open private temporary copy with READWRITE + query_only=ON so SQLite can build the

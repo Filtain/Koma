@@ -10,7 +10,7 @@ PLATFORM_DIR := $(ROOT_DIR)/platform/macos
 BUILD_DIR := build
 APP_ICNS := $(BUILD_DIR)/Koma.icns
 APP_ICON := $(BUILD_DIR)/Koma.icon
-APP_BUNDLE ?= $(ROOT_DIR)/build/$(shell plutil -extract CFBundleName raw Info.plist).app
+APP_BUNDLE ?= $(abspath $(ROOT_DIR)/build/$(shell plutil -extract CFBundleName raw Info.plist).app)
 
 FRAMEWORKS := -framework Cocoa \
               -framework WebKit -framework CoreVideo -framework Vision -framework CoreML -lz \
