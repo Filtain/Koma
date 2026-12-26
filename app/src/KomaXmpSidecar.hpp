@@ -106,8 +106,24 @@ static inline NSString* xml_escape(NSString* s) {
     return m;
 }
 
-// Atomically write a standards-compliant Adobe XMP sidecar next to `photoPath`.
-// Never modifies the source image file.
+static inline void set_or_replace_xml_attr(NSXMLElement* elem, NSString* name, NSString* value) {
+    if (!elem || !name.length) return;
+    [elem removeAttributeForName:name];
+    if (value.length) {
+        [elem addAttribute:[NSXMLNode attributeWithName:name stringValue:value]];
+    }
+}
+
+static inline void ensure_xml_namespace(NSXMLElement* elem, NSString* prefix, NSString* uri) {
+    if (!elem || !prefix.length || !uri.length) return;
+    if (![elem resolveNamespaceForName:prefix]) {
+        [elem addNamespace:[NSXMLNode namespaceWithName:prefix stringValue:uri]];
+    }
+}
+
+// Atomically write (or non-destructively merge into an existing) standards-compliant Adobe XMP sidecar
+// next to `photoPath`. Never modifies the source image file, and preserves all third-party XMP namespaces
+// (Lightroom crs:, Dublin Core dc:subject/rights, photoshop:, exif:, etc.) when an .xmp already exists.
 [[maybe_unused]] static bool write_sidecar(NSString* photoPath, int rating, int colorTag, BOOL favorite, NSDictionary* edit, NSString* __autoreleasing* outPath = nil) {
     NSString* xp = sidecar_path_for_photo(photoPath, true);
     if (!xp.length) return false;
@@ -116,7 +132,55 @@ static inline NSString* xml_escape(NSString* s) {
     NSString* recipeId = [edit[@"recipeId"] isKindOfClass:[NSString class]] ? edit[@"recipeId"] : @"";
     NSString* filmCode = [edit[@"filmCode"] isKindOfClass:[NSString class]] ? edit[@"filmCode"] : @"";
     int rv = edit[@"renderVersion"] ? [edit[@"renderVersion"] intValue] : 8;
-    NSString* ver = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.3.0";
+    NSString* ver = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.3.1";
+
+    // Non-destructive XML merge path when an existing .xmp sidecar is present
+    if ([NSFileManager.defaultManager fileExistsAtPath:xp]) {
+        NSString* existing = [NSString stringWithContentsOfFile:xp encoding:NSUTF8StringEncoding error:nil];
+        if (existing.length) {
+            NSError* parseErr = nil;
+            NSXMLDocument* doc = [[NSXMLDocument alloc] initWithXMLString:existing
+                                                                  options:NSXMLNodePreserveAll
+                                                                    error:&parseErr];
+            if (doc && !parseErr) {
+                NSArray<NSXMLNode*>* descs = [doc nodesForXPath:@"//*[local-name()='Description']" error:nil];
+                NSXMLElement* desc = (descs.count > 0 && [descs[0] isKindOfClass:NSXMLElement.class])
+                    ? (NSXMLElement*)descs[0] : nil;
+                if (desc) {
+                    ensure_xml_namespace(desc, @"xmp", @"http://ns.adobe.com/xap/1.0/");
+                    ensure_xml_namespace(desc, @"koma", @"https://koma.dev/ns/darkroom/1.0/");
+
+                    // Remove conflicting child-element forms of Rating/Label before writing canonical attributes
+                    NSArray<NSXMLNode*>* children = [desc.children copy];
+                    for (NSXMLNode* ch in children) {
+                        if (ch.kind == NSXMLElementKind &&
+                            ([ch.name isEqualToString:@"xmp:Rating"] || [ch.name isEqualToString:@"xmp:Label"])) {
+                            [ch detach];
+                        }
+                    }
+
+                    if (![desc attributeForName:@"xmp:CreatorTool"]) {
+                        set_or_replace_xml_attr(desc, @"xmp:CreatorTool", [NSString stringWithFormat:@"Koma %@", ver]);
+                    }
+                    set_or_replace_xml_attr(desc, @"xmp:Rating", [NSString stringWithFormat:@"%d", safeRating]);
+                    set_or_replace_xml_attr(desc, @"xmp:Label", label);
+                    set_or_replace_xml_attr(desc, @"koma:Favorite", favorite ? @"True" : @"False");
+                    set_or_replace_xml_attr(desc, @"koma:RecipeId", recipeId);
+                    set_or_replace_xml_attr(desc, @"koma:FilmCode", filmCode);
+                    set_or_replace_xml_attr(desc, @"koma:RenderVersion", [NSString stringWithFormat:@"%d", rv]);
+
+                    NSString* merged = [doc XMLStringWithOptions:NSXMLNodePrettyPrint];
+                    if (merged.length) {
+                        if (![merged hasSuffix:@"\n"]) merged = [merged stringByAppendingString:@"\n"];
+                        NSError* err = nil;
+                        BOOL ok = [merged writeToFile:xp atomically:YES encoding:NSUTF8StringEncoding error:&err];
+                        if (ok && outPath) *outPath = xp;
+                        return ok;
+                    }
+                }
+            }
+        }
+    }
 
     NSMutableString* xml = [NSMutableString string];
     [xml appendString:@"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Koma\">\n"];

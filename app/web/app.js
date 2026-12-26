@@ -697,16 +697,12 @@
     requestAnimationFrame(updateAllLenses);
   });
 
-  const dock = document.getElementById("film-dock");
-  const btnMoreFilms = document.getElementById("btn-more-films");
-  const moreSwatch = document.getElementById("more-films-swatch");
-  const moreName = document.getElementById("more-films-name");
-  const moreMood = document.getElementById("more-films-mood");
-  const catalogBackdrop = document.getElementById("catalog-backdrop");
-  const catalogGrid = document.getElementById("catalog-grid");
-  const catalogSearch = document.getElementById("catalog-search");
-  const catalogSearchClear = document.getElementById("catalog-search-clear");
-  const catalogCountPill = document.getElementById("catalog-count-pill");
+  var libraryUI = null;
+  var viewportZoom = null;
+  var compareKey = "";
+  const btnCompare = document.getElementById("btn-compare");
+  const origImg = document.getElementById("orig-photo");
+  const zoomHdBadge = document.getElementById("zoom-hd-badge");
 
   // CFOutputMode numbers are also persisted in the library. Mode 0 has a
   // stock-specific optical path. The three paper surfaces keep fixed IDs.
@@ -791,292 +787,23 @@
       state.outputMode !== 0 ? "印放曝光 · +EV 变暗" :
       cinema ? "拷贝亮度 · +EV 变亮" :
       film?.is_positive ? "灯箱曝光 · +EV 变亮" : "扫描增益 · +EV 变亮";
-    syncSoftProofUI();
+    viewportZoom?.syncSoftProofUI();
     requestAnimationFrame(updateAllLenses);
   }
 
-  function updateMoreButtonVisual(entry, isDockFeatured) {
-    if (!btnMoreFilms) return;
-    const legacyDivider = document.getElementById("dock-legacy-divider");
-    btnMoreFilms.hidden = false;
-    if (legacyDivider) legacyDivider.hidden = false;
-    if (!isDockFeatured && entry) {
-      btnMoreFilms.classList.add("has-custom");
-      if (entry.swatch_gradient) {
-        moreSwatch.style.background = entry.swatch_gradient;
-      } else {
-        const sw = Array.isArray(entry.swatch) && entry.swatch.length >= 2
-          ? entry.swatch
-          : [entry.accent || "#e28670", "#22252f"];
-        moreSwatch.style.background = `linear-gradient(135deg, ${sw[0]}, ${sw[1]})`;
-      }
-      moreName.textContent = entry.name_zh || entry.name_en || entry.code;
-      moreMood.textContent = entry.mood || (entry.iso ? `ISO ${entry.iso}` : "胶片库");
-    } else {
-      btnMoreFilms.classList.remove("has-custom");
-      moreSwatch.style.background = "";
-      moreName.textContent = "全部胶片";
-      moreMood.textContent = `${state.catalog.length || 35} 款胶卷`;
-    }
-  }
-
-  // An explicit choice upgrades even a reselected film. Keep the scanner when
-  // only the renderer changes, for both the darkroom and the live Agent.
-  function applyFilmSelection(edit, recipeId, calibration) {
-    if (edit.recipeId !== recipeId || edit.stockCalibration !== calibration) edit.scannerHead = "stock";
-    if (state.isJpeg && edit.renderVersion === 3) edit.jpegDisabled = true;
-    edit.recipeId = recipeId;
-    edit.stockCalibration = calibration;
-    edit.renderVersion = CURRENT_RENDER_VERSION;
-  }
-
-  function selectRecipeById(recipeId, triggerDevelop = true) {
-    const entry = state.catalogById[recipeId];
-    const dockBtn = dock.querySelector(`.film-card-btn[data-recipe="${recipeId}"]`);
-    const isDockFeatured = !!dockBtn;
-    const targetBtn = dockBtn || (entry ? btnMoreFilms : dock.querySelector(".film-card-btn"));
-    if (!targetBtn) return;
-
-    dock.querySelectorAll(".film-card-btn").forEach((b) => b.classList.remove("active"));
-    targetBtn.classList.add("active");
-
-    const targetId = entry?.id || targetBtn.dataset.recipe || "portra400_documentary";
-    // Reopening, undoing and pasting must replay the saved renderer.
-    if (triggerDevelop) applyFilmSelection(state, targetId, stockVariant(targetId));
-    else state.recipeId = targetId;
-    if (entry) {
-      state.filmCode = entry.code || entry.name_en || entry.id;
-      state.filmMood = entry.mood || "";
-      document.documentElement.style.setProperty("--accent-active", entry.accent || "#e28670");
-    } else {
-      state.filmCode = targetBtn.dataset.code || "KODAK PORTRA 400";
-      state.filmMood = targetBtn.dataset.mood || "人文纪实感";
-      document.documentElement.style.setProperty("--accent-active", targetBtn.dataset.accent || "#e28670");
-    }
-
-    updateMoreButtonVisual(entry, isDockFeatured);
-    positionLens(dock, targetBtn, ".dock-lens");
-    syncOutputUI();
-    updateMatTypography();
-
-    if (state.catalogOpen) {
-      catalogGrid.querySelectorAll(".vault-card").forEach((c) => {
-        c.classList.toggle("active", c.dataset.recipe === state.recipeId);
-      });
-    }
-    if (triggerDevelop) { syncMountUI(); requestDevelop(true); }
-  }
-
-  dock.querySelectorAll(".film-card-btn[data-recipe]").forEach((btn) => {
-    btn.addEventListener("click", () => selectRecipeById(btn.dataset.recipe, true));
+  // Film Dock & 35-Stock Physical Film Vault (Modularized in film_catalog.js)
+  var filmCatalog = window.KomaFilmCatalog.init({
+    state, lib, CURATED_FILM_IDS, FEATURED_FALLBACK, CURRENT_RENDER_VERSION,
+    stockVariant, positionLens, updateAllLenses, syncOutputUI, updateMatTypography,
+    syncMountUI, requestDevelop, wireTabs, showToast, glass,
+    getSetGridMode: () => libraryUI?.setGridMode,
+    getSyncSoftProofUI: () => viewportZoom?.syncSoftProofUI,
+    getScheduleMetalCanvasSync: () => viewportZoom?.scheduleMetalCanvasSync,
   });
-
-  function normalizeCatalogEntry(r) {
-    const id = r.recipe_id || r.id || "";
-    const accent = r.accent || "#e28670";
-    const swBg = r.swatch_gradient || (
-      Array.isArray(r.swatch) && r.swatch.length >= 2
-        ? `linear-gradient(135deg, ${r.swatch[0]}, ${r.swatch[1]})`
-        : `linear-gradient(135deg, ${accent}, #23262f)`
-    );
-    return {
-      id,
-      stockCalibration: r.default_calibration || "original",
-      name_zh: r.display_name_zh || r.name_zh || r.display_name_en || r.name_en || id,
-      name_en: r.display_name_en || r.name_en || id,
-      code: r.film_code || r.code || r.display_name_en || id,
-      brand: r.brand || "",
-      iso: r.iso || 0,
-      process: r.process || "C-41",
-      category: r.category || "color_neg",
-      mood: r.short_mood_zh || r.mood || "",
-      tagline: r.mood_tagline_zh || r.tagline || "",
-      tagline_en: r.mood_tagline_en || r.tagline_en || "",
-      featured: !!r.featured,
-      is_positive: !!r.is_positive,
-      is_bw: !!r.is_bw,
-      cinema_print: r.cinema_print ?? id.startsWith("vision3_"), // legacy manifests
-      accent,
-      swatch_gradient: swBg,
-    };
-  }
-
-  function updateCatalogCounts() {
-    const sourceList = state.catalogCuratedOnly
-      ? state.catalog.filter((r) => CURATED_FILM_IDS.has(r.id))
-      : state.catalog;
-    const counts = { all: sourceList.length, color_neg: 0, cinema: 0, slide: 0, bw: 0 };
-    sourceList.forEach((r) => {
-      if (r.category && Object.prototype.hasOwnProperty.call(counts, r.category)) {
-        counts[r.category]++;
-      }
-    });
-    Object.entries(counts).forEach(([k, v]) => {
-      const el = document.querySelector(`[data-cat-count="${k}"]`);
-      if (el) el.textContent = String(v);
-    });
-    if (catalogCountPill) catalogCountPill.textContent = `${sourceList.length} 款`;
-  }
-
-  function hydrateCatalog(manifest) {
-    const rawList = (manifest && Array.isArray(manifest.recipes) && manifest.recipes.length > 0)
-      ? manifest.recipes
-      : FEATURED_FALLBACK;
-    const allNormalized = rawList.map(normalizeCatalogEntry).filter((r) => !!r.id);
-    // Expose all 35 physical film stocks in the desktop Film Vault while keeping
-    // the 6 flagship stocks pinned in the bottom dock and flagged as curated.
-    state.catalogById = {};
-    allNormalized.forEach((r) => { state.catalogById[r.id] = r; });
-    state.catalog = allNormalized;
-
-    updateCatalogCounts();
-
-    const cur = state.catalogById[state.recipeId];
-    const isDockFeatured = !!dock.querySelector(`.film-card-btn[data-recipe="${state.recipeId}"]`);
-    updateMoreButtonVisual(cur, isDockFeatured);
-    syncOutputUI();
-    if (state.catalogOpen) renderCatalogGrid();
-  }
-
-  hydrateCatalog(null);
-
-  const btnCatalogCurated = document.getElementById("btn-catalog-curated");
-  if (btnCatalogCurated) {
-    btnCatalogCurated.addEventListener("click", () => {
-      state.catalogCuratedOnly = !state.catalogCuratedOnly;
-      btnCatalogCurated.classList.toggle("active", state.catalogCuratedOnly);
-      btnCatalogCurated.setAttribute("aria-pressed", String(state.catalogCuratedOnly));
-      updateCatalogCounts();
-      renderCatalogGrid();
-    });
-  }
-
-  function renderCatalogGrid() {
-    if (!catalogGrid) return;
-    const cat = state.catalogCategory;
-    const q = state.catalogQuery.trim().toLowerCase();
-    const filtered = state.catalog.filter((r) => {
-      if (state.catalogCuratedOnly && !CURATED_FILM_IDS.has(r.id)) return false;
-      if (cat !== "all" && r.category !== cat) return false;
-      if (q) {
-        const hay = `${r.name_zh || ""} ${r.name_en || ""} ${r.code || ""} ${r.brand || ""} ${r.mood || ""} ${r.tagline || ""} ${r.process || ""} iso${r.iso || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    catalogGrid.innerHTML = "";
-    if (filtered.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "catalog-empty";
-      empty.textContent = "未找到匹配的胶片型号，请尝试其他品牌、ISO 或清空关键词";
-      catalogGrid.appendChild(empty);
-      return;
-    }
-
-    const frag = document.createDocumentFragment();
-    filtered.forEach((r) => {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "vault-card" + (r.id === state.recipeId ? " active" : "");
-      card.dataset.recipe = r.id;
-      const accent = r.accent || "#e28670";
-      const swBg = r.swatch_gradient || `linear-gradient(135deg, ${accent}, #23262f)`;
-      card.style.setProperty("--card-accent", accent);
-      const isoLabel = r.iso ? `ISO ${r.iso}` : "";
-      const procLabel = r.process || "C-41";
-      const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
-      const displayName = isEn ? (r.name_en || r.code || r.name_zh) : (r.name_zh || r.name_en);
-      const flagshipTag = CURATED_FILM_IDS.has(r.id) ? `<span class="vault-flagship-badge">${isEn ? "Flagship" : "招牌"}</span>` : "";
-      card.innerHTML = `
-        <div class="vault-card-top">
-          <span class="vault-swatch" style="background:${swBg}"></span>
-          <div class="vault-titles">
-            <div class="vault-name-row">
-              <span class="vault-name">${displayName}</span>
-              ${flagshipTag}
-            </div>
-            <span class="vault-sub">${r.code || r.name_en}${!isEn && r.mood ? ` · ${r.mood}` : ""}</span>
-          </div>
-        </div>
-        <div class="vault-tagline">${isEn ? (r.tagline_en || r.tagline || "") : (r.tagline || "")}</div>
-        <div class="vault-meta-row">
-          <div class="vault-tags">
-            ${isoLabel ? `<span class="vault-pill">${isoLabel}</span>` : ""}
-            <span class="vault-pill">${procLabel}</span>
-            ${r.brand ? `<span class="vault-pill">${r.brand}</span>` : ""}
-          </div>
-          <span class="vault-active-check">${isEn ? "Active ✓" : "当前使用 ✓"}</span>
-        </div>
-      `;
-      card.addEventListener("click", () => {
-        selectRecipeById(r.id, true);
-        closeCatalog();
-      });
-      frag.appendChild(card);
-    });
-    catalogGrid.appendChild(frag);
-  }
-
-  function openCatalog() {
-    if (state.catalogOpen) return;
-    if (state.filmDisabled) return showToast("打开「胶片模拟」后可选择胶卷");
-    if (lib.gridMode) setGridMode(false);
-    state.catalogOpen = true;
-    document.body.classList.add("catalog-open");
-    catalogBackdrop.classList.add("open");
-    catalogBackdrop.setAttribute("aria-hidden", "false");
-    syncSoftProofUI();
-    scheduleMetalCanvasSync();
-    renderCatalogGrid();
-    requestAnimationFrame(() => {
-      const catTabs = document.getElementById("tabs-catalog-cat");
-      positionLens(catTabs, catTabs.querySelector(".glass-tab-item.active"), ".travel-lens");
-      const activeCard = catalogGrid.querySelector(".vault-card.active");
-      if (activeCard) activeCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
-    glass.wake();
-  }
-
-  function closeCatalog() {
-    if (!state.catalogOpen) return;
-    state.catalogOpen = false;
-    document.body.classList.remove("catalog-open");
-    catalogBackdrop.classList.remove("open");
-    catalogBackdrop.setAttribute("aria-hidden", "true");
-    if (document.activeElement === catalogSearch) catalogSearch.blur();
-    syncSoftProofUI();
-    scheduleMetalCanvasSync();
-    requestAnimationFrame(updateAllLenses);
-    glass.wake();
-  }
-
-  btnMoreFilms.addEventListener("click", () => {
-    if (state.catalogOpen) closeCatalog();
-    else openCatalog();
-  });
-  document.getElementById("btn-close-catalog").addEventListener("click", closeCatalog);
-  catalogBackdrop.addEventListener("click", (e) => {
-    if (e.target === catalogBackdrop) closeCatalog();
-  });
-
-  wireTabs("tabs-catalog-cat", (val) => {
-    state.catalogCategory = val;
-    renderCatalogGrid();
-  });
-
-  catalogSearch.addEventListener("input", () => {
-    state.catalogQuery = catalogSearch.value;
-    catalogSearchClear.classList.toggle("visible", state.catalogQuery.length > 0);
-    renderCatalogGrid();
-  });
-  catalogSearchClear.addEventListener("click", () => {
-    catalogSearch.value = "";
-    state.catalogQuery = "";
-    catalogSearchClear.classList.remove("visible");
-    renderCatalogGrid();
-    catalogSearch.focus();
-  });
+  var {
+    updateMoreButtonVisual, applyFilmSelection, selectRecipeById,
+    hydrateCatalog, renderCatalogGrid, openCatalog, closeCatalog,
+  } = filmCatalog;
 
   wireTabs("tabs-output", (val) => {
     state.outputMode = Number(val);
@@ -1582,978 +1309,41 @@
   });
 
   // ---------------------------------------------------------------------------
-  // In-App Library Sidebar, Grid View & Bottom Filmstrip
+  // In-App Library Sidebar, Grid View, Filmstrip & Viewport Zoom (Modularized)
   // ---------------------------------------------------------------------------
-
-  const btnLibrary = document.getElementById("btn-library");
-  const btnGrid = document.getElementById("btn-grid");
-
-  let metalCanvasTransitionTimer = null;
-  function pauseMetalCanvasForTransition(ms = 390) {
-    if (!state.metalCanvasEnabled) return;
-    state.metalCanvasPaused = true;
-    sendMetalCanvasSync(true);
-    clearTimeout(metalCanvasTransitionTimer);
-    metalCanvasTransitionTimer = setTimeout(() => {
-      state.metalCanvasPaused = false;
-      scheduleMetalCanvasSync();
-    }, ms);
-  }
-
-  function setLibraryOpen(open) {
-    lib.sidebarOpen = !!open;
-    document.body.classList.toggle("lib-open", lib.sidebarOpen);
-    btnLibrary.classList.toggle("is-active", lib.sidebarOpen);
-    pauseMetalCanvasForTransition(390);
-    glass.wake();
-    setTimeout(updateAllLenses, 360);
-  }
-
-  function setGridMode(on) {
-    if(on) { gradeUI.leave(false); resetZoom(); if (lib.lightTableMode) setLightTableMode(false); }
-    lib.gridMode = !!on;
-    document.body.classList.toggle("grid-mode", lib.gridMode);
-    btnGrid.classList.toggle("is-active", lib.gridMode);
-    syncSoftProofUI();
-    renderVariantBar();
-    if (lib.gridMode) {
-      if (!lib.sidebarOpen) setLibraryOpen(true);
-      renderLibraryGrid();
-      scheduleMetalCanvasSync();
-    } else {
-      pauseMetalCanvasForTransition(390);
-    }
-    glass.wake();
-    setTimeout(updateAllLenses, 360);
-  }
-
-  for (const [id,action] of [["catalog-migrate","migrateCatalog"],["catalog-switch","switchCatalog"]]) {
-    document.getElementById(id).addEventListener("click",()=>{ flushSaveEdit(); postNative(action); });
-  }
-  btnLibrary.addEventListener("click", () => setLibraryOpen(!lib.sidebarOpen));
-  btnGrid.addEventListener("click", () => setGridMode(!lib.gridMode));
-
-  function queryLibNow() {
-    postNative("queryLibrary", { filter: lib.filter });
-  }
-
-  function setScope(scope, extra = {}) {
-    lib.filter.scope = scope;
-    lib.filter.folderPath = extra.folderPath || "";
-    lib.filter.albumId = extra.albumId || "";
-    document.querySelectorAll(".lib-nav-item").forEach((b) => b.classList.remove("active"));
-    const titleMap = { all: "全部照片", recent: "最近导入", favorites: "已收藏", edited: "已调色", missing:"离线原片" };
-    document.getElementById("grid-scope-title").textContent = extra.title || titleMap[scope] || "图库目录";
-    queryLibNow();
-  }
-
-  document.querySelectorAll(".lib-nav-item[data-scope]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      setScope(btn.dataset.scope);
-      if (btn.dataset.scope==="missing") setGridMode(true);
-      btn.classList.add("active");
-    });
+  libraryUI = window.KomaLibraryUI.init({
+    state, lib, postNative, showToast, textHTML, thumbUrl, getPrefetchIds,
+    defaultEditForCurrentRecipe, serializeEdit, portableMount, sourceLabel,
+    finishCurrentEdit, flushSaveEdit, rememberEdit, requestDevelop,
+    applySavedEditToUI, updateAllLenses, glass,
+    getGradeUI: () => gradeUI,
+    getSetLightTableMode: () => setLightTableMode,
+    getViewport: () => viewportZoom,
   });
-
-  let searchTimer = null;
-  document.getElementById("lib-search").addEventListener("input", (e) => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      lib.filter.search = e.target.value.trim();
-      queryLibNow();
-    }, 180);
-  });
-
-  document.getElementById("lib-filter-camera")?.addEventListener("change", (e) => {
-    lib.filter.camera = e.target.value || "";
-    queryLibNow();
-  });
-  document.getElementById("lib-filter-lens")?.addEventListener("change", (e) => {
-    lib.filter.lens = e.target.value || "";
-    queryLibNow();
-  });
-  document.getElementById("lib-filter-iso")?.addEventListener("change", (e) => {
-    lib.filter.minIso = parseInt(e.target.value, 10) || 0;
-    queryLibNow();
-  });
-
-  function renderExifFacetSelects(facets) {
-    const camSel = document.getElementById("lib-filter-camera");
-    const lensSel = document.getElementById("lib-filter-lens");
-    const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
-    if (camSel && facets?.cameras) {
-      const prev = lib.filter.camera || "";
-      camSel.innerHTML = `<option value="">${isEn ? "All Cameras" : "全部机身"}</option>`;
-      facets.cameras.forEach((c) => {
-        camSel.add(new Option(`${c.name} (${c.count})`, c.name));
-      });
-      camSel.value = prev;
-    }
-    if (lensSel && facets?.lenses) {
-      const prev = lib.filter.lens || "";
-      lensSel.innerHTML = `<option value="">${isEn ? "All Lenses" : "全部镜头"}</option>`;
-      facets.lenses.forEach((l) => {
-        lensSel.add(new Option(`${l.name} (${l.count})`, l.name));
-      });
-      lensSel.value = prev;
-    }
-  }
-
-  document.getElementById("lib-filter-format").addEventListener("click", (e) => {
-    const button = e.target.closest("[data-format]");
-    if (!button) return;
-    lib.filter.format = button.dataset.format;
-    for (const b of e.currentTarget.querySelectorAll("[data-format]")) {
-      b.classList.toggle("active", b === button);
-      b.setAttribute("aria-pressed", String(b === button));
-    }
-    queryLibNow();
-  });
-
-  document.getElementById("lib-filter-stars").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-rating]");
-    if (!btn) return;
-    document.querySelectorAll("#lib-filter-stars .mini-pill").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    lib.filter.minRating = parseInt(btn.dataset.rating, 10);
-    queryLibNow();
-  });
-
-  document.getElementById("lib-filter-colors").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-color]");
-    if (!btn) return;
-    document.querySelectorAll("#lib-filter-colors .color-dot-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    lib.filter.colorTag = parseInt(btn.dataset.color, 10);
-    queryLibNow();
-  });
-
-  document.getElementById("lib-sort-select").addEventListener("change", (e) => {
-    lib.filter.sortBy = e.target.value;
-    queryLibNow();
-  });
-
-  // Albums
-  const albumCreator = document.getElementById("album-creator");
-  const albumInput = document.getElementById("input-album-name");
-  document.getElementById("btn-new-album").addEventListener("click", () => {
-    const vis = albumCreator.style.display !== "none";
-    albumCreator.style.display = vis ? "none" : "block";
-    if (!vis) { albumInput.value = ""; albumInput.focus(); }
-  });
-  albumInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && albumInput.value.trim()) {
-      postNative("createAlbum", { name: albumInput.value.trim() });
-      albumCreator.style.display = "none";
-      albumInput.value = "";
-    } else if (e.key === "Escape") {
-      albumCreator.style.display = "none";
-    }
-  });
-
-  function renderSidebarLists() {
-    document.getElementById("lib-total-badge").textContent = String(lib.counts.all || 0);
-    document.getElementById("cnt-all").textContent = String(lib.counts.all || 0);
-    document.getElementById("cnt-recent").textContent = String(lib.counts.recent || 0);
-    document.getElementById("cnt-favorites").textContent = String(lib.counts.favorites || 0);
-    document.getElementById("cnt-edited").textContent = String(lib.counts.edited || 0);
-
-    document.querySelectorAll(".lib-nav-item[data-scope]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.scope === lib.filter.scope);
-    });
-
-    const albList = document.getElementById("lib-albums-list");
-    albList.innerHTML = "";
-    if (lib.albums.length === 0) {
-      albList.innerHTML = `<div style="font-size:11px;color:var(--text-muted);padding:4px;">暂无相册，点右上角 + 创建</div>`;
-    } else {
-      lib.albums.forEach((a) => {
-        const btn = document.createElement("button");
-        btn.className = "lib-nav-item" + (lib.filter.scope === "album" && lib.filter.albumId === a.id ? " active" : "");
-        btn.innerHTML = `<span>${textHTML(a.name)}</span><span style="display:flex;align-items:center;gap:4px;"><span class="lib-cnt">${a.count}</span><span class="lib-album-del" title="删除相册">×</span></span>`;
-        btn.addEventListener("click", (ev) => {
-          if (ev.target.classList.contains("lib-album-del")) {
-            postNative("deleteAlbum", { albumId: a.id });
-            return;
-          }
-          setScope("album", { albumId: a.id, title: `相册 · ${a.name}` });
-        });
-        albList.appendChild(btn);
-      });
-    }
-
-    const fldList = document.getElementById("lib-folders-list");
-    fldList.innerHTML = "";
-    if (lib.folders.length === 0) {
-      fldList.innerHTML = `<div style="font-size:11px;color:var(--text-muted);padding:4px;">拖入文件夹后自动按目录归类</div>`;
-    } else {
-      lib.folders.forEach((f) => {
-        const btn = document.createElement("button");
-        btn.className = "lib-nav-item" + (lib.filter.scope === "folder" && lib.filter.folderPath === f.path ? " active" : "");
-        btn.title = f.path;
-        btn.innerHTML = `<span>📁 ${textHTML(f.name)}</span><span class="lib-cnt">${f.count}</span>`;
-        btn.addEventListener("click", () => {
-          setScope("folder", { folderPath: f.path, title: `文件夹 · ${f.name}` });
-        });
-        fldList.appendChild(btn);
-      });
-    }
-  }
-
-  function updateFilmstripActive(photoId) {
-    const wrap = document.getElementById("filmstrip-scroll");
-    if (wrap) {
-      wrap.querySelectorAll(".filmstrip-item").forEach((el) => {
-        const isAct = el.dataset.photoId === photoId;
-        el.classList.toggle("active", isAct);
-        if (isAct) el.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
-      });
-    }
-    if (lib.gridMode) {
-      document.querySelectorAll("#lib-grid-container .lib-grid-card").forEach((card) => {
-        card.classList.toggle("active-photo", card.dataset.photoId === photoId);
-      });
-    }
-  }
-
-  function selectPhotoById(photoId) {
-    if (!photoId) return;
-    if (lib.photos.find(p=>p.id===photoId)?.exists===false) {
-      flushSaveEdit();
-      postNative("relinkPhoto",{photoId});
-      return;
-    }
-    finishCurrentEdit();
-    state.loadingPhotoId = photoId;
-    state.lastSelectTs = performance.now();
-    lib.selectedIds = new Set([photoId]);
-    updateFilmstripActive(photoId);
-    const lat = document.getElementById("latency-readout");
-    if (lat) lat.textContent = "切换中…";
-    postNative("selectPhoto", {
-      photoId,
-      fallbackEdit: defaultEditForCurrentRecipe(),
-      prefetchIds: getPrefetchIds(photoId),
-    });
-  }
-
-  function renderFilmstrip() {
-    const hasStrip = lib.photos.length > 1;
-    document.body.classList.toggle("has-filmstrip", hasStrip);
-    const wrap = document.getElementById("filmstrip-scroll");
-    wrap.innerHTML = "";
-    if (!hasStrip) return;
-
-    const frag = document.createDocumentFragment();
-    lib.photos.forEach((p) => {
-      const item = document.createElement("button");
-      item.className = "filmstrip-item" + (p.id === state.photoId ? " active" : "");
-      item.dataset.photoId = p.id;
-      item.title = p.exists===false ? "重新定位 · "+p.filename : p.filename;
-      item.classList.toggle("offline",p.exists===false);
-      item.innerHTML = `<img loading="lazy" data-thumb-id="${p.id}" src="${thumbUrl(p.id)}" alt="" />` +
-                       (p.edited ? `<span class="filmstrip-dot"></span>` : "");
-      item.addEventListener("click", () => {
-        if (p.exists!==false && p.id === state.photoId && !state.loadingPhotoId) return;
-        selectPhotoById(p.id);
-      });
-      frag.appendChild(item);
-    });
-    wrap.appendChild(frag);
-  }
-
-  function renderLibraryGrid() {
-    const container = document.getElementById("lib-grid-container");
-    container.innerHTML = "";
-    const selN = lib.selectedIds.size;
-    document.getElementById("grid-sel-info").textContent =
-      selN > 0 ? `${lib.photos.length} 张照片 · 已选 ${selN} 张` : `${lib.photos.length} 张照片`;
-
-    if (lib.photos.length === 0) {
-      container.innerHTML = lib.counts.all
-        ? '<div class="lib-card-empty">没有符合当前条件的照片，请切换目录或调整筛选条件。</div>'
-        : '<div class="lib-card-empty">点击「批量导入」或将照片、文件夹拖入这里。</div>';
-      return;
-    }
-
-    lib.photos.forEach((p, idx) => {
-      const card = document.createElement("div");
-      card.dataset.photoId = p.id;
-      card.className = "lib-grid-card" +
-        (lib.selectedIds.has(p.id) ? " selected" : "") +
-        (p.id === state.photoId ? " active-photo" : "");
-      const stars = p.rating > 0 ? "★".repeat(p.rating) : "";
-      const fav = p.favorite ? "♥" : "";
-      card.innerHTML = `
-        <div class="lib-thumb-box">
-          <img class="lib-thumb-img" loading="lazy" data-thumb-id="${p.id}" src="${thumbUrl(p.id)}" alt="" />
-          <div class="lib-card-badges">
-            ${p.isRaw ? `<span class="lib-pill-raw">RAW</span>` : `<span></span>`}
-            ${p.edited ? `<span class="lib-edited-dot" title="已调色"></span>` : ""}
-          </div>
-        </div>
-        <div class="lib-card-meta">
-          <div class="lib-card-name" title="${textHTML(p.filename)}">${textHTML(p.filename)}</div>
-          <div class="lib-card-sub">
-            <span class="lib-card-stars">${stars} ${fav}</span>
-            <span>${textHTML(p.ext.toUpperCase())}</span>
-          </div>
-        </div>
-      `;
-      if (p.exists===false) {
-        const button=document.createElement("button");
-        button.className="relink-original";
-        button.textContent="重新定位原片";
-        button.addEventListener("click",e=>{ e.stopPropagation(); selectPhotoById(p.id); });
-        button.addEventListener("dblclick",e=>e.stopPropagation());
-        card.querySelector(".lib-thumb-box").appendChild(button);
-      }
-      card.addEventListener("click", (e) => {
-        if (e.shiftKey && lib.lastClickedIdx >= 0) {
-          const lo = Math.min(lib.lastClickedIdx, idx);
-          const hi = Math.max(lib.lastClickedIdx, idx);
-          for (let i = lo; i <= hi; ++i) lib.selectedIds.add(lib.photos[i].id);
-        } else if (e.metaKey || e.ctrlKey) {
-          if (lib.selectedIds.has(p.id)) lib.selectedIds.delete(p.id);
-          else lib.selectedIds.add(p.id);
-        } else {
-          lib.selectedIds = new Set([p.id]);
-        }
-        lib.lastClickedIdx = idx;
-        renderLibraryGrid();
-      });
-      card.addEventListener("dblclick", () => {
-        setGridMode(false);
-        selectPhotoById(p.id);
-      });
-      container.appendChild(card);
-    });
-  }
-
-  function getTargetPhotoIds() {
-    if (lib.selectedIds.size > 0) return Array.from(lib.selectedIds);
-    if (lib.gridMode) return [];
-    return state.photoId ? [state.photoId] : [];
-  }
-
-  // Batch Catalog Actions (Copy / Paste / Album / Remove / Batch Export)
-  function portableRecipe() {
-    const edit={...serializeEdit(),mount:portableMount(state.mount)};
-    // Sensor samples, geometry and inferred silhouettes belong to one exposure.
-    delete edit.corrections;
-    delete edit.rawGray;
-    edit.grading.masks=edit.grading.masks.filter(m=>m.kind<5);
-    return edit;
-  }
-
-  document.getElementById("btn-copy-edit").addEventListener("click", () => {
-    if (!state.hasPhoto) return showToast("请先打开一张已调色照片");
-    lib.clipboardEdit = portableRecipe();
-    if(state.grading.masks.some(m=>m.kind>=5)){
-      showToast("批量配方不含 AI 选区，跨照片重新识别请用调色预设");
-    }else if(state.rawGray) showToast("已复制配方，灰卡取样保留在各自照片中");
-    else showToast(`已复制配方：${sourceLabel()}`);
-  });
-
-  function doPasteEdit() {
-    if (!lib.clipboardEdit) return showToast("剪贴板为空，请先点「复制配方」");
-    const ids = getTargetPhotoIds();
-    if (ids.length === 0) return showToast("请先在目录中选择目标照片");
-    const applyHere = ids.includes(state.photoId) && !state.loadingPhotoId;
-    if (applyHere) finishCurrentEdit();
-    postNative("pasteEdit", { photoIds: ids, edit: lib.clipboardEdit });
-    if (applyHere) {
-      applySavedEditToUI({...lib.clipboardEdit,corrections:state.corrections,rawGray:state.rawGray});
-      rememberEdit();
-      requestDevelop(true, false);
-    }
-  }
-  document.getElementById("btn-paste-edit").addEventListener("click", doPasteEdit);
-  document.getElementById("btn-grid-paste").addEventListener("click", doPasteEdit);
-
-  function doBatchExport() {
-    const ids = lib.selectedIds.size > 0 ? Array.from(lib.selectedIds) : lib.photos.map((p) => p.id);
-    if (ids.length === 0) return showToast("当前目录中没有可导出的照片");
-    flushSaveEdit();
-    postNative("batchExport", {photoIds:ids,fallbackParams:portableRecipe()});
-  }
-  document.getElementById("btn-batch-export").addEventListener("click", doBatchExport);
-  document.getElementById("btn-grid-export").addEventListener("click", doBatchExport);
-
-  document.getElementById("btn-grid-select-all").addEventListener("click", () => {
-    if (lib.selectedIds.size === lib.photos.length) lib.selectedIds.clear();
-    else lib.photos.forEach((p) => lib.selectedIds.add(p.id));
-    renderLibraryGrid();
-  });
-
-  document.getElementById("btn-grid-add-album").addEventListener("click", () => {
-    const ids = getTargetPhotoIds();
-    if (ids.length === 0) return showToast("请先选择照片");
-    if (lib.albums.length === 0) {
-      setLibraryOpen(true);
-      albumCreator.style.display = "block";
-      albumInput.focus();
-      return showToast("请先在左侧创建一个相册");
-    }
-    // Add to currently selected album or latest created album
-    const targetAlb = lib.albums.find((a) => a.id === lib.filter.albumId) || lib.albums[lib.albums.length - 1];
-    postNative("addToAlbum", { albumId: targetAlb.id, photoIds: ids });
-  });
-
-  document.getElementById("btn-remove-lib").addEventListener("click", () => {
-    const ids = getTargetPhotoIds();
-    if (ids.length === 0) return showToast("请先选择要移出目录的照片");
-    postNative("removeFromLibrary", { photoIds: ids });
-    lib.selectedIds.clear();
-  });
-
-  document.getElementById("btn-cancel-batch").addEventListener("click", () => {
-    postNative("cancelBatchExport");
-  });
-
-  // ---------------------------------------------------------------------------
-  // Toolbar, Split Compare, Shortcuts & Single Export
-  // ---------------------------------------------------------------------------
+  var {
+    setLibraryOpen, setGridMode, queryLibNow, setScope, renderExifFacetSelects,
+    clearAllFilters, renderSidebarLists, updateFilmstripActive, selectPhotoById,
+    renderFilmstrip, renderLibraryGrid, getTargetPhotoIds, portableRecipe,
+    doPasteEdit, doBatchExport,
+  } = libraryUI;
 
   document.getElementById("btn-open").addEventListener("click", () => postNative("importFiles"));
   document.getElementById("dropzone").addEventListener("click", () => postNative("importFiles"));
 
-  const btnCompare = document.getElementById("btn-compare");
-  const compareBox = document.getElementById("compare-box");
-  const splitHandle = document.getElementById("split-handle");
-  const origClipWrap = document.getElementById("orig-clip-wrap");
-  const origImg = document.getElementById("orig-photo");
-  const filmImgEl = document.getElementById("film-photo");
-  const zoomPill = document.getElementById("zoom-pill");
-  const btnZoomIn = document.getElementById("btn-zoom-in");
-  const btnZoomOut = document.getElementById("btn-zoom-out");
-  const btnZoomFit = document.getElementById("btn-zoom-fit");
-  const zoomHdBadge = document.getElementById("zoom-hd-badge");
-  const softProofWrap = document.getElementById("soft-proof-wrap");
-  const softProofSelect = document.getElementById("soft-proof-select");
-  let hdUpgradeTimer = null;
-
-  function clampPan(z, px, py) {
-    if (z <= 1.001) return [0, 0];
-    const maxP = Math.max(0, 0.5 - 0.5 / z);
-    return [Math.max(-maxP, Math.min(maxP, px)), Math.max(-maxP, Math.min(maxP, py))];
-  }
-
-  function actualPixelZoom() {
-    const natW = state.sourceWidth > 1 ? state.sourceWidth : (filmImgEl?.naturalWidth || state.photoWidth || 0);
-    const boxW = compareBox?.clientWidth || 0;
-    if (natW > 0 && boxW > 0) {
-      const ratio = natW / boxW;
-      return Math.max(1.5, Math.min(4.0, ratio > 1.15 ? ratio : 2.0));
-    }
-    return 2.0;
-  }
-
-  function applyZoomVisual() {
-    const z = state.zoom;
-    const zoomed = z > 1.001;
-    const tf = zoomed
-      ? `scale(${z.toFixed(4)}) translate(${(state.panX * 100).toFixed(4)}%, ${(state.panY * 100).toFixed(4)}%)`
-      : "";
-    if (filmImgEl) filmImgEl.style.transform = tf;
-    if (origImg) origImg.style.transform = tf;
-    const maskCanvasEl = document.getElementById("mask-canvas");
-    if (maskCanvasEl) maskCanvasEl.style.transform = tf;
-    if (compareBox) compareBox.classList.toggle("is-zoomed", zoomed);
-    if (zoomPill) {
-      const show = state.hasPhoto && !lib.gridMode && !state.catalogOpen && state.inspectorTab !== "photo";
-      zoomPill.hidden = !show;
-      zoomPill.classList.toggle("zoomed", zoomed);
-      if (btnZoomFit) {
-        if (!zoomed) {
-          btnZoomFit.textContent = (window.KomaI18n && window.KomaI18n.lang === "en") ? "Fit" : "适应";
-        } else {
-          const natW = state.sourceWidth > 1 ? state.sourceWidth : (filmImgEl?.naturalWidth || state.photoWidth || 0);
-          const boxW = compareBox?.clientWidth || 0;
-          const pct = (natW > 0 && boxW > 0)
-            ? Math.round((z * boxW / natW) * 100)
-            : Math.round(z * 100);
-          btnZoomFit.textContent = `${pct}%`;
-        }
-      }
-      if (zoomHdBadge) zoomHdBadge.hidden = !(zoomed && state.hdPreviewReady);
-    }
-    // On-demand 3200px HD decode when zooming >= 1.5x on high-res photos
-    if (z >= 1.5 && state.hasPhoto && state.photoId && !state.hdPreviewReady && !state.hdPreviewPending &&
-        Math.max(state.sourceWidth || 0, state.sourceHeight || 0) > 1650) {
-      if (hdUpgradeTimer) clearTimeout(hdUpgradeTimer);
-      const targetPid = state.photoId;
-      hdUpgradeTimer = setTimeout(() => {
-        hdUpgradeTimer = null;
-        if (state.photoId !== targetPid || state.zoom < 1.5 || state.hdPreviewReady || state.hdPreviewPending) return;
-        state.hdPreviewPending = true;
-        postNative("upgradePreviewHD", { photoId: targetPid, maxEdge: 3200 });
-      }, 180);
-    } else if (z < 1.25 && hdUpgradeTimer) {
-      clearTimeout(hdUpgradeTimer);
-      hdUpgradeTimer = null;
-    }
-    scheduleMetalCanvasSync();
-  }
-
-  function setZoomAt(nextZoom, anchorU = 0.5, anchorV = 0.5) {
-    if (!state.hasPhoto || lib.gridMode || state.catalogOpen || state.inspectorTab === "photo") return;
-    const clampedZ = Math.max(1.0, Math.min(8.0, nextZoom));
-    const oldZ = state.zoom;
-    if (clampedZ <= 1.001) {
-      state.zoom = 1.0;
-      state.panX = 0.0;
-      state.panY = 0.0;
-    } else {
-      const invDelta = (1.0 / clampedZ) - (1.0 / oldZ);
-      const nx = state.panX + (anchorU - 0.5) * invDelta;
-      const ny = state.panY + (anchorV - 0.5) * invDelta;
-      const [cx, cy] = clampPan(clampedZ, nx, ny);
-      state.zoom = clampedZ;
-      state.panX = cx;
-      state.panY = cy;
-    }
-    applyZoomVisual();
-  }
-
-  function resetZoom() {
-    if (state.zoom === 1.0 && state.panX === 0 && state.panY === 0) {
-      applyZoomVisual();
-      return;
-    }
-    state.zoom = 1.0;
-    state.panX = 0.0;
-    state.panY = 0.0;
-    applyZoomVisual();
-  }
-
-  function toggleFitOrActual(anchorU = 0.5, anchorV = 0.5) {
-    if (state.zoom > 1.05) resetZoom();
-    else setZoomAt(actualPixelZoom(), anchorU, anchorV);
-  }
-
-  btnZoomIn?.addEventListener("click", () => setZoomAt(state.zoom * 1.35));
-  btnZoomOut?.addEventListener("click", () => setZoomAt(state.zoom / 1.35));
-  btnZoomFit?.addEventListener("click", () => toggleFitOrActual(0.5, 0.5));
-
-  // Trackpad pinch (ctrlKey + wheel) or Cmd+wheel zooms around cursor; 2-finger pan when zoomed
-  const viewportEl = document.getElementById("viewport");
-  viewportEl?.addEventListener("wheel", (e) => {
-    if (!state.hasPhoto || lib.gridMode || state.catalogOpen || state.inspectorTab === "photo") return;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const rect = compareBox.getBoundingClientRect();
-      const u = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0.5;
-      const v = rect.height > 0 ? Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)) : 0.5;
-      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0035));
-      setZoomAt(state.zoom * factor, u, v);
-    } else if (state.zoom > 1.001) {
-      e.preventDefault();
-      const rect = compareBox.getBoundingClientRect();
-      const w = Math.max(rect.width, 1), h = Math.max(rect.height, 1);
-      const [cx, cy] = clampPan(
-        state.zoom,
-        state.panX - e.deltaX / (w * state.zoom),
-        state.panY - e.deltaY / (h * state.zoom)
-      );
-      state.panX = cx;
-      state.panY = cy;
-      applyZoomVisual();
-    }
-  }, { passive: false });
-
-  // Double-click canvas to toggle Fit <-> 100%/200% at click point
-  compareBox?.addEventListener("dblclick", (e) => {
-    if (!state.hasPhoto || lib.gridMode || state.catalogOpen || state.inspectorTab === "photo") return;
-    if (compareBox.classList.contains("sampling") || e.target.closest("#split-handle")) return;
-    const maskCanvas = document.getElementById("mask-canvas");
-    if (maskCanvas && !maskCanvas.hidden) return;
-    const rect = compareBox.getBoundingClientRect();
-    const u = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0.5;
-    const v = rect.height > 0 ? Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)) : 0.5;
-    toggleFitOrActual(u, v);
+  viewportZoom = window.KomaViewportZoom.init({
+    state, lib, postNative, showToast, glass, hasMount,
+    serializeEdit, applySavedEditToUI, requestDevelop, requestGrading, flushSaveEdit,
+    drawHistogram, drawCurveCanvas, updateAllLenses,
+    getGradeUI: () => gradeUI,
+    getPhotoUI: () => photoUI,
+    getCompareKey: () => compareKey,
   });
-
-  // Drag to pan when zoomed in
-  let panningCanvas = false, panStartX = 0, panStartY = 0, panInitX = 0, panInitY = 0;
-  compareBox?.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || state.zoom <= 1.001) return;
-    if (e.target.closest("#split-handle") || compareBox.classList.contains("sampling")) return;
-    if (state.inspectorTab === "photo") return;
-    const maskCanvas = document.getElementById("mask-canvas");
-    if (maskCanvas && !maskCanvas.hidden) return;
-    panningCanvas = true;
-    panStartX = e.clientX;
-    panStartY = e.clientY;
-    panInitX = state.panX;
-    panInitY = state.panY;
-    compareBox.classList.add("is-panning");
-    compareBox.setPointerCapture(e.pointerId);
-  });
-  compareBox?.addEventListener("pointermove", (e) => {
-    if (!panningCanvas) return;
-    const rect = compareBox.getBoundingClientRect();
-    const w = Math.max(rect.width, 1), h = Math.max(rect.height, 1);
-    const [cx, cy] = clampPan(
-      state.zoom,
-      panInitX + (e.clientX - panStartX) / (w * state.zoom),
-      panInitY + (e.clientY - panStartY) / (h * state.zoom)
-    );
-    state.panX = cx;
-    state.panY = cy;
-    applyZoomVisual();
-  });
-  const endPan = () => {
-    if (!panningCanvas) return;
-    panningCanvas = false;
-    compareBox?.classList.remove("is-panning");
-  };
-  compareBox?.addEventListener("pointerup", endPan);
-  compareBox?.addEventListener("pointercancel", endPan);
-
-  function syncSoftProofUI() {
-    const wrap = document.getElementById("soft-proof-wrap");
-    const sel = document.getElementById("soft-proof-select");
-    const edrBtn = document.getElementById("btn-edr");
-    const zp = document.getElementById("zoom-pill");
-    if (zp) {
-      zp.hidden = !(state.hasPhoto && !lib.gridMode && !lib.lightTableMode && !state.catalogOpen && !state.diptychOpen && state.inspectorTab !== "photo");
-    }
-    if (!wrap || !sel) return;
-    const inDarkroomOrGrade = state.inspectorTab === "film" || state.inspectorTab === "color";
-    const visible = state.hasPhoto && !lib.gridMode && !lib.lightTableMode && !state.catalogOpen && !state.diptychOpen && !state.burstCompareOpen && inDarkroomOrGrade && state.renderVersion >= 8;
-    wrap.hidden = !visible;
-    wrap.dataset.proofing = String(state.softProof !== "none");
-    if (sel.value !== state.softProof) sel.value = state.softProof;
-    if (edrBtn) {
-      edrBtn.hidden = !(visible && state.metalCanvasEnabled);
-      edrBtn.classList.toggle("is-active", !!state.edrDisplay);
-    }
-  }
-
-  document.getElementById("btn-edr")?.addEventListener("click", () => {
-    state.edrDisplay = !state.edrDisplay;
-    syncSoftProofUI();
-    postNative("setEdrDisplay", { enabled: state.edrDisplay });
-    showToast(state.edrDisplay ? "已开启 Apple XDR 高动态高光预览" : "已切换回标准 SDR 纸白显示");
-    glass.wake();
-  });
-
-  softProofSelect?.addEventListener("change", () => {
-    state.softProof = softProofSelect.value || "none";
-    syncSoftProofUI();
-    postNative("setSoftProof", { mode: state.softProof });
-    glass.wake();
-  });
-
-  let metalCanvasRaf = null;
-  let lastMetalCanvasPayload = "";
-  function sendMetalCanvasSync(forceHide = false) {
-    if (!state.metalCanvasEnabled) return;
-    const activeView = photoUI.view() || gradeUI.view();
-    const ins = state.frameInset || { top: 0, right: 0, bottom: 0, left: 0 };
-    const hasInset = (ins.top > 0.001 || ins.right > 0.001 || ins.bottom > 0.001 || ins.left > 0.001);
-    const rect = compareBox ? compareBox.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
-    const eligible = !forceHide &&
-      !state.metalCanvasPaused &&
-      state.hasPhoto &&
-      !state.loadingPhotoId &&
-      !lib.gridMode &&
-      !lib.lightTableMode &&
-      !state.catalogOpen &&
-      !state.diptychOpen &&
-      !state.burstCompareOpen &&
-      !hasMount() &&
-      !state.dateBack &&
-      !hasInset &&
-      state.inspectorTab !== "photo" &&
-      activeView === 0 &&
-      rect.width > 16 &&
-      rect.height > 16;
-    const payload = {
-      active: eligible,
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-      split: Number(state.splitPos.toFixed(4)),
-      comparing: !!state.splitCompare,
-      holdOriginal: !!state.spaceHeld,
-      zoom: Number(state.zoom.toFixed(4)),
-      panX: Number(state.panX.toFixed(5)),
-      panY: Number(state.panY.toFixed(5)),
-    };
-    const key = JSON.stringify(payload);
-    if (key === lastMetalCanvasPayload) return;
-    lastMetalCanvasPayload = key;
-    postNative("syncMetalCanvas", payload);
-  }
-
-  function scheduleMetalCanvasSync() {
-    if (!state.metalCanvasEnabled) return;
-    if (metalCanvasRaf !== null) return;
-    metalCanvasRaf = requestAnimationFrame(() => {
-      metalCanvasRaf = null;
-      sendMetalCanvasSync(false);
-    });
-  }
-
-  if (typeof ResizeObserver === "function" && compareBox) {
-    new ResizeObserver(() => scheduleMetalCanvasSync()).observe(compareBox);
-  }
-
-  function applySplitVisual() {
-    gradeUI.position();
-    photoUI.position();
-    const ins = state.frameInset || { top: 0, right: 0, bottom: 0, left: 0 };
-    const hasInset = (ins.top > 0.001 || ins.right > 0.001 || ins.bottom > 0.001 || ins.left > 0.001);
-    if (hasInset) {
-      origImg.style.top = `${(ins.top * 100).toFixed(3)}%`;
-      origImg.style.left = `${(ins.left * 100).toFixed(3)}%`;
-      origImg.style.width = `${((1 - ins.left - ins.right) * 100).toFixed(3)}%`;
-      origImg.style.height = `${((1 - ins.top - ins.bottom) * 100).toFixed(3)}%`;
-    } else {
-      origImg.style.top = "0";
-      origImg.style.left = "0";
-      origImg.style.width = "100%";
-      origImg.style.height = "100%";
-    }
-    if (state.spaceHeld) {
-      if (state.variantCompareId) origImg.src = `chromafilm://app/__original?v=${compareKey}`;
-      syncSplitLeftTag();
-      if (origClipWrap) origClipWrap.style.clipPath = "inset(0 0% 0 0)";
-      splitHandle.classList.remove("active");
-      compareBox.classList.add("comparing");
-    } else if (state.splitCompare) {
-      if (state.variantCompareId && state.variantCompareVersion) {
-        origImg.src = `chromafilm://app/__variant_compare?v=${state.variantCompareVersion}`;
-      }
-      syncSplitLeftTag();
-      // Map global splitPos [0..1] into origClipWrap viewport coordinate space
-      const pctRight = (1 - state.splitPos) * 100;
-      if (origClipWrap) origClipWrap.style.clipPath = `inset(0 ${pctRight.toFixed(2)}% 0 0)`;
-      splitHandle.style.left = `${(state.splitPos * 100).toFixed(2)}%`;
-      splitHandle.classList.add("active");
-      compareBox.classList.add("comparing");
-    } else {
-      syncSplitLeftTag();
-      if (origClipWrap) origClipWrap.style.clipPath = "inset(0 100% 0 0)";
-      splitHandle.classList.remove("active");
-      compareBox.classList.remove("comparing");
-    }
-    scheduleMetalCanvasSync();
-  }
-
-  // ---------------------------------------------------------------------------
-  // Virtual Copies (Variants) & Live A/B Split Compare
-  // ---------------------------------------------------------------------------
-  const variantBar = document.getElementById("variant-bar");
-  const variantPills = document.getElementById("variant-pills");
-  const btnVariantAdd = document.getElementById("btn-variant-add");
-  const btnVariantAB = document.getElementById("btn-variant-ab");
-  const splitLeftTag = document.getElementById("split-left-tag");
-
-  function syncSplitLeftTag() {
-    if (!splitLeftTag) return;
-    if (state.spaceHeld || !state.variantCompareId) {
-      splitLeftTag.textContent = "数码原图";
-    } else {
-      splitLeftTag.textContent = state.variantCompareLabel || "对照方案";
-    }
-  }
-
-  function clearVariantCompareUI(notifyNative = true) {
-    const wasComparing = !!state.variantCompareId;
-    state.variantCompareId = "";
-    state.variantCompareLabel = "";
-    state.variantCompareVersion = 0;
-    if (btnVariantAB) btnVariantAB.classList.remove("active");
-    syncSplitLeftTag();
-    if (wasComparing) {
-      origImg.src = `chromafilm://app/__original?v=${compareKey}`;
-      if (notifyNative) postNative("clearVariantCompare", {});
-    }
-  }
-
-  function startVariantCompare(target) {
-    if (!target || !state.photoId) return;
-    state.variantCompareId = target.id;
-    state.variantCompareLabel = target.name || "对照方案";
-    if (!state.splitCompare) {
-      state.splitCompare = true;
-      btnCompare.classList.add("is-active");
-    }
-    if (btnVariantAB) btnVariantAB.classList.add("active");
-    syncSplitLeftTag();
-    renderVariantBar();
-    postNative("compareVariant", {
-      photoId: state.photoId,
-      variantId: target.id,
-      label: state.variantCompareLabel,
-      edit: target.edit || {},
-    });
-  }
-
-  const btnVariantExportAll = document.getElementById("btn-variant-export-all");
-  function renderVariantBar() {
-    if (!variantBar || !variantPills) return;
-    variantBar.hidden = !state.hasPhoto || lib.gridMode;
-    if (btnVariantExportAll) {
-      btnVariantExportAll.hidden = state.variants.length < 2;
-    }
-    if (btnVariantAB) {
-      btnVariantAB.hidden = state.variants.length < 2;
-      btnVariantAB.classList.toggle("active", !!state.variantCompareId);
-    }
-    variantPills.innerHTML = "";
-    if (!state.variants.length) return;
-    state.variants.forEach((v) => {
-      const chip = document.createElement("div");
-      chip.className = "variant-chip"
-        + (v.id === state.activeVariantId ? " active" : "")
-        + (v.id === state.variantCompareId ? " comparing" : "");
-      chip.title = "单击切换方案 · 双击重命名";
-      const nameEl = document.createElement("span");
-      nameEl.className = "variant-chip-name";
-      nameEl.textContent = v.name || "方案";
-      chip.appendChild(nameEl);
-
-      if (state.variants.length > 1) {
-        const del = document.createElement("button");
-        del.type = "button";
-        del.className = "variant-chip-del";
-        del.textContent = "×";
-        del.title = "删除此虚拟副本";
-        del.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (!state.photoId) return;
-          if (state.variantCompareId === v.id) clearVariantCompareUI(true);
-          postNative("deleteVariant", { photoId: state.photoId, variantId: v.id });
-        });
-        chip.appendChild(del);
-      }
-
-      chip.addEventListener("click", () => {
-        if (v.id === state.activeVariantId) return;
-        flushSaveEdit();
-        // Cache latest active edit in-memory before switching
-        const prev = state.variants.find((x) => x.id === state.activeVariantId);
-        if (prev) prev.edit = serializeEdit();
-        if (state.variantCompareId === v.id) {
-          // Swap A/B if user clicks the compared variant
-          const other = prev || state.variants.find((x) => x.id !== v.id);
-          state.activeVariantId = v.id;
-          applySavedEditToUI(v.edit || {});
-          requestDevelop(true);
-          flushSaveEdit();
-          if (other) startVariantCompare(other);
-          else clearVariantCompareUI(true);
-          return;
-        }
-        state.activeVariantId = v.id;
-        applySavedEditToUI(v.edit || {});
-        requestDevelop(true);
-        flushSaveEdit();
-        renderVariantBar();
-        showToast(`已切换至「${v.name}」`);
-      });
-
-      nameEl.addEventListener("dblclick", (ev) => {
-        ev.stopPropagation();
-        const input = document.createElement("input");
-        input.type = "text";
-        input.maxLength = 32;
-        input.className = "variant-rename-input";
-        input.value = v.name || "";
-        chip.replaceWith(input);
-        input.focus();
-        input.select();
-        const commit = () => {
-          const nextName = input.value.trim();
-          if (nextName && nextName !== v.name && state.photoId) {
-            v.name = nextName;
-            if (state.variantCompareId === v.id) {
-              state.variantCompareLabel = nextName;
-              syncSplitLeftTag();
-            }
-            postNative("renameVariant", { photoId: state.photoId, variantId: v.id, name: nextName });
-          }
-          renderVariantBar();
-        };
-        input.addEventListener("blur", commit);
-        input.addEventListener("keydown", (ke) => {
-          if (ke.key === "Enter") input.blur();
-          if (ke.key === "Escape") { input.value = v.name || ""; input.blur(); }
-        });
-      });
-
-      variantPills.appendChild(chip);
-    });
-  }
-
-  btnVariantAdd?.addEventListener("click", () => {
-    if (!state.hasPhoto || !state.photoId) return;
-    flushSaveEdit();
-    const curEdit = serializeEdit();
-    const curActive = state.variants.find((x) => x.id === state.activeVariantId);
-    if (curActive) curActive.edit = curEdit;
-    const nextNum = state.variants.length === 0 ? 2 : state.variants.length + 1;
-    const primaryFilm = state.filmDisabled ? "原片" : (state.catalogById[state.recipeId]?.name_zh || "方案 1");
-    postNative("createVariant", {
-      photoId: state.photoId,
-      primaryName: `方案 1 · ${primaryFilm}`.slice(0, 24),
-      name: `副本 ${nextNum}`,
-      currentEdit: curEdit,
-      edit: curEdit,
-    });
-  });
-
-  btnVariantExportAll?.addEventListener("click", () => {
-    if (!state.hasPhoto || !state.photoId || state.variants.length < 2) return;
-    flushSaveEdit();
-    postNative("exportAllVariants", { photoId: state.photoId });
-  });
-
-  btnVariantAB?.addEventListener("click", () => {
-    if (state.variants.length < 2) return;
-    if (state.variantCompareId) {
-      clearVariantCompareUI(true);
-      state.splitCompare = false;
-      btnCompare.classList.remove("is-active");
-      applySplitVisual();
-      renderVariantBar();
-      return;
-    }
-    // Compare current active variant against the next available variant
-    const idx = state.variants.findIndex((v) => v.id === state.activeVariantId);
-    const other = state.variants[(idx + 1) % state.variants.length] || state.variants.find((v) => v.id !== state.activeVariantId);
-    if (other) startVariantCompare(other);
-  });
-
-  btnCompare.addEventListener("click", () => {
-    state.splitCompare = !state.splitCompare;
-    if (!state.splitCompare && state.variantCompareId) {
-      clearVariantCompareUI(true);
-      renderVariantBar();
-    }
-    btnCompare.classList.toggle("is-active", state.splitCompare);
-    applySplitVisual();
-    gradeUI.sync();
-    requestGrading(false);
-  });
-
-  let draggingSplit = false;
-  splitHandle.addEventListener("pointerdown", (e) => {
-    draggingSplit = true;
-    splitHandle.setPointerCapture(e.pointerId);
-  });
-  window.addEventListener("pointermove", (e) => {
-    if (!draggingSplit) return;
-    const rect = compareBox.getBoundingClientRect();
-    state.splitPos = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / Math.max(rect.width, 1)));
-    applySplitVisual();
-  });
-  window.addEventListener("pointerup", () => { draggingSplit = false; });
+  var {
+    actualPixelZoom, applyZoomVisual, setZoomAt, resetZoom, toggleFitOrActual,
+    syncSoftProofUI, sendMetalCanvasSync, scheduleMetalCanvasSync,
+    applySplitVisual, syncSplitLeftTag, clearVariantCompareUI,
+    startVariantCompare, renderVariantBar, setInspectorSize, resetInspectorSize,
+  } = viewportZoom;
 
   function stepPhoto(delta) {
     if (lib.photos.length < 2) return;
@@ -2587,7 +1377,7 @@
       else openCatalog();
       return;
     }
-    if (state.catalogOpen) return;
+    if (state.catalogOpen || state.burstCompareOpen || state.diptychOpen) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !typingText()) {
       if (e.key === "=" || e.key === "+") { e.preventDefault(); setZoomAt(state.zoom * 1.35); return; }
       if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoomAt(state.zoom / 1.35); return; }
@@ -2640,9 +1430,15 @@
     showToast(`已锚定物理测光 (${state.autoEv >= 0 ? "+" : ""}${state.autoEv.toFixed(2)} EV)`);
   });
 
-  document.getElementById("btn-auto-grade")?.addEventListener("click", () => {
+  let autoGradeBusy = false;
+  const btnAutoGrade = document.getElementById("btn-auto-grade");
+  btnAutoGrade?.addEventListener("click", () => {
+    if (autoGradeBusy) return;
     if (!state.hasPhoto || state.loadingPhotoId) return showToast("请先打开一张照片");
     const intent = document.getElementById("ag-intent")?.value || "editorial_film";
+    autoGradeBusy = true;
+    btnAutoGrade.disabled = true;
+    btnAutoGrade.classList.add("is-busy");
     showToast("正在 Metal GPU 上运行闭环自动定调…");
     postNative("autoGradeDesktop", { intent });
   });
@@ -2774,7 +1570,6 @@
     },
   };
 
-  let compareKey="";
   window.ChromaNative = {
     onGradeSample: gradeUI.sample,
     onSelection: gradeUI.selection,
@@ -2947,7 +1742,9 @@
         lib.selectedIds = new Set([state.photoId]);
       }
 
-      document.getElementById("photo-title").textContent = `${info.fileName} · ${info.origWidth}×${info.origHeight}`;
+      const pt = document.getElementById("photo-title");
+      pt.textContent = `${info.fileName} · ${info.origWidth}×${info.origHeight}`;
+      pt.title = pt.textContent;
       document.getElementById("dropzone").style.display = "none";
       document.getElementById("photo-stage").classList.add("visible");
       state.hdPreviewReady = false;
@@ -3024,30 +1821,37 @@
 
       const badge = document.getElementById("gpu-badge-text");
       const lat = document.getElementById("latency-readout");
+      const en = !!(window.KomaI18n && window.KomaI18n.lang === "en");
       if (state.inspectorTab==="photo") {
-        badge.textContent = `${info.gpu} · 修整预览`;
-        lat.textContent = expectedView===64?"取景中":"成片预览";
+        badge.textContent = en ? `${info.gpu} · Geometry` : `${info.gpu} · 修整预览`;
+        lat.textContent = expectedView===64 ? (en ? "Framing" : "取景中") : (en ? "Preview" : "成片预览");
       } else if (info.stage === "cached") {
         const ms = Math.max(switchMs, info.darkroomMs || 0.5);
-        badge.textContent = `${info.gpu} · 秒切缓存 · ${ms.toFixed(1)} ms`;
-        lat.textContent = `帧缓存 · ${ms.toFixed(1)} ms`;
+        badge.textContent = en ? `${info.gpu} · Cached · ${ms.toFixed(1)} ms` : `${info.gpu} · 秒切缓存 · ${ms.toFixed(1)} ms`;
+        lat.textContent = en ? `Cached · ${ms.toFixed(1)} ms` : `帧缓存 · ${ms.toFixed(1)} ms`;
       } else if (info.stage === "grading") {
         const ms = Math.max(info.gradingMs || 0.5, 0.2);
         const fps = Math.round(1000 / ms);
-        badge.textContent = `${info.gpu} · 微调 ${ms.toFixed(1)} ms (${fps} fps)`;
-        lat.textContent = `微调缓存 · ${ms.toFixed(1)} ms`;
+        badge.textContent = en ? `${info.gpu} · Grade ${ms.toFixed(1)} ms (${fps} fps)` : `${info.gpu} · 微调 ${ms.toFixed(1)} ms (${fps} fps)`;
+        lat.textContent = en ? `Grade · ${ms.toFixed(1)} ms` : `微调缓存 · ${ms.toFixed(1)} ms`;
       } else if (info.stage === "darkroom") {
         const ms = (info.darkroomMs || 0) + (info.gradingMs || 0);
         const fps = Math.round(1000 / Math.max(ms, 0.5));
-        badge.textContent = `${info.gpu} · 暗房 ${ms.toFixed(1)} ms (${fps} fps)`;
-        lat.textContent = `底片缓存 · ${ms.toFixed(1)} ms`;
+        badge.textContent = en ? `${info.gpu} · Print ${ms.toFixed(1)} ms (${fps} fps)` : `${info.gpu} · 暗房 ${ms.toFixed(1)} ms (${fps} fps)`;
+        lat.textContent = en ? `Negative · ${ms.toFixed(1)} ms` : `底片缓存 · ${ms.toFixed(1)} ms`;
       } else {
         const dec = info.decodeMs || 0;
-        const decTag = dec > 1 ? ` · 解码 ${dec.toFixed(0)} ms` : " · 预载命中";
-        const source=state.filmDisabled?"原片":"显影";
+        const decTag = dec > 1
+          ? (en ? ` · Decode ${dec.toFixed(0)} ms` : ` · 解码 ${dec.toFixed(0)} ms`)
+          : (en ? " · Prefetched" : " · 预载命中");
+        const source = state.filmDisabled ? (en ? "Original" : "原片") : (en ? "Dev" : "显影");
         badge.textContent = `${info.gpu}${decTag} · ${source} ${(info.developMs || 0).toFixed(0)} ms`;
-        lat.textContent = state.filmDisabled ? `微调 ${(info.gradingMs || 0).toFixed(1)} ms` : `暗房 ${(info.darkroomMs || 0).toFixed(1)} ms`;
+        lat.textContent = state.filmDisabled
+          ? (en ? `Grade ${(info.gradingMs || 0).toFixed(1)} ms` : `微调 ${(info.gradingMs || 0).toFixed(1)} ms`)
+          : (en ? `Print ${(info.darkroomMs || 0).toFixed(1)} ms` : `暗房 ${(info.darkroomMs || 0).toFixed(1)} ms`);
       }
+      const badgeHost = document.getElementById("gpu-badge");
+      if (badgeHost && badge) badgeHost.title = badge.textContent;
     },
     onExportState(info) {
       btnExport.dataset.state = info.state;
@@ -3091,6 +1895,11 @@
       document.getElementById("drag-veil").classList.toggle("visible", !!active);
     },
     onAutoGradeResult(res) {
+      autoGradeBusy = false;
+      if (btnAutoGrade) {
+        btnAutoGrade.disabled = false;
+        btnAutoGrade.classList.remove("is-busy");
+      }
       if (!res?.ok || !res.edit) {
         showToast(res?.message || "闭环自动定调未能完成");
         return;
@@ -3131,7 +1940,12 @@
   var compareGrid = window.KomaCompareGrid.init({
     state, lib, postNative, showToast, textHTML,
     setGridMode, selectPhotoById, syncSoftProofUI, scheduleMetalCanvasSync,
+    onLibraryMutated: () => { renderLibraryGrid(); renderFilmstrip(); },
   });
+  window.ChromaUI.compareGrid = compareGrid;
+  window.ChromaUI.clearAllFilters = clearAllFilters;
+  window.ChromaUI.setInspectorSize = setInspectorSize;
+  window.ChromaUI.resetInspectorSize = resetInspectorSize;
   function syncRawEntryUI() { studioTools?.syncRawEntryUI(); }
   function renderLightTable(resetPositions = false) { studioTools?.renderLightTable(resetPositions); }
   function setLightTableMode(on) { studioTools?.setLightTableMode(on); }

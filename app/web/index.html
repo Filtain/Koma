@@ -15,53 +15,50 @@
   <div class="stage-root">
     <!-- Top Floating Liquid Glass Toolbar -->
     <header class="titlebar-drag">
-      <div class="titlebar-group">
+      <div class="titlebar-group titlebar-left">
         <div class="brand-wordmark" data-glass-host data-glass-gl="true">
           <span class="brand-dot"></span>
           <span class="brand-title">KOMA</span>
-          <span class="brand-sub" id="photo-title">物理胶片暗房</span>
+          <span class="brand-sub" id="photo-title" title="物理胶片暗房">物理胶片暗房</span>
         </div>
 
-        <button class="glass-btn" id="btn-library" data-glass-host data-glass-gl="true" title="展开/收起图库目录 (L)">
-          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="16" rx="1.5"/><rect x="12" y="4" width="9" height="16" rx="1.5"/></svg>
-          <span>目录</span>
-          <span class="btn-count-pill" id="lib-total-badge">0</span>
-        </button>
+        <div class="toolbar-cluster" data-glass-host data-glass-gl="true">
+          <button class="glass-btn cluster-btn" id="btn-library" title="展开/收起图库目录 (L)">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="16" rx="1.5"/><rect x="12" y="4" width="9" height="16" rx="1.5"/></svg>
+            <span>目录</span>
+            <span class="btn-count-pill" id="lib-total-badge">0</span>
+          </button>
 
-        <button class="glass-btn" id="btn-grid" data-glass-host data-glass-gl="true" title="切换图库网格与暗房视图 (G)">
-          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span>网格</span>
-        </button>
+          <button class="glass-btn cluster-btn" id="btn-grid" title="切换图库网格与暗房视图 (G)">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>网格</span>
+          </button>
 
-        <button class="glass-btn" id="btn-lighttable" data-glass-host data-glass-gl="true" title="真实物理毫米尺寸灯箱看片台 (T)">
-          <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="5" y="7" width="6" height="4.5" rx="0.8"/><rect x="13" y="7" width="6" height="10" rx="0.8"/><rect x="5" y="13.5" width="6" height="3.5" rx="0.8"/></svg>
-          <span>灯箱</span>
-        </button>
+          <button class="glass-btn cluster-btn" id="btn-lighttable" title="真实物理毫米尺寸灯箱看片台 (T)">
+            <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="5" y="7" width="6" height="4.5" rx="0.8"/><rect x="13" y="7" width="6" height="10" rx="0.8"/><rect x="5" y="13.5" width="6" height="3.5" rx="0.8"/></svg>
+            <span>灯箱</span>
+          </button>
+        </div>
 
-        <button class="glass-btn" id="btn-open" data-glass-host data-glass-gl="true" title="批量导入照片或整个文件夹 (⌘I)">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-          <span>批量导入</span>
-        </button>
+        <div class="toolbar-cluster" data-glass-host data-glass-gl="true">
+          <button class="glass-btn cluster-btn" id="btn-open" title="批量导入照片或整个文件夹 (⌘I)">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <span>导入</span>
+          </button>
 
-        <button class="glass-btn" id="btn-compare" data-glass-host data-glass-gl="true" title="分屏原图对比 (按住 Space 临时看原图)">
-          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
-          <span>对比</span>
-        </button>
+          <button class="glass-btn cluster-btn" id="btn-compare" title="分屏原图对比 (按住 Space 临时看原图)">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+            <span>对比</span>
+          </button>
 
-        <button class="glass-btn" id="btn-border" data-glass-host data-glass-gl="true" aria-controls="pane-mount" title="添加默认边框并打开照片装裱">
-          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="10" height="8" rx="1"/></svg>
-          <span>装裱</span>
-        </button>
+          <button class="glass-btn cluster-btn" id="btn-border" aria-controls="pane-mount" title="添加默认边框并打开照片装裱">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="10" height="8" rx="1"/></svg>
+            <span>装裱</span>
+          </button>
+        </div>
       </div>
 
-      <div class="titlebar-group">
-        <div class="glass-zoom-pill" id="zoom-pill" data-glass-host data-glass-gl="true" hidden title="画布缩放 (Z 切换 100% / 适应 · ⌘+/- · 双指捏合)">
-          <button type="button" class="zoom-step-btn" id="btn-zoom-out" aria-label="缩小" title="缩小 (⌘-)">−</button>
-          <button type="button" class="zoom-readout-btn" id="btn-zoom-fit" title="点击切换 适应 / 100% (Z · ⌘0 复位)">适应</button>
-          <span class="zoom-hd-badge" id="zoom-hd-badge" hidden title="已按需解码 3200px 高清预览">HD</span>
-          <button type="button" class="zoom-step-btn" id="btn-zoom-in" aria-label="放大" title="放大 (⌘+)">+</button>
-        </div>
-
+      <div class="titlebar-group titlebar-right">
         <div class="glass-select-pill" id="soft-proof-wrap" data-glass-host data-glass-gl="true" hidden title="广色域软打样预览 (仅影响预览，不改变保存参数)">
           <span class="soft-proof-dot" aria-hidden="true"></span>
           <select id="soft-proof-select" class="soft-proof-select" aria-label="色彩软打样">
@@ -72,11 +69,11 @@
           </select>
         </div>
 
-        <button class="glass-btn" id="btn-edr" type="button" data-glass-host data-glass-gl="true" hidden title="Apple XDR / EDR 高动态高光预览（保留纸白肤色，高光突破 SDR 上限）">
+        <button class="glass-btn xdr-btn" id="btn-edr" type="button" data-glass-host data-glass-gl="true" hidden title="Apple XDR / EDR 高动态高光预览（保留纸白肤色，高光突破 SDR 上限）">
           <span>XDR</span>
         </button>
 
-        <div class="glass-badge" id="gpu-badge" data-glass-host data-glass-gl="true">
+        <div class="glass-badge" id="gpu-badge" data-glass-host data-glass-gl="true" title="Apple M3 Metal 3 就绪">
           <span class="pulse-dot"></span>
           <span id="gpu-badge-text">Apple M3 Metal 3 就绪</span>
         </div>
@@ -93,6 +90,14 @@
         </button>
       </div>
     </header>
+
+    <!-- Floating Viewport Zoom HUD (lives cleanly in the photo canvas corner, never crowds the topbar) -->
+    <div class="glass-zoom-pill viewport-zoom-hud" id="zoom-pill" data-glass-host data-glass-gl="true" hidden title="画布缩放 (Z 切换 100% / 适应 · ⌘+/- · 双指捏合)">
+      <button type="button" class="zoom-step-btn" id="btn-zoom-out" aria-label="缩小" title="缩小 (⌘-)">−</button>
+      <button type="button" class="zoom-readout-btn" id="btn-zoom-fit" title="点击切换 适应 / 100% (Z · ⌘0 复位)">适应</button>
+      <span class="zoom-hd-badge" id="zoom-hd-badge" hidden title="已按需解码 3200px 高清预览">HD</span>
+      <button type="button" class="zoom-step-btn" id="btn-zoom-in" aria-label="放大" title="放大 (⌘+)">+</button>
+    </div>
 
     <!-- Left Collapsible Liquid Glass Library Sidebar -->
     <aside class="lib-sidebar" id="lib-sidebar" data-glass-host data-glass-gl="true">
@@ -165,6 +170,7 @@
             <option value="6400">ISO 6400+</option>
           </select>
         </div>
+        <button class="mini-pill" id="btn-lib-clear-filters" type="button" hidden style="width:100%;margin-top:6px;justify-content:center;">清空全部筛选</button>
       </div>
 
       <div class="divider-line"></div>
@@ -295,6 +301,9 @@
 
     <!-- Right Floating Liquid Glass Darkroom & Color Grading Inspector -->
     <aside class="inspector-card" id="inspector" data-glass-host data-glass-gl="true">
+      <div class="inspector-resize-w" id="inspector-resize-w" title="拖动左边界调整宽度 · 双击复位默认尺寸"></div>
+      <div class="inspector-resize-h" id="inspector-resize-h" title="拖动下边界调整高度 · 双击复位默认尺寸"></div>
+      <div class="inspector-resize-corner" id="inspector-resize-corner" title="拖动左下角同时调整宽高 · 双击复位默认尺寸"></div>
       <!-- Real-Time GPU 4-Channel Color Histogram -->
       <div class="hist-panel">
         <div class="hist-top-row">
@@ -771,6 +780,7 @@
             <div class="diptych-sub">滚轮/双击同步缩放至 400% · 拖拽同步平移核对对焦与锐度 · 一键星标收藏</div>
           </div>
           <div class="diptych-header-actions">
+            <button type="button" class="mini-pill" id="btn-bc-mode-toggle" title="切换原片核焦或已调成片对比">视图：原片核焦</button>
             <span class="mini-pill" id="bc-zoom-label">适应</span>
             <button type="button" class="mini-pill" id="btn-bc-zoom-fit">适应</button>
             <button type="button" class="mini-pill" id="btn-bc-zoom-100">200%</button>
@@ -802,6 +812,9 @@
   <script src="local.js"></script>
   <script src="grading.js"></script>
   <script src="scopes_curve.js"></script>
+  <script src="film_catalog.js"></script>
+  <script src="library_ui.js"></script>
+  <script src="viewport_zoom.js"></script>
   <script src="compare_grid.js"></script>
   <script src="agent_bridge.js"></script>
   <script src="studio_tools.js"></script>

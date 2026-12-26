@@ -139,6 +139,7 @@ static bool isEnglishUI() {
 @property(nonatomic,strong) NSTextField *percent,*dimension,*second,*separator,*unit,*notice;
 @property(nonatomic,strong) NSButton *enlarge, *keepMetadata, *stripGPS, *hdrGainMap;
 @property(nonatomic,strong) NSMutableArray<NSDictionary*>* customPresets;
+@property(nonatomic) BOOL applyingPreset;
 - (instancetype)initWithPanel:(NSSavePanel*)panel;
 - (NSDictionary*)settings;
 - (NSString*)tagName;
@@ -271,8 +272,10 @@ static NSArray<NSDictionary*>* builtinExportPresets(bool en) {
         if (ci >= 0 && ci < (NSInteger)_customPresets.count) chosen = _customPresets[ci];
     }
     if (chosen) {
+        _applyingPreset = YES;
         [self applyChoiceDict:chosen];
         [self changed:_format];
+        _applyingPreset = NO;
     }
 }
 - (void)savePresetClicked:(id)sender {
@@ -338,6 +341,10 @@ static NSArray<NSDictionary*>* builtinExportPresets(bool en) {
     return s;
 }
 - (void)changed:(id)sender {
+    if (sender != nil && !_applyingPreset && _preset && _preset.indexOfSelectedItem > 0) {
+        [_preset selectItemAtIndex:0];
+        _delPreset.enabled = NO;
+    }
     NSInteger mode=_sizeMode.indexOfSelectedItem;
     if (sender==_sizeMode) {
         if (mode==6) _dimension.stringValue=@"75";
@@ -365,9 +372,12 @@ static NSArray<NSDictionary*>* builtinExportPresets(bool en) {
             field.integerValue>=1 && field.integerValue<=hi;
     };
     NSInteger mode=_sizeMode.indexOfSelectedItem;
+    const bool en = KomaOutput::isEnglishUI();
     BOOL ok=!mode || (valid(_dimension,mode==6?400:32768) && (mode!=5 || valid(_second,32768)));
     if (!ok) {
-        _notice.stringValue=mode==6?@"请输入 1 至 400 的整数百分比":@"请输入 1 至 32768 的整数像素值";
+        _notice.stringValue=mode==6
+            ? (en ? @"Enter an integer percentage from 1 to 400" : @"请输入 1 至 400 的整数百分比")
+            : (en ? @"Enter an integer pixel dimension from 1 to 32768" : @"请输入 1 至 32768 的整数像素值");
     } else if (_extent.width>0 && _extent.height>0) {
         NSDictionary* settings=[self currentOptions];
         auto target=KomaOutput::size(_extent.width,_extent.height,settings);
@@ -375,17 +385,26 @@ static NSArray<NSDictionary*>* builtinExportPresets(bool en) {
         auto requested=KomaOutput::size(_extent.width,_extent.height,enlarged);
         bool unchanged=target.width==round(_extent.width) && target.height==round(_extent.height);
         ok=!KomaOutput::exceedsLimit(target) || (unchanged && [settings[@"colorSpace"] isEqual:@"sRGB"]);
-        NSString* hint=CGSizeEqualToSize(requested,target)?@"按成片画幅等比输出":@"未允许放大，保留原尺寸";
-        _notice.stringValue=ok ? [NSString stringWithFormat:@"预计 %.0f × %.0f px  ·  %@",target.width,target.height,hint]
-                                : @"输出过大，请降低像素值或缩放比例。";
+        NSString* hint=CGSizeEqualToSize(requested,target)
+            ? (en ? @"Proportional to framed output" : @"按成片画幅等比输出")
+            : (en ? @"Upscaling off · keeps original size" : @"未允许放大，保留原尺寸");
+        _notice.stringValue=ok ? [NSString stringWithFormat:(en ? @"Est. %.0f × %.0f px  ·  %@" : @"预计 %.0f × %.0f px  ·  %@"),target.width,target.height,hint]
+                                : (en ? @"Output exceeds pixel limit; reduce size or scale." : @"输出过大，请降低像素值或缩放比例。");
     } else {
-        _notice.stringValue=mode==6 && _dimension.integerValue>100 && !_enlarge.state ?
-            @"未允许放大，将保持原始尺寸。":@"按每张成片含装裱的尺寸等比缩放，嵌入所选色彩配置。";
+        _notice.stringValue=mode==6 && _dimension.integerValue>100 && !_enlarge.state
+            ? (en ? @"Upscaling off · keeps original size." : @"未允许放大，将保持原始尺寸。")
+            : (en ? @"Scales proportionally per framed photo and embeds the selected ICC profile." : @"按每张成片含装裱的尺寸等比缩放，嵌入所选色彩配置。");
     }
     _notice.textColor=ok?NSColor.secondaryLabelColor:NSColor.systemRedColor;
     return ok;
 }
-- (void)controlTextDidChange:(NSNotification*)note { [self validateDimensions]; }
+- (void)controlTextDidChange:(NSNotification*)note {
+    if (!_applyingPreset && _preset && _preset.indexOfSelectedItem > 0) {
+        [_preset selectItemAtIndex:0];
+        _delPreset.enabled = NO;
+    }
+    [self validateDimensions];
+}
 - (BOOL)panel:(id)sender validateURL:(NSURL*)url error:(NSError**)error {
     if ([self validateDimensions]) return YES;
     if (error) *error=[NSError errorWithDomain:@"Koma.Output" code:EINVAL

@@ -58,11 +58,13 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     NSString* _dbPath;
     NSString* _thumbDir;
     NSString* _latestBatchId;
+    NSMutableSet<NSString*>* _exifBackfillVisited;
 }
 
 - (instancetype)initWithBaseDirectory:(NSString*)baseDir cacheDirectory:(NSString*)cacheDir {
     self = [super init];
     if (!self) return nil;
+    _exifBackfillVisited = [NSMutableSet set];
 
     NSFileManager* fm = [NSFileManager defaultManager];
     [fm createDirectoryAtPath:baseDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -1296,6 +1298,87 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
         sqlite3_finalize(st);
     }
     return ok;
+}
+
+- (NSData*)gradedThumbnailOnlyForPhotoId:(NSString*)photoId {
+    if (!photoId.length) return nil;
+    NSString* gradedPath = [_thumbDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@_graded.jpg", photoId]];
+    if (![NSFileManager.defaultManager fileExistsAtPath:gradedPath]) return nil;
+    NSData* d = [NSData dataWithContentsOfFile:gradedPath];
+    return d.length > 0 ? d : nil;
+}
+
+- (NSInteger)backfillMissingExifBatch:(NSInteger)limit {
+    if (limit <= 0) limit = 64;
+    NSMutableArray<NSArray<NSString*>*>* todo = [NSMutableArray array];
+    {
+        std::lock_guard<std::mutex> lk(_mu);
+        if (!_db) return 0;
+        const char* sql =
+            "SELECT id, path FROM photos "
+            "WHERE lens='' AND focal_mm=0 AND aperture=0 AND iso=0 AND shutter='' "
+            "ORDER BY imported_at DESC;";
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(st) == SQLITE_ROW && (NSInteger)todo.count < limit) {
+                NSString* pid = cf_col_text(st, 0);
+                NSString* path = cf_col_text(st, 1);
+                if (!pid.length || [_exifBackfillVisited containsObject:pid]) continue;
+                [_exifBackfillVisited addObject:pid];
+                if (path.length) [todo addObject:@[pid, path]];
+            }
+            sqlite3_finalize(st);
+        }
+    }
+    if (!todo.count) return -1;
+
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSMutableArray<NSDictionary*>* updates = [NSMutableArray array];
+    for (NSArray<NSString*>* item in todo) @autoreleasepool {
+        NSString* pid = item[0];
+        NSString* path = item[1];
+        if (![fm fileExistsAtPath:path]) continue;
+        int w = 0, h = 0, iso = 0;
+        double focal = 0.0, aperture = 0.0;
+        NSString *date = @"", *cam = @"", *lens = @"", *shutter = @"";
+        [self extractHeaderMetaForPath:path width:&w height:&h capturedAt:&date camera:&cam
+                                  lens:&lens focalMm:&focal aperture:&aperture iso:&iso shutter:&shutter];
+        if (lens.length || focal > 0.0 || aperture > 0.0 || iso > 0 || shutter.length || cam.length) {
+            [updates addObject:@{
+                @"id": pid, @"camera": cam ?: @"", @"lens": lens ?: @"",
+                @"focal": @(focal), @"aperture": @(aperture), @"iso": @(iso), @"shutter": shutter ?: @""
+            }];
+        }
+    }
+    if (!updates.count) return 0;
+
+    NSInteger updated = 0;
+    {
+        std::lock_guard<std::mutex> lk(_mu);
+        if (!_db) return 0;
+        sqlite3_exec(_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+        sqlite3_stmt* ust = nullptr;
+        const char* usql =
+            "UPDATE photos SET lens=?1, focal_mm=?2, aperture=?3, iso=?4, shutter=?5, "
+            "camera=CASE WHEN camera='' THEN ?6 ELSE camera END WHERE id=?7;";
+        if (sqlite3_prepare_v2(_db, usql, -1, &ust, nullptr) == SQLITE_OK) {
+            for (NSDictionary* u in updates) {
+                sqlite3_reset(ust);
+                sqlite3_clear_bindings(ust);
+                sqlite3_bind_text(ust, 1, [u[@"lens"] UTF8String], -1, SQLITE_TRANSIENT);
+                sqlite3_bind_double(ust, 2, [u[@"focal"] doubleValue]);
+                sqlite3_bind_double(ust, 3, [u[@"aperture"] doubleValue]);
+                sqlite3_bind_int(ust, 4, [u[@"iso"] intValue]);
+                sqlite3_bind_text(ust, 5, [u[@"shutter"] UTF8String], -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(ust, 6, [u[@"camera"] UTF8String], -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(ust, 7, [u[@"id"] UTF8String], -1, SQLITE_TRANSIENT);
+                if (sqlite3_step(ust) == SQLITE_DONE && sqlite3_changes(_db) > 0) updated++;
+            }
+            sqlite3_finalize(ust);
+        }
+        sqlite3_exec(_db, "COMMIT;", nullptr, nullptr, nullptr);
+    }
+    return updated;
 }
 
 - (void)saveGradedThumbnailFromJPEG:(NSData*)frameJpeg forPhotoId:(NSString*)photoId {

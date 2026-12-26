@@ -471,12 +471,6 @@ window.KomaGrade = function({state, defaults, develop, render, post, toast, draw
   hist.onlostpointercapture=()=>{drag=null;hint(null)};
   hist.ondblclick=e=>{if(canDrag())assign($("gsl-"+region(e)),0)};
   hist.title="在色彩微调中横向拖动黑色、阴影、曝光、高光或白色区域";
-  const resize=document.createElement("div");
-  resize.id="grade-resize";resize.title="拖动改变宽度，双击复位";$("inspector").append(resize);
-  const width=v=>{document.body.style.setProperty("--grade-width",clamp(v,304,438)+"px");lenses();draw()};
-  resize.onpointerdown=e=>resize.setPointerCapture(e.pointerId);
-  resize.onpointermove=e=>{if(resize.hasPointerCapture(e.pointerId))width($("inspector").getBoundingClientRect().right-e.clientX)};
-  resize.ondblclick=()=>width(334);
   function leave(refresh){
     const old=view();local.leave();cancelPick();range=before=false;clip=0;peek="";hint(null);
     if(refresh&&old)render(false);

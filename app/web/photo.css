@@ -3,7 +3,7 @@
 #photo-tools-canvas[hidden],#pane-photo [hidden]{display:none!important}
 #tabs-inspector-mode {grid-template-columns:repeat(4,minmax(0,1fr));flex-shrink:0}
 #tabs-inspector-mode .glass-tab-item {padding:0 2px}
-body.photo-active {--panel-width:324px}
+body.photo-active {--panel-width:var(--user-panel-width, 324px)}
 body.photo-active #inspector {width:var(--panel-width);background:rgba(31,32,36,.95);border-radius:18px}
 body.crop-open .gallery-mat-shell.mat-enabled {padding:0;background:transparent}
 body.crop-open .mat-footer {display:none}

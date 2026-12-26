@@ -1,8 +1,8 @@
 # 用自己的 Agent 调用 Koma
 
-使用 [Koma 1.3.0](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
+使用 [Koma 1.3.1](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../skills/koma-darkroom/SKILL.md)。
 
-已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.0`、`build = 118`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
+已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.1`、`build = 119`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
 ## 连接自己的 Agent
 

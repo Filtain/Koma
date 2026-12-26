@@ -18,11 +18,11 @@ codesign --verify --strict --deep "$app"
 # connection or touching any personal user library.
 echo '{"name":"koma_describe"}' | "$app/Contents/MacOS/Koma" --agent "$d" "$d" > "$d/version.json"
 test "$(plutil -extract appName raw "$d/version.json")" = 'Koma'
-test "$(plutil -extract appVersion raw "$d/version.json")" = '1.3.0'
-test "$(plutil -extract build raw "$d/version.json")" = '118'
+test "$(plutil -extract appVersion raw "$d/version.json")" = '1.3.1'
+test "$(plutil -extract build raw "$d/version.json")" = '119'
 test "$(plutil -extract renderVersion raw "$d/version.json")" = '8'
 test "$(plutil -extract apiVersion raw "$d/version.json")" = '1'
-echo 'PASS Koma 1.3.0 (118) · 显影 v8 · Agent API v1'
+echo 'PASS Koma 1.3.1 (119) · 显影 v8 · Agent API v1'
 sips -s format png "$app/Contents/Resources/Koma.icns" --out "$d/chart.png" >/dev/null
 run_check() {
     local name="$1"

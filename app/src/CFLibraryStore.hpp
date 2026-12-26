@@ -68,6 +68,11 @@ NSSet<NSString*>* cf_raw_extensions(void);
 
 // Fast 2-tier thumbnail lookup/generation (graded thumb preferred over original thumb)
 - (NSData*)thumbnailDataForPhotoId:(NSString*)photoId preferOriginal:(BOOL)preferOriginal;
+- (NSData*)gradedThumbnailOnlyForPhotoId:(NSString*)photoId;
 - (void)saveGradedThumbnailFromJPEG:(NSData*)frameJpeg forPhotoId:(NSString*)photoId;
+
+// Background non-destructive EXIF backfill for legacy catalogs migrated to v1.3 structured EXIF columns.
+// Returns the number of rows updated in this batch.
+- (NSInteger)backfillMissingExifBatch:(NSInteger)limit;
 
 @end

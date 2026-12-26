@@ -257,11 +257,11 @@ struct RenderedFrameEntry {
 @property (nonatomic, strong) NSString* resourceRoot;
 @property (nonatomic, strong) NSString* webRoot;
 @property (nonatomic, strong) NSString* cacheRoot;
-@property (nonatomic, strong) NSString* currentPhotoId;
-@property (nonatomic, strong) NSString* currentPhotoPath;
+@property (atomic, copy) NSString* currentPhotoId;
+@property (atomic, copy) NSString* currentPhotoPath;
 @property (nonatomic, strong) NSArray<NSURL*>* pendingOpenURLs;
 @property (nonatomic, copy) NSString* pendingSnapshotCommand;
-@property (nonatomic, strong) NSDictionary* lastLibraryFilter;
+@property (atomic, copy) NSDictionary* lastLibraryFilter;
 @end
 
 @interface ChromaFilmAppDelegate (RenderPipeline)
@@ -723,25 +723,47 @@ static ChromaFilmAppDelegate* activeController;
     }
 
     // Async High-Res Compare Route (for 2-up / 4-up synchronized zoom burst compare):
-    // chromafilm://app/__compare_photo?id=<photoId>
+    // chromafilm://app/__compare_photo?id=<photoId>&mode=<orig|graded>
     if ([host isEqualToString:@"app"] && [rel isEqualToString:@"__compare_photo"]) {
         NSURLComponents* comps = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
         NSString* pid = nil;
+        NSString* mode = @"orig";
         for (NSURLQueryItem* qi in comps.queryItems) {
             if ([qi.name isEqualToString:@"id"]) pid = qi.value;
+            else if ([qi.name isEqualToString:@"mode"] && qi.value.length) mode = qi.value;
         }
+        const BOOL wantGraded = [mode isEqualToString:@"graded"];
         uintptr_t taskKey = reinterpret_cast<uintptr_t>((__bridge const void*)urlSchemeTask);
         dispatch_async(_libQueue, ^{
             NSDictionary* row = pid.length ? [self.library photoById:pid] : nil;
             NSString* pPath = row[@"path"];
             dispatch_async(_decodeQueue, ^{
                 NSData* imgData = nil;
-                if (pPath.length) {
+                if (wantGraded && pid.length) {
+                    if ([pid isEqualToString:self.currentPhotoId]) {
+                        std::lock_guard<std::mutex> lk(_imgMutex);
+                        if (_frameJpeg.length) imgData = _frameJpeg;
+                    }
+                    if (!imgData.length) {
+                        std::string prefix = std::string(pid.UTF8String) + "|";
+                        std::lock_guard<std::mutex> lk(_cacheMutex);
+                        for (const auto& f : _frameLRU) {
+                            if (f.cacheKey.compare(0, prefix.size(), prefix) == 0 && f.frameJpeg.length) {
+                                imgData = f.frameJpeg;
+                                break;
+                            }
+                        }
+                    }
+                    if (!imgData.length) {
+                        imgData = [self.library gradedThumbnailOnlyForPhotoId:pid];
+                    }
+                }
+                if (!imgData.length && pPath.length) {
                     auto entry = [self acquirePreviewAtPath:pPath photoId:pid hitCache:nullptr];
                     if (entry) imgData = entry->wideOrigJpeg ?: entry->origJpeg;
                 }
                 if (!imgData.length && pid.length) {
-                    imgData = [self.library thumbnailDataForPhotoId:pid preferOriginal:NO];
+                    imgData = [self.library thumbnailDataForPhotoId:pid preferOriginal:!wantGraded];
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
                     {

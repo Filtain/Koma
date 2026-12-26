@@ -67,6 +67,19 @@
         } else {
             [self pushLibraryRefresh];
         }
+        // Silently backfill structured EXIF columns (lens/focal/aperture/ISO/shutter) for legacy catalogs
+        dispatch_async(_libQueue, ^{
+            NSInteger totalUpdated = 0;
+            for (int round = 0; round < 32; ++round) {
+                NSInteger n = [self.library backfillMissingExifBatch:64];
+                if (n < 0) break;
+                totalUpdated += n;
+            }
+            if (totalUpdated > 0) {
+                NSDictionary* snap = [self.library queryLibrary:self.lastLibraryFilter];
+                dispatch_async(dispatch_get_main_queue(), ^{ [self callJS:@"onLibraryData" withDict:snap]; });
+            }
+        });
         return;
     }
 

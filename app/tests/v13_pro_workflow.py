@@ -138,6 +138,15 @@ def verify_headless(app: Path):
             sz65, _, trips65 = parse_cube_lut(out / "portra65.cube")
             assert sz65 == 65 and len(trips65) == 65 ** 3
 
+            # 3b. RAW linear Kelvin WB shift is faithfully baked into the .cube 3D LUT
+            r_cool = k.export_lut("wb_cool.cube", edit={"recipeId": "portra400_documentary", "rawTemp": 3400}, size=17)
+            r_warm = k.export_lut("wb_warm.cube", edit={"recipeId": "portra400_documentary", "rawTemp": 7600}, size=17)
+            assert r_cool["ok"] and r_warm["ok"]
+            _, _, tc = parse_cube_lut(out / "wb_cool.cube")
+            _, _, tw = parse_cube_lut(out / "wb_warm.cube")
+            mid_idx = 8 * 17 * 17 + 8 * 17 + 8
+            assert (tw[mid_idx][0] - tw[mid_idx][2]) > (tc[mid_idx][0] - tc[mid_idx][2]) + 0.08, (tc[mid_idx], tw[mid_idx])
+
             # 4. Scene-referred HDR Gain Map export
             r_hdr = k.call("koma_export", input="shot1.jpg", output="shot1_hdr.heic",
                            edit={"recipeId": "velvia50_slide", "enableGrain": False},
@@ -161,16 +170,25 @@ def verify_desktop_exif_xmp_and_ui(app: Path):
         make_exif_photo(p1, (38, 62, 46), "LEICA M11", "Summilux-M 35mm f/1.4", 35.0, 1.4, 3200)
         make_exif_photo(p2, (90, 58, 42), "SONY ILCE-7M4", "FE 85mm F1.4 GM", 85.0, 2.0, 400)
 
-        # Pre-seed an Adobe XMP sidecar next to p1 to test automatic XMP import
+        # Pre-seed an Adobe XMP sidecar next to p1 with Lightroom crs: + Dublin Core keywords
+        # to verify BOTH automatic XMP import AND non-destructive XML merge on write-back
         (src / "leica_35.xmp").write_text(
-            '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
-            '<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4" xmp:Label="Green"/>'
-            '</rdf:RDF></x:xmpmeta>\n',
+            '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+            ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+            '  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+            'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmp:CreatorTool="Adobe Photoshop Lightroom Classic 14.0" '
+            'xmp:Rating="4" xmp:Label="Green" crs:Temperature="5600">\n'
+            '   <dc:subject><rdf:Bag><rdf:li>Street</rdf:li></rdf:Bag></dc:subject>\n'
+            '  </rdf:Description>\n'
+            ' </rdf:RDF>\n'
+            '</x:xmpmeta>\n',
             encoding="utf-8"
         )
 
         # 1. GUI Snapshot test: imports both photos, checks EXIF facets, triggers desktop AI Auto-Grade,
-        # opens 2-up compare modal, and writes XMP sidecars
+        # opens 2-up compare modal (verifying mode toggle + Escape close), and writes merged XMP sidecars
         snap_png = Path(td) / "snap.png"
         env = os.environ.copy()
         env["CHROMAFILM_LIBRARY_DIR"] = str(lib)
@@ -188,9 +206,18 @@ def verify_desktop_exif_xmp_and_ui(app: Path):
             "const compareOpen = document.getElementById('burst-compare-backdrop')?.classList.contains('open');"
             "const paneCount = document.querySelectorAll('#burst-compare-panes .bc-pane').length;"
             "if (!compareOpen || paneCount < 2) throw new Error('Compare modal failed: ' + compareOpen + '/' + paneCount);"
-            "document.getElementById('btn-close-burst-compare')?.click();"
+            "document.getElementById('btn-bc-mode-toggle')?.click();"
+            "if (window.ChromaUI?.compareGrid?.getMode?.() !== 'graded') throw new Error('Compare mode toggle failed');"
+            "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));"
+            "if (document.getElementById('burst-compare-backdrop')?.classList.contains('open')) throw new Error('Escape did not close compare modal');"
             "document.getElementById('btn-grid')?.click();"
             "await new Promise(r=>setTimeout(r,150));"
+            "window.ChromaUI?.setInspectorSize?.(420, 520);"
+            "const inspRect = document.getElementById('inspector')?.getBoundingClientRect();"
+            "if (!inspRect || Math.abs(inspRect.width - 420) > 4 || Math.abs(inspRect.height - 520) > 4) throw new Error('Inspector resize failed: ' + JSON.stringify(inspRect));"
+            "window.ChromaUI?.resetInspectorSize?.(true);"
+            "window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }));"
+            "window.dispatchEvent(new KeyboardEvent('keydown', { key: '0', metaKey: true }));"
             "document.getElementById('btn-auto-grade')?.click();"
             "})();"
         )
@@ -217,10 +244,29 @@ def verify_desktop_exif_xmp_and_ui(app: Path):
         assert rows["leica_35.jpg"][7] == 4 and rows["leica_35.jpg"][8] == 4, f"XMP import mismatch: {rows['leica_35.jpg']}"
         assert rows["sony_85.jpg"][2] == "FE 85mm F1.4 GM" and rows["sony_85.jpg"][5] == 400
 
-        # Verify XMP sidecar written by triggerWriteXmp() contains valid Adobe XMP + Koma namespace
+        # Verify XMP sidecar written by triggerWriteXmp() preserved Lightroom crs: + dc:subject while adding koma:*
         xmp_text = (src / "leica_35.xmp").read_text(encoding="utf-8")
         assert 'xmp:Rating="4"' in xmp_text and 'xmp:Label="Green"' in xmp_text and "koma:RenderVersion" in xmp_text, xmp_text
+        assert 'crs:Temperature="5600"' in xmp_text and "<rdf:li>Street</rdf:li>" in xmp_text, xmp_text
+        assert "Adobe Photoshop Lightroom Classic 14.0" in xmp_text, xmp_text
         assert (src / "sony_85.xmp").exists() and "koma:RenderVersion" in (src / "sony_85.xmp").read_text(encoding="utf-8")
+
+        # 1b. Verify automatic background EXIF backfill for legacy migrated catalogs
+        con_bf = sqlite3.connect(str(lib / "library.sqlite"))
+        con_bf.execute("UPDATE photos SET lens='', focal_mm=0, aperture=0, iso=0, shutter=''")
+        con_bf.commit()
+        con_bf.close()
+        env_bf = os.environ.copy()
+        env_bf["CHROMAFILM_LIBRARY_DIR"] = str(lib)
+        env_bf["CHROMAFILM_SNAPSHOT_OUT"] = str(Path(td) / "snap_bf.png")
+        env_bf["CHROMAFILM_WAIT_MS"] = "3200"
+        res_bf = subprocess.run([str(app / "Contents/MacOS/Koma")], env=env_bf, capture_output=True, text=True, timeout=45)
+        assert res_bf.returncode == 0 and "JS_error" not in res_bf.stderr, res_bf.stderr + res_bf.stdout
+        con_bf2 = sqlite3.connect(str(lib / "library.sqlite"))
+        bf_rows = {r[0]: r for r in con_bf2.execute("SELECT filename, lens, iso FROM photos").fetchall()}
+        con_bf2.close()
+        assert bf_rows["leica_35.jpg"][1] == "Summilux-M 35mm f/1.4" and bf_rows["leica_35.jpg"][2] == 3200, bf_rows
+        assert bf_rows["sony_85.jpg"][1] == "FE 85mm F1.4 GM" and bf_rows["sony_85.jpg"][2] == 400, bf_rows
 
         # 2. Live Editor koma_editor_export_lut verification
         env2 = os.environ.copy()

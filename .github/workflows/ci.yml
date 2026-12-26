@@ -50,7 +50,7 @@ jobs:
           .ci-venv/bin/python -B app/tests/p7.py "$APP"
           .ci-venv/bin/python -B app/tests/agent.py "$APP"
 
-      - name: Verify MCP, Dual-Track diagnostics, EXIF/HEIC & v1.3.0 suites
+      - name: Verify MCP, Dual-Track diagnostics, EXIF/HEIC & v1.3.1 suites
         run: |
           APP="$PWD/build/release/Koma.app"
           .ci-venv/bin/python -B app/tests/agent_mcp.py "$APP"

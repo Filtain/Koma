@@ -51,11 +51,15 @@ static NSData* bake_cube_lut(CFEngineRef engine,
         if (outError) *outError = @"Metal engine unavailable.";
         return nil;
     }
+    const int version = render_version(edit);
     const int N = (size == 65) ? 65 : ((size == 17) ? 17 : 33);
     const uint32_t w = static_cast<uint32_t>(N);
     const uint32_t h = static_cast<uint32_t>(N * N);
-    const bool useP3 = [colorSpaceName isEqualToString:@"displayP3"];
-    CFColorSpace targetCS = KomaOutput::engineColorSpace(colorSpaceName ?: @"sRGB");
+    // Legacy v1-v7 renderers only produce sRGB display output; lock both input & header to sRGB
+    // so P3-in / sRGB-out gamut mismatch can never occur on older catalog edits.
+    const bool useP3 = (version >= 8) && [colorSpaceName isEqualToString:@"displayP3"];
+    NSString* effectiveCSName = useP3 ? @"displayP3" : @"sRGB";
+    CFColorSpace targetCS = KomaOutput::engineColorSpace(effectiveCSName);
 
     // 1. Construct identity 3D lattice in Adobe .cube order:
     //    R varies fastest (x = 0..N-1), G next, B slowest (y = b*N + g)
@@ -80,7 +84,6 @@ static NSData* bake_cube_lut(CFEngineRef engine,
     }
 
     // 2. Prepare point-wise darkroom + global grading options (disable all spatial filters so nodes never bleed)
-    const int version = render_version(edit);
     std::string rid = profile_for_edit(edit);
     const bool direct = (rid == originalProfile);
 
@@ -102,6 +105,10 @@ static NSData* bake_cube_lut(CFEngineRef engine,
     dev.optics_flags |= (CF_OPTICS_FLAG_GRAIN_AMOUNT | CF_OPTICS_FLAG_HALATION_AMOUNT);
     dev.grain_amount = 0.0f;
     dev.halation_amount = 0.0f;
+    // Apply linear Kelvin/Tint WB if customized in RAW input panel so baked LUT preserves WB intent
+    if (dev.hasRawWb()) {
+        KomaRawLight::apply_wb_kelvin_tint(lattice.data(), size_t(w) * h, dev.rawTempK, dev.rawTint);
+    }
 
     CFDarkroomOptions dark = darkroom_options(edit);
 
@@ -150,7 +157,7 @@ static NSData* bake_cube_lut(CFEngineRef engine,
     }
 
     // 4. Serialize clean Adobe .cube text
-    NSString* ver = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.3.0";
+    NSString* ver = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.3.1";
     NSString* safeTitle = sanitize_title(title);
     std::string text;
     text.reserve(size_t(N) * N * N * 30 + 256);
@@ -158,7 +165,7 @@ static NSData* bake_cube_lut(CFEngineRef engine,
     text += ver.UTF8String;
     text += " — Physical 81-Band Optical Film Darkroom\n";
     text += "# Color Space: ";
-    text += (colorSpaceName ? colorSpaceName.UTF8String : "sRGB");
+    text += effectiveCSName.UTF8String;
     text += "\nTITLE \"";
     text += safeTitle.UTF8String;
     text += "\"\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\nLUT_3D_SIZE ";
