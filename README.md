@@ -81,16 +81,24 @@ flowchart LR
 
 ---
 
-### 原生面向 AI Agent 的专业调色接口 —— 工具驱动，零像素破坏、零幻觉
+### 原生面向 AI Agent 与 CLI 的专业调色接口 —— 工具驱动，零像素破坏、零幻觉
 
-Koma 原生面向主流 AI Agent（**Claude、Codex、Cursor、腾讯 WorkBuddy、DeepSeek Harness、豆包工作台、Antigravity** 等）开放标准化工具接口（**MCP — `stdio` 与本地 `Streamable HTTP`**、命令行 JSONL 与零依赖 Python SDK），**软件本身无需任何模型密钥**，并同时兼容多模态视觉模型（GPT / Gemini / Claude / DeepSeek 视觉 / 豆包）与纯文本推理模型（DeepSeek-V3 / R1 定量双路数据模式）。
+Koma 原生面向主流桌面与命令行 AI 生态（**Claude Desktop & Code CLI、Codex Desktop & CLI、Cursor、腾讯 WorkBuddy / CodeBuddy、DeepSeek Harness 桌面 & CLI、豆包工作台、Gemini CLI、OpenCode、Antigravity** 等）开放标准化工具接口（**MCP — `stdio` 与本地 `Streamable HTTP`**、独立 **`koma` CLI** 与零依赖 Python SDK），**软件本身无需任何模型密钥**，并同时兼容多模态视觉模型（GPT / Gemini / Claude / DeepSeek 视觉 / 豆包）与纯文本推理模型（DeepSeek-V3 / R1 定量数据模式）。
 
 与让生成式模型直接重绘图像不同，在 Koma 中，AI 并不是凭空「改画」，而是**严格沿着专业调色软件的标准流程，通过调用真实暗房与调色工具来完成调整**——所有曝光、胶片化学、相纸曲线、HSL、色轮与蒙版都以非破坏数学管线实时运算在你的 RAW / 原片上。因此**绝不会发生像素破坏、图案错乱或 AI 幻觉**：照片的每一处光学细节都原样保留，且 AI 调出的每一步参数都透明可见、随时可手工微调或一键撤销。
 
-- **双路并行检验（数据路 + 实时视觉路）**：AI 每次检验同时核对两套信息——**数据路**读取 13 点影调曲线、分通道 RGB 曲线与直方图、真 Display P3/Rec.2020 广色域与分通道裁切、OkLab 三分区色偏、锐度评分与异常标签；**实图路**实时查看渲染成片、前后并排对比（`compare`）、1:1 局部细节裁剪（`crop`）或内嵌曲线/直方图 HUD（`scopes`）。
-- **35 款全胶片闭环参考图仿色**：把目标照片和参考图交给 `koma_analyze`，同时返回 `TARGET | REFERENCE` 并排对比实图、定量差值，并在真实 Metal 81 波段引擎上迭代收敛出 3 套可一键试渲的暗房方案。
-- **主动式全流程窗口协同（9 无头 / 28 窗口工具）**：除试调、应用、AI 蒙版、预设库与原子批同步外，还全面支持**本地 GPU 闭环自动基线调色（`koma_auto_grade` / `koma_editor_auto_grade`）**、**离线 Apple Vision 连拍相似聚类与最佳挑片（`koma_cluster` / `koma_editor_cluster`）**、**33³/65³ `.cube` 3D LUT 导出（`koma_export_lut` / `koma_editor_export_lut`）**、**智能初筛选片（`koma_cull` / `koma_editor_cull`）**、**星标/色标/相册管理（`koma_editor_meta`）**、**EXIF 与镜头光学读取（`koma_editor_exif`）**、**虚拟副本与 A/B 对比（`koma_editor_variant`）**，以及**多副本全分辨率批量导出（`koma_editor_batch_export`）**。
-- **随仓附带标准暗房技能**：直接加载 [`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md)，你的 Agent 就能按「诊断 → 选胶片与介质 → 全局平衡 → 局部光影蒙版 → 预设与同场同步」的五步法专业修图。
+#### 当前已支持的完整 AI 操控能力（9 无头工具 / 28 窗口协同工具 · 5 条内置 MCP 斜杠工作流 · 完整 `koma` CLI）
+
+| AI 操控场景 | 对应 MCP 工具 / CLI 命令 | 具体能做的事 |
+| :--- | :--- | :--- |
+| **双路并行诊断（数据 + 实图）** | `koma_analyze` / `koma_preview` / `koma_editor_preview`<br>`koma analyze` · `koma preview` | **Track A 数据路**：13 点影调曲线、分通道 RGB 曲线与 16-bin 直方图、真 Display P3/Rec.2020 广色域与溢出、OkLab 三分区色偏、肤色亮度、锐度评分与异常标签；**Track B 视觉路**：实时成片（`current`）、前后对比（`compare`）、1:1 局部细节（`crop`）、示波器 HUD（`scopes`）及最多 8 点局部精准取色 |
+| **35 卷闭环参考图仿色** | `koma_analyze(input, reference)`<br>`koma analyze photo.arw --reference ref.jpg` | 返回 `TARGET \| REFERENCE` 并排对比图、精确影调/色偏差值，并在 Metal 81 波段引擎上迭代收敛出 **3 套可一键试渲的暗房方案** |
+| **GPU 闭环自动定调** | `koma_auto_grade` / `koma_editor_auto_grade`<br>`koma auto-grade photo.jpg --intent editorial_film -o out.jpg` | 面向 `natural` / `editorial_film` / `airy_jp` / `cinematic_night` / `vivid_slide` / `silver_bw` 6 种目标意图，在本地 Metal GPU 上跑最多 3 轮阻尼试渲收敛基线，支持先对比再应用或一键导出 |
+| **实时窗口非破坏精修 & AI 蒙版** | `koma_editor_state` / `koma_editor_apply` / `koma_editor_mask` / `koma_editor_view` / `koma_editor_history`<br>`koma editor state\|apply\|preview\|undo\|redo` | 实时查看/切换窗口照片，精确调节 35 款胶片、RA-4 相纸、独立颗粒/光晕、RAW 白平衡/高光重建、曲线/HSL/色轮/黑柔与 **7 类局部蒙版（含离线 Apple Vision 主体与 CoreML 天空分割）**，控制分屏与蒙版叠层，全程单步可撤销 |
+| **智能挑片 & 连拍聚类** | `koma_cull` / `koma_cluster` / `koma_editor_cull` / `koma_editor_cluster`<br>`koma cull` · `koma cluster` | 批量评估锐度/对焦/曝光/高光裁切并按 0–100 打分排序；基于本机离线 **Apple Vision 特征向量**自动把连拍分组并选出每组最佳成片 |
+| **预设、虚拟副本、EXIF 与批同步** | `koma_editor_presets` / `koma_editor_variant` / `koma_editor_exif` / `koma_editor_meta` / `koma_editor_sync`<br>`koma editor exif\|presets` | 读写预设库并按强度应用、管理非破坏虚拟副本与实时 A/B 分屏、读取 EXIF 与 `KomaLensDB` 光学镜头库、批量打星标/色标/建相册、将当前风格**原子批同步到整组照片（保留各自裁剪与污点修复）** |
+| **全链路交付与 3D LUT 烘焙** | `koma_export` / `koma_editor_export` / `koma_editor_batch_export` / `koma_export_lut` / `koma_editor_export_lut`<br>`koma grade` · `koma batch` · `koma lut` | 无损导出满分辨率 **JPG / PNG / 10-bit Display P3 HEIC（支持真场景线性 HDR Gain Map）/ 16-bit TIFF**（保留 EXIF 默认去 GPS，返回准确 `outputPath` 并防漏传 `edit` 告警）；烘焙 **17³/33³/65³ Adobe `.cube` 3D LUT** |
+| **内置暗房技能与斜杠工作流** | `prompts/list`（`darkroom_grade`、`reference_match`、`export_lut_and_hdr`、`cull_and_pick`、`batch_harmonize`）<br>[`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md) | 遵循「用户审美优先 → 诊断 → 选胶片与介质 → 全局平衡 → 局部蒙版 → 批同步交付」五步法，支持只读工具 `annotations` 自动审批提示与 `null` 参数宽容解析 |
 
 **像这样直接指挥你的 AI：**
 
@@ -125,17 +133,35 @@ bash apps/macos/scripts/build.sh build/release/Koma.app
 bash tests/macos/Check-Koma.command build/release/Koma.app
 ```
 
-#### 接入你的 AI Agent（全面适配 Claude / Codex / Cursor / 腾讯 WorkBuddy / DeepSeek Harness / 豆包工作台）
+#### 接入你的 AI Agent 或直接使用 `koma` CLI（全面适配 8 大桌面与命令行生态）
 
 > **模型能力分级说明**：Koma 的 Agent 接入分为两种模式——**具备视觉能力的多模态模型**（开启 `--include-images`，如 GPT / Gemini / Claude / `deepseek-flash` / 豆包视觉）既能分析直方图与曲线数据，又能亲自「看图」核验成片、对比图与局部细节，**整体效果最好**；**无视觉能力的纯文本模型**（加 `--no-images`）只能依靠曲线与色偏等数值指标做定量判断，无法直接查看画面内容，**可能达不到很理想的主观调色效果**。
 
 **方式一（普通用户最推荐，零命令行）：在 Koma 图形界面一键自动安装**
 - 打开 `Koma.app`，点击菜单栏「**文件 → 连接 AI 助手（一键安装 / 复制配置）…**」，Koma 会自动检测本机已安装的 **腾讯 WorkBuddy / CodeBuddy**、**DeepSeek Harness（DSH NEXT 桌面 + CLI）**、**豆包工作台**、**Claude（Desktop + Code CLI）**、**Cursor**、**Codex（Desktop + CLI）**、**Gemini CLI**、**OpenCode**，点一次「**一键自动安装**」即可自动备份原配置（`*.bak-koma`）、无损合并 MCP 并写入 `Koma.app` 内置的暗房技能 `SKILL.md`（也可双击发行包里的 `Install-Koma-Agents.command` 完成向导式接入）。
-- 点击菜单栏「**文件 → 安装命令行工具（koma CLI）…**」即可将 `koma` 安装到 `~/.local/bin/koma`，直接在终端或脚本中操控暗房显影、参考图仿色、批量导出、3D LUT 烘焙及已打开的桌面窗口（`koma doctor` / `koma stocks` / `koma auto-grade` / `koma grade` / `koma batch` / `koma editor`）。
+- 点击菜单栏「**文件 → 安装命令行工具（koma CLI）…**」即可将 `koma` 安装到 `~/.local/bin/koma`，直接在终端或脚本中操控暗房显影、参考图仿色、批量导出、3D LUT 烘焙及已打开的桌面窗口。
 - 豆包工作台点击后会自动启动仅限 `127.0.0.1` 的加密 Streamable HTTP MCP 服务（默认 `--toolset essential` 精简工具集防止工具数超限）并复制 URL + Bearer Token。
 - Koma 内置 MCP `prompts/list`（自动注册 `/koma:darkroom_grade` 等斜杠工作流）、只读工具 `annotations` 自动审批提示与 `null` 参数宽容解析，详见 [docs/Agent.md](docs/Agent.md)。
 
-**方式二（开发者 / 自动化脚本）：一行命令自动接入并安装暗房 Skill**（支持 `auto` / `all` / `claude` / `codex` / `cursor` / `workbuddy` / `deepseek` / `doubao`，无损合并现有配置；纯文本无视觉模型追加 `--no-images`）：
+**方式二：直接用 `koma` 命令行工具（CLI）操控暗房与窗口**（全部命令均支持 `--json` 结构化输出）：
+
+```bash
+# 安装 koma 到 ~/.local/bin/koma（也可在菜单栏点「安装命令行工具」）
+./build/release/Koma.app/Contents/MacOS/Koma --cli install-cli
+
+koma doctor                                                       # 全链路体检（签名、Metal GPU 实效、全部客户端状态）
+koma stocks --search portra                                       # 查看 35 卷物理胶片 ID
+koma analyze photo.arw --reference ref.jpg -o compare.jpg         # 双路诊断 + 35 卷闭环参考图仿色
+koma auto-grade photo.jpg --intent editorial_film -o graded.jpg   # GPU 3 轮闭环自动定调并导出满分辨率成片
+koma grade photo.arw -o out.heic --recipe portra400_documentary \
+     --ev -0.3 --paper glossy --color-space displayP3 --hdr       # 指定胶片/相纸/参数导出 10-bit P3 HDR
+koma batch ./raws -o ./graded --auto-grade editorial_film         # 整目录热态 GPU 批量显影导出
+koma lut -o look.cube --recipe portra400_documentary --size 65    # 烘焙 65^3 Adobe 3D LUT
+koma editor state                                                 # 实时查看/操控已打开的 Koma 桌面窗口
+koma agents install --client auto                                 # 一键安装全部已检测的 8 大桌面与 CLI AI 客户端
+```
+
+**方式三（开发者 / 自动化脚本）：一行命令自动接入并安装暗房 Skill**（支持 `auto` / `all` / `claude` / `codex` / `cursor` / `workbuddy` / `deepseek` / `doubao` / `gemini` / `opencode`，无损合并并自动备份 `*.bak-koma`；纯文本无视觉模型追加 `--no-images`）：
 
 ```bash
 python3 scripts/install_agent_integration.py \
@@ -145,21 +171,20 @@ python3 scripts/install_agent_integration.py \
   --client auto
 ```
 
-**方式三：直接复制给你的 AI Agent 自动配置**（Claude Code、Codex、Cursor、WorkBuddy、Antigravity 等）：
+**方式四：直接复制给你的 AI Agent 自动配置**（Claude Code、Codex、Cursor、WorkBuddy、DeepSeek Harness、Gemini CLI 等）：
 
 ```text
 请帮我把本地的 Koma 接入为 MCP 服务，并加载它的暗房调色技能：
 1. 找到本机的 Koma.app（优先检查 /Applications/Koma.app 或当前仓库的 ./build/release/Koma.app）。
-2. 如目录不存在先创建 ~/Pictures/Koma-Input 和 ~/Pictures/Koma-Output，然后运行 "<Koma.app>/Contents/MacOS/Koma" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --editor 生成标准 mcpServers.koma 配置。
-3. 把 mcpServers.koma 合并写入我的 MCP 配置文件（保留我已有的其他服务），并加载 sdk/skills/koma-darkroom/SKILL.md（如果当前客户端支持技能文件）。
-4. 连上后调用一次 koma_describe 验证连通性；如果我需要实时窗口协同调色，提醒我在 Koma 菜单栏开启「文件 → 允许 Agent 控制编辑窗口」。
+2. 直接运行 "<Koma.app>/Contents/Resources/agent/install_agent_integration.py" --input ~/Pictures/Koma-Input --output ~/Pictures/Koma-Output --client auto 无损写入我的 MCP 配置与 SKILL.md（纯文本无视觉模型加 --no-images）。
+3. 连上后调用一次 koma_describe 验证连通性；如果我需要实时窗口协同调色，提醒我在 Koma 菜单栏开启「文件 → 允许 Agent 控制编辑窗口」。
 ```
 
-如果你偏好手动配置，也可以在 Koma 菜单栏点击「**文件 → 复制 Agent 连接配置…**」，或终端运行以下命令生成 MCP 配置：
+如果你偏好手动配置，也可以在 Koma 菜单栏点击「**文件 → 连接 AI 助手（一键安装 / 复制配置）…**」并选择「**仅复制配置**」，或终端运行以下命令生成指定客户端配置：
 
 ```bash
 ./build/release/Koma.app/Contents/MacOS/Koma --mcp-config \
-  ~/Pictures/Input ~/Pictures/Output --editor
+  ~/Pictures/Input ~/Pictures/Output --include-images --editor --client workbuddy
 ```
 
 也可以直接用零依赖 Python SDK（[`sdk/python/koma_agent.py`](sdk/python/koma_agent.py)）批量驱动：
@@ -188,6 +213,7 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `apps/` | 四平台宿主外壳（`macos/` 已发布；`windows/`、`ios/`、`android/` 骨架就绪） |
 | `assets/recipes/v1/` | 全部 35 款物理胶片配方（桌面端、引擎与 AI Agent 全面开放）及预烘焙 33³ 光谱 LUT |
 | `sdk/` | AI Agent 零依赖 Python SDK（`sdk/python/koma_agent.py`）与标准暗房技能（`sdk/skills/koma-darkroom/SKILL.md`） |
+| `scripts/` | 零依赖 `koma` CLI（`koma_cli.py`）、8 生态一键安装器（`install_agent_integration.py` / `Install-Koma-Agents.command`）与依赖拉取脚本 |
 | `tests/` | 跨平台 CMake CTest 核心测试（`tests/core/`）与 macOS 端到端测试套件（`tests/macos/`） |
 | `docs/` | 详细文档：[四平台架构](docs/Architecture-MultiPlatform.md) · [使用与升级指南](docs/Release.md) · [Agent / MCP 接入指南](docs/Agent.md) · [色彩架构](docs/ColorGamut-4Platform.md) |
 
@@ -266,16 +292,24 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 
 ---
 
-### Native AI-Steered Color Grading — Real Tools, Zero Pixel Destruction
+### Native AI-Steered Color Grading & CLI — Real Tools, Zero Pixel Destruction
 
-Koma is built from day one to expose a **standardized professional tool interface** (**MCP over `stdio` & local `Streamable HTTP`**, CLI, and Python SDK) directly to mainstream AI Agents (**Claude, Codex, Cursor, Tencent WorkBuddy, DeepSeek Harness, Doubao Workbench, Antigravity**, etc.) — with **zero API keys required inside Koma**, supporting both multimodal vision models and text-only reasoning models (via Track A quantitative telemetry).
+Koma is built from day one to expose a **standardized professional tool interface** (**MCP over `stdio` & local `Streamable HTTP`**, standalone **`koma` CLI**, and zero-dependency Python SDK) directly to mainstream Desktop & CLI AI Agents (**Claude Desktop & Code CLI, Codex Desktop & CLI, Cursor, Tencent WorkBuddy / CodeBuddy, DeepSeek Harness Desktop & CLI, Doubao Workbench, Gemini CLI, OpenCode, Antigravity**, etc.) — with **zero API keys required inside Koma**, supporting both multimodal vision models and text-only reasoning models (via Track A quantitative telemetry).
 
 Unlike generative image-editing models that overwrite and distort your image, your AI Agent operates Koma strictly through **standard color-grading tools and a disciplined darkroom workflow** — adjusting optical exposure, film stocks, RA-4 paper, curves, OkLCH HSL, and non-destructive masks on your original RAW/photo. That means **no pixel destruction, no texture warping, and no AI hallucinations**: every detail of your photograph remains optically intact, and every adjustment stays inspectable, undoable, and tweakable by hand.
 
-- **Dual-Track Inspection (Quantitative Telemetry + Live Visual Proof)**: Every inspection cross-checks **Track A** (13-point tone curve, per-channel RGB curves & histograms, true Display P3/Rec.2020 gamut & per-channel clipping, OkLab zone casts, sharpness/focus score, anomalies) with **Track B** (real-time rendered image, side-by-side `compare`, 1:1 `crop`, or live curve/parade `scopes` HUD).
-- **Closed-loop 35-stock reference matching**: Pass a target and reference to `koma_analyze` to get a side-by-side `TARGET | REFERENCE` visual proof, exact tonal/color deltas, and 3 iteratively refined darkroom proposals across all 35 stocks.
-- **Proactive full-workflow live collaboration (9 headless / 28 total tools)**: Trial & commit edits, build AI subject/sky masks, manage presets & atomic batch sync — plus **local GPU closed-loop auto-grading (`koma_auto_grade` / `koma_editor_auto_grade`)**, **on-device Apple Vision burst similarity clustering & best-pick selection (`koma_cluster` / `koma_editor_cluster`)**, **33³/65³ `.cube` 3D LUT export (`koma_export_lut` / `koma_editor_export_lut`)**, **AI photo culling (`koma_cull` / `koma_editor_cull`)**, **ratings/color tags/albums (`koma_editor_meta`)**, **EXIF & LensDB readout (`koma_editor_exif`)**, **non-destructive Virtual Copies with A/B compare (`koma_editor_variant`)**, and **multi-variant full-res batch export (`koma_editor_batch_export`)**.
-- **Built-in Darkroom Playbook**: Ships with a ready-to-load Agent Skill ([`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md)) teaching your AI a disciplined 5-stage darkroom workflow.
+#### Supported AI Operations (9 Headless / 28 Live Editor Tools · 5 MCP Prompts · Full `koma` CLI)
+
+| AI Operation | MCP Tools / CLI Commands | What Your Agent or CLI Can Do |
+| :--- | :--- | :--- |
+| **Dual-Track Inspection (Data + Vision)** | `koma_analyze` / `koma_preview` / `koma_editor_preview`<br>`koma analyze` · `koma preview` | **Track A Telemetry**: 13-point tone curve, per-channel RGB curves & 16-bin histograms, Display P3/Rec.2020 gamut & channel clipping, OkLab zone casts, skin luma, sharpness & anomaly flags; **Track B Vision**: live `current`, `compare` (Before\|After), 1:1 `crop`, `scopes` HUD, and up to 8 color sample probes |
+| **35-Stock Closed-Loop Reference Match** | `koma_analyze(input, reference)`<br>`koma analyze photo.arw --reference ref.jpg` | Returns a side-by-side `TARGET \| REFERENCE` proof, exact tonal/color deltas, and **3 iteratively converged darkroom proposals** across all 35 physical stocks on Metal |
+| **GPU Closed-Loop Auto-Grading** | `koma_auto_grade` / `koma_editor_auto_grade`<br>`koma auto-grade photo.jpg --intent editorial_film -o out.jpg` | Runs up to 3 damped Metal GPU render-verify rounds toward 6 intents (`natural`, `editorial_film`, `airy_jp`, `cinematic_night`, `vivid_slide`, `silver_bw`), ready to preview, apply, or export directly |
+| **Live Window Editing & 7-Type AI Masks** | `koma_editor_state` / `koma_editor_apply` / `koma_editor_mask` / `koma_editor_view` / `koma_editor_history`<br>`koma editor state\|apply\|preview\|undo\|redo` | Inspect/switch open library photos, control all 35 film stocks, RA-4 paper, independent grain/halation, RAW WB/highlights, curves/HSL/wheels/Black Mist, and **7 mask types (including offline Apple Vision Subject & CoreML Sky)** with single-step undo |
+| **Smart Culling & Vision Burst Clustering** | `koma_cull` / `koma_cluster` / `koma_editor_cull` / `koma_editor_cluster`<br>`koma cull` · `koma cluster` | Batch-rank sharpness, exposure, clipping & skin (0–100); group burst shots offline via **Apple Vision feature prints** and select the sharpest hero frame per stack |
+| **Presets, Virtual Copies, EXIF & Sync** | `koma_editor_presets` / `koma_editor_variant` / `koma_editor_exif` / `koma_editor_meta` / `koma_editor_sync`<br>`koma editor exif\|presets` | List/apply/save presets, manage non-destructive Virtual Copies with live A/B split compare, read EXIF + `KomaLensDB` optics, manage ratings/color tags/albums, and **atomically sync looks across shoots while preserving each photo's crop & spot heals** |
+| **Full-Res Delivery & 3D LUT Baking** | `koma_export` / `koma_editor_export` / `koma_editor_batch_export` / `koma_export_lut` / `koma_editor_export_lut`<br>`koma grade` · `koma batch` · `koma lut` | Export full-resolution **JPG / PNG / 10-bit Display P3 HEIC (with scene-referred HDR Gain Map) / 16-bit TIFF** (EXIF kept, GPS stripped by default, explicit `outputPath` & ungraded-export guard); bake **17³/33³/65³ Adobe `.cube` 3D LUTs** |
+| **Darkroom Playbook & Slash Prompts** | `prompts/list` (`darkroom_grade`, `reference_match`, `export_lut_and_hdr`, `cull_and_pick`, `batch_harmonize`)<br>[`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md) | Teaches a user-first 5-stage darkroom workflow with read-only tool `annotations` (for smooth auto-approval) and permissive `null` argument handling |
 
 **What talking to your AI looks like:**
 
@@ -310,35 +344,55 @@ bash apps/macos/scripts/build.sh build/release/Koma.app
 bash tests/macos/Check-Koma.command build/release/Koma.app
 ```
 
-#### Connect Your AI Agent (Claude, Codex, Cursor, WorkBuddy, DeepSeek Harness & Doubao Workbench)
+#### Connect Your AI Agent or Use the `koma` CLI (8 Desktop & CLI Ecosystems)
 
 > **Two Model Modes**: **Vision-capable multimodal models** (default `--include-images`, e.g. GPT / Gemini / Claude / `deepseek-flash` / Doubao Vision) inspect BOTH numerical telemetry and live rendered visuals for the **best grading quality**. **Text-only models without vision** (`--no-images`) can only analyze curves, histograms, and color metrics without seeing the image itself, so subjective visual results are more limited.
 
-**Fastest way — zero-dependency one-command installer** (non-destructively merges MCP config + installs the bilingual darkroom `SKILL.md` for `claude`, `codex`, `cursor`, `workbuddy`, `deepseek`, `doubao`, or `all`; add `--no-images` only for text-only models):
+**Option A — 1-Click GUI Install inside `Koma.app` (Recommended, zero terminal)**
+- Open `Koma.app` and click **File → Connect AI Agent (1-Click Install / Config)…** — Koma auto-detects installed clients (**WorkBuddy / CodeBuddy**, **DeepSeek Harness Desktop & CLI**, **Doubao Workbench**, **Claude Desktop & Code CLI**, **Cursor**, **Codex Desktop & CLI**, **Gemini CLI**, **OpenCode**), backs up existing configs as `*.bak-koma`, merges MCP non-destructively, and installs the bundled `SKILL.md` (release ZIPs also include double-clickable `Install-Koma-Agents.command`).
+- Click **File → Install Command-Line Tool (koma CLI)…** to symlink `koma` into `~/.local/bin/koma`.
+
+**Option B — Control Koma Directly from Terminal (`koma` CLI, all commands support `--json`)**
+
+```bash
+./build/release/Koma.app/Contents/MacOS/Koma --cli install-cli
+
+koma doctor                                                       # Verify signature, Metal GPU grading & all clients
+koma stocks --search portra                                       # Browse all 35 physical film stocks
+koma analyze photo.arw --reference ref.jpg -o compare.jpg         # Dual-track analysis + 35-stock reference match
+koma auto-grade photo.jpg --intent editorial_film -o graded.jpg   # GPU closed-loop auto-grade & full-res export
+koma grade photo.arw -o out.heic --recipe portra400_documentary \
+     --ev -0.3 --paper glossy --color-space displayP3 --hdr       # Develop & export 10-bit Display P3 HDR
+koma batch ./raws -o ./graded --auto-grade editorial_film         # Warm-GPU folder batch export
+koma lut -o look.cube --recipe portra400_documentary --size 65    # Bake 65^3 Adobe 3D .cube LUT
+koma editor state                                                 # Inspect & steer an open Koma Desktop window
+koma agents install --client auto                                 # Configure all detected Desktop & CLI AI clients
+```
+
+**Option C — One-command installer** (supports `auto`, `all`, `claude`, `codex`, `cursor`, `workbuddy`, `deepseek`, `doubao`, `gemini`, `opencode`; add `--no-images` only for text-only models):
 
 ```bash
 python3 scripts/install_agent_integration.py \
   --app build/release/Koma.app \
   --input ~/Pictures/Koma-Input \
   --output ~/Pictures/Koma-Output \
-  --client all
+  --client auto
 ```
 
-Or use **File → Copy Agent MCP Config…** inside Koma to pick your client (**Claude / Cursor JSON**, **Codex TOML**, **Tencent WorkBuddy**, **DeepSeek Harness `cordis.patch.yml`**, or **Doubao Workbench local Streamable HTTP** on `127.0.0.1` with `--toolset essential`), or paste this prompt directly to your AI Agent:
+Or paste this prompt directly to your AI Agent:
 
 ```text
 Please connect Koma as an MCP server for me and load its darkroom grading skill:
 1. Locate Koma.app (check /Applications/Koma.app or ./build/release/Koma.app in this repo).
-2. Run "<Koma.app>/Contents/MacOS/Koma" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --editor (create those folders if needed) to generate the exact mcpServers.koma config.
-3. Add mcpServers.koma to my MCP configuration without overwriting my other servers, and load sdk/skills/koma-darkroom/SKILL.md if supported.
-4. Once connected, call koma_describe to verify the connection, and remind me to enable "File → Allow Agent to Control Editor Window" in Koma if I want live window grading.
+2. Run "<Koma.app>/Contents/Resources/agent/install_agent_integration.py" --input ~/Pictures/Koma-Input --output ~/Pictures/Koma-Output --client auto to non-destructively merge MCP config and install SKILL.md (pass --no-images only if using a text-only model).
+3. Once connected, call koma_describe to verify the connection, and remind me to enable "File → Allow Agent to Control Editor Window" in Koma if I want live window grading.
 ```
 
-Or copy the MCP config manually inside Koma via **File → Copy Agent Connection Config…** (or from terminal):
+Or copy a client-specific config manually via **File → Connect AI Agent (1-Click Install / Config)… → Copy Config Only** (or from terminal):
 
 ```bash
 ./build/release/Koma.app/Contents/MacOS/Koma --mcp-config \
-  ~/Pictures/Input ~/Pictures/Output --editor
+  ~/Pictures/Input ~/Pictures/Output --include-images --editor --client workbuddy
 ```
 
 Or script Koma directly from Python (zero external dependencies via [`sdk/python/koma_agent.py`](sdk/python/koma_agent.py)):
@@ -367,6 +421,7 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `apps/` | 4-platform application shells (`macos/` shipped; `windows/`, `ios/`, `android/` starter skeletons) |
 | `assets/recipes/v1/` | Full 35 physical film stocks (available across Desktop UI, engine & AI Agent) and pre-baked 33³ LUTs |
 | `sdk/` | Zero-dependency Python Agent SDK (`sdk/python/koma_agent.py`) & Agent Skill (`sdk/skills/koma-darkroom/SKILL.md`) |
+| `scripts/` | Zero-dependency `koma` CLI (`koma_cli.py`), 8-ecosystem installer (`install_agent_integration.py` / `Install-Koma-Agents.command`) & asset fetcher |
 | `tests/` | Cross-platform CMake CTest core suite (`tests/core/`) & macOS end-to-end verification suite (`tests/macos/`) |
 | `docs/` | Full guides: [4-Platform Architecture](docs/Architecture-MultiPlatform.md) · [User & Upgrade Guide](docs/Release.md) · [Agent & MCP Guide](docs/Agent.md) · [Color Architecture](docs/ColorGamut-4Platform.md) |
 
