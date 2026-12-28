@@ -1,6 +1,7 @@
 // Included after ChromaFilmAppDelegate so headless sessions use the same
 // preview state, metering, recipe routing and full export path as the editor.
 #import "KomaAgent.hpp"
+#import "KomaAgentHttp.hpp"
 #import "KomaVisualProof.hpp"
 
 // Measure only requested regions of the graded, projected sRGB preview.
@@ -866,12 +867,56 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
 
 - (int)runAgent:(NSArray<NSString*>*)args {
     using namespace KomaAgent;
-    NSArray* flags=args.count>4 ? [args subarrayWithRange:NSMakeRange(4,args.count-4)] : @[];
-    bool images=[flags containsObject:@"--include-images"],editor=[flags containsObject:@"--editor"];
-    if (args.count!=4u+images+editor) {
-        fprintf(stderr,"Usage: Koma --mcp|--agent|--mcp-config INPUT_DIR OUTPUT_DIR [--include-images] [--editor]\n");
+    if (args.count < 4) {
+        fprintf(stderr,"Usage: Koma --mcp|--mcp-http|--agent|--mcp-config INPUT_DIR OUTPUT_DIR [--include-images] [--editor] [--toolset all|essential|catalog] [--client generic|claude|cursor|codex|workbuddy|doubao|deepseek|dsh|all] [--port N] [--token SECRET]\n");
         return 2;
     }
+    NSString* mode = args[1];
+    bool images = false, editor = false;
+    NSString* toolset = @"all";
+    NSString* client = @"generic";
+    uint16_t httpPort = 0;
+    bool portExplicit = false;
+    NSString* httpToken = nil;
+
+    for (NSUInteger i = 4; i < args.count; ++i) {
+        NSString* flag = args[i];
+        if ([flag isEqualToString:@"--include-images"]) {
+            images = true;
+        } else if ([flag isEqualToString:@"--editor"]) {
+            editor = true;
+        } else if ([flag isEqualToString:@"--toolset"] && i + 1 < args.count) {
+            toolset = args[++i].lowercaseString;
+            if ([toolset isEqualToString:@"core"]) toolset = @"essential";
+            if (![@[@"all", @"essential", @"catalog"] containsObject:toolset]) {
+                fprintf(stderr, "Invalid --toolset: expected all, essential, or catalog.\n");
+                return 2;
+            }
+        } else if ([flag isEqualToString:@"--client"] && i + 1 < args.count) {
+            client = args[++i].lowercaseString;
+            if ([client isEqualToString:@"claude"] || [client isEqualToString:@"cursor"]) client = @"generic";
+            if ([client isEqualToString:@"dsh"] || [client isEqualToString:@"deepseek-harness"]) client = @"deepseek";
+            if (![@[@"generic", @"codex", @"workbuddy", @"doubao", @"deepseek", @"all"] containsObject:client]) {
+                fprintf(stderr, "Invalid --client: expected generic, claude, cursor, codex, workbuddy, doubao, deepseek, dsh, or all.\n");
+                return 2;
+            }
+        } else if ([flag isEqualToString:@"--port"] && i + 1 < args.count) {
+            NSString* pv = args[++i];
+            long long p = [pv longLongValue];
+            if (p < 0 || p > 65535) {
+                fprintf(stderr, "Invalid --port: expected 0..65535.\n");
+                return 2;
+            }
+            httpPort = static_cast<uint16_t>(p);
+            portExplicit = true;
+        } else if ([flag isEqualToString:@"--token"] && i + 1 < args.count) {
+            httpToken = args[++i];
+        } else {
+            fprintf(stderr,"Usage: Koma --mcp|--mcp-http|--agent|--mcp-config INPUT_DIR OUTPUT_DIR [--include-images] [--editor] [--toolset all|essential|catalog] [--client generic|claude|cursor|codex|workbuddy|doubao|deepseek|dsh|all] [--port N] [--token SECRET]\n");
+            return 2;
+        }
+    }
+
     auto folder=[](NSString* path) {
         return [NSURL fileURLWithPath:path isDirectory:YES].URLByResolvingSymlinksInPath;
     };
@@ -882,17 +927,18 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         fprintf(stderr,"Koma requires existing input and output directories.\n");
         return 2;
     }
-    if ([args[1] isEqual:@"--mcp-config"]) {
-        NSData* config=agentConfig(input,output,images,editor);
+    if ([mode isEqual:@"--mcp-config"]) {
+        NSData* config=agentConfig(input, output, images, editor, client, toolset, portExplicit ? httpPort : 47219, httpToken);
         return config && fwrite(config.bytes,1,config.length,stdout)==config.length && putchar('\n')!=EOF ? 0 : 1;
     }
     [self resolvePaths];
     NSDictionary* profiles=[self agentProfiles];
     if (!profiles.count) { fprintf(stderr,"Koma recipe manifest unavailable.\n"); return 2; }
-    NSArray* tools=makeTools(images,editor);
-    bool mcp=[args[1] isEqual:@"--mcp"];
+    NSArray* tools=makeTools(images, editor, toolset);
+    bool mcp=[mode isEqual:@"--mcp"];
+    bool mcpHttp=[mode isEqual:@"--mcp-http"];
     __block NSDictionary* lastBase=nil;
-    return serve(mcp,tools,^NSDictionary*(NSString* name, NSDictionary* args, NSData* __autoreleasing* jpeg) {
+    Handler dispatchBlock = ^NSDictionary*(NSString* name, NSDictionary* args, NSData* __autoreleasing* jpeg) {
         NSUInteger index=[[tools valueForKey:@"name"] indexOfObject:name];
         NSString* error=validate(args,tools[index][@"inputSchema"],@"arguments");
         if (error) return failure(@"invalid_arguments",error);
@@ -905,9 +951,17 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             }
             NSMutableDictionary* info=[@{@"ok":@YES,@"apiVersion":@1,@"renderVersion":@(CF_RENDER_VERSION),
                 @"profiles":catalog,@"includeImages":@(images),@"editor":@(editor),
+                @"inputDir":input.path ?: @"",@"outputDir":output.path ?: @"",
+                @"agentMode":images ? @"dual_track_vision" : @"data_only_degraded",
+                @"visionGuidance":images
+                    ? @"Dual-Track Vision Mode (recommended): model receives BOTH Track A numerical telemetry (curves/histograms/gamut/OkLab casts) AND Track B rendered visuals (current/compare/crop/scopes) for highest aesthetic accuracy."
+                    : @"Data-Only Fallback Mode (limited): inline visuals are disabled, so text-only models can only analyze numerical curves/histograms/color metrics without seeing the image itself. Connect a vision-capable model with --include-images for ideal visual grading results.",
+                @"toolset":toolset,@"transport":mcpHttp ? @"streamable-http" : (mcp ? @"stdio" : @"cli"),
                 @"previewEdit":@(editor),@"maxColorSamples":@(images ? maxColorSamples : 0),
                 @"capabilities":@{
-                    @"diagnostics":@YES,@"dualTrack":@YES,@"referenceMatch":@YES,@"culling":@YES,
+                    @"diagnostics":@YES,@"dualTrack":@YES,@"dataTrack":@YES,@"visualTrack":@(images),
+                    @"referenceMatch":@YES,@"culling":@YES,
+                    @"prompts":@YES,@"toolAnnotations":@YES,@"httpTransport":@YES,
                     @"visualModes":@[@"current",@"compare",@"crop",@"scopes"],
                     @"presets":@(editor),@"batchSync":@(editor),@"metadata":@(editor),
                     @"exif":@(editor),@"variants":@(editor),@"batchExport":@(editor)
@@ -916,7 +970,7 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             info[@"appName"]=bundle[@"CFBundleDisplayName"] ?: @"Koma";
             info[@"appVersion"]=bundle[@"CFBundleShortVersionString"] ?: @"";
             info[@"build"]=bundle[@"CFBundleVersion"] ?: @"";
-            if (!mcp) info[@"tools"]=tools;
+            if (!mcp && !mcpHttp) info[@"tools"]=tools;
             return info;
         }
         if (!KomaOutput::valid(args[@"exportOptions"]))
@@ -1012,6 +1066,7 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                     if ([self exportPhoto:pPath photoId:item[@"photoId"] params:p formatTag:fmt targetURL:dstUrl savedURL:&saved destination:&itemDest]) {
                         NSMutableDictionary* rec=[@{
                             @"photoId":item[@"photoId"],@"filename":fname,@"output":saved.lastPathComponent,
+                            @"outputPath":saved.path ?: @"",
                             @"format":fmt,@"width":@(itemDest.width),@"height":@(itemDest.height),
                             @"bitsPerChannel":@(itemDest.bitsPerChannel),
                             @"colorSpace":expOpts[@"colorSpace"] ?: @"sRGB"
@@ -1145,8 +1200,18 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
             if (!saved) unlinkat(folder,tmp.fileSystemRepresentation,0);
             close(folder);
             if (!saved) return failure(@"write_failed",dest.message());
-            return @{@"ok":@YES,@"output":saved.lastPathComponent,@"size":@(lutSize),@"colorSpace":csName,
-                     @"title":title,@"bytes":@(cube.length)};
+            NSMutableDictionary* lutRes = [@{@"ok":@YES,@"output":saved.lastPathComponent,@"outputPath":saved.path ?: @"",
+                                             @"size":@(lutSize),@"colorSpace":csName,
+                                             @"title":title,@"bytes":@(cube.length)} mutableCopy];
+            NSArray* srcMasks = [lutParams[@"grading"] isKindOfClass:[NSDictionary class]] &&
+                                [lutParams[@"grading"][@"masks"] isKindOfClass:[NSArray class]]
+                                ? lutParams[@"grading"][@"masks"] : nil;
+            if (srcMasks.count > 0) {
+                lutRes[@"warnings"] = @[[NSString stringWithFormat:
+                    @"Omitted %lu local mask(s): 3D .cube LUTs can only bake global film and color transforms.",
+                    (unsigned long)srcMasks.count]];
+            }
+            return lutRes;
         }
         NSString* file=args[@"input"];
         NSString* out=args[@"output"];
@@ -1234,6 +1299,20 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
                     if (jpeg && images && proofJpeg.length) *jpeg=proofJpeg;
                     if (pr[@"output"]) outDict[@"output"]=pr[@"output"];
                     if (pr[@"dualTrack"]) outDict[@"dualTrack"]=pr[@"dualTrack"];
+                    if (pr[@"meanLuma"]) outDict[@"meanLuma"]=pr[@"meanLuma"];
+                    if (pr[@"highlightClipPct"]) outDict[@"highlightClipPct"]=pr[@"highlightClipPct"];
+                    if (pr[@"shadowClipPct"]) outDict[@"shadowClipPct"]=pr[@"shadowClipPct"];
+                }
+            } else if ([agOut[@"afterDiagnostics"] isKindOfClass:[NSDictionary class]]) {
+                NSDictionary* ad = agOut[@"afterDiagnostics"];
+                NSDictionary* tones = [ad[@"tones"] isKindOfClass:[NSDictionary class]] ? ad[@"tones"] : nil;
+                NSDictionary* clip = [ad[@"gamut"][@"channelClipPct"] isKindOfClass:[NSDictionary class]] ? ad[@"gamut"][@"channelClipPct"] : nil;
+                if (tones[@"p50"]) outDict[@"meanLuma"] = tones[@"p50"];
+                if (clip) {
+                    double hi = std::max({[clip[@"rHigh"] doubleValue], [clip[@"gHigh"] doubleValue], [clip[@"bHigh"] doubleValue]});
+                    double lo = ([clip[@"rLow"] doubleValue] + [clip[@"gLow"] doubleValue] + [clip[@"bLow"] doubleValue]) / 3.0;
+                    outDict[@"highlightClipPct"] = @(std::round(hi * 1000.0) / 1000.0);
+                    outDict[@"shadowClipPct"] = @(std::round(lo * 1000.0) / 1000.0);
                 }
             }
             return outDict;
@@ -1329,9 +1408,27 @@ static NSDictionary* agentProfileForId(NSDictionary* profiles, NSString* rid) {
         NSURL* saved=nil;
         if (![self exportPhoto:path photoId:snapshot[@"photoId"] ?: path params:params formatTag:format targetURL:target savedURL:&saved destination:&dest])
             return failure(@"export_failed",dest.message());
-        return @{@"ok":@YES,@"output":saved.lastPathComponent,@"format":format,
-            @"width":@(dest.width),@"height":@(dest.height),@"bitsPerChannel":@(dest.bitsPerChannel),
-            @"colorSpace":params[@"exportOptions"][@"colorSpace"] ?: @"sRGB"};
-    });
+        BOOL usedDefaultEdit = (!live && (![args[@"edit"] isKindOfClass:NSDictionary.class] || [args[@"edit"] count] == 0));
+        NSString* appliedRecipe = live
+            ? ([params[@"filmDisabled"] boolValue] ? @"none" : (params[@"recipeId"] ?: @"none"))
+            : (edit[@"recipeId"] ?: @"none");
+        NSMutableDictionary* exportRes = [@{
+            @"ok":@YES,@"output":saved.lastPathComponent,@"outputPath":saved.path ?: @"",
+            @"format":format,@"width":@(dest.width),@"height":@(dest.height),
+            @"bitsPerChannel":@(dest.bitsPerChannel),
+            @"colorSpace":params[@"exportOptions"][@"colorSpace"] ?: @"sRGB",
+            @"appliedRecipe":appliedRecipe,
+            @"usedDefaultEdit":@(usedDefaultEdit)
+        } mutableCopy];
+        if (usedDefaultEdit) {
+            exportRes[@"warning"] = @"No 'edit' object was passed to stateless koma_export, so this file was exported as an UNGRADED original (no film stock or color grading applied). To export a graded look from koma_auto_grade or koma_preview, call koma_export again and pass that complete 'edit' object.";
+        }
+        return exportRes;
+    };
+    if (mcpHttp) {
+        std::string tok = httpToken.length ? std::string(httpToken.UTF8String) : KomaAgentHttp::randomHexToken(24);
+        return KomaAgentHttp::serveStreamableHttp(portExplicit ? httpPort : 47219, tok, toolset, images, editor, tools, dispatchBlock);
+    }
+    return serve(mcp, tools, dispatchBlock, editor, images);
 }
 @end

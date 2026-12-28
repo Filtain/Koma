@@ -77,6 +77,7 @@ jobs:
           codesign --verify --strict --deep "$APP"
           .ci-venv/bin/python -B tests/macos/p7.py "$APP"
           .ci-venv/bin/python -B tests/macos/agent.py "$APP"
+          .ci-venv/bin/python -B tests/macos/agent_multiclient.py "$APP"
 
       - name: Verify MCP, Dual-Track diagnostics, EXIF/HEIC, External Catalog & v1.3.x suites
         run: |

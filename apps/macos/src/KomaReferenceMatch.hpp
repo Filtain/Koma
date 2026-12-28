@@ -992,6 +992,8 @@ static NSArray<NSDictionary*>* build_anomalies(const ImageStats& st) {
     }
     if (st.chClipLow[0] > 2.5f && st.chClipLow[1] > 2.5f && st.chClipLow[2] > 2.5f)
         add(@"shadow_crush", @"warn", @"Deep shadows crushed near 0%; lift shadows/blacks or curve toe.");
+    else if (st.chClipLow[2] > 2.5f && st.chClipLow[2] > st.chClipLow[1] * 2.0f)
+        add(@"blue_low_clip", @"warn", @"Blue channel shadows clipping near 0% (often caused by over-saturated green/yellow foliage); reduce saturation/vibrance or lift shadows.");
     if (st.p50 < 0.22f && st.p90 < 0.58f)
         add(@"underexposed", @"warn", @"Midtones and highlights are dim; consider lifting userExposureEv.");
     else if (st.p50 > 0.74f && st.p10 > 0.36f)
@@ -999,10 +1001,18 @@ static NSArray<NSDictionary*>* build_anomalies(const ImageStats& st) {
     if (st.contrast < 0.32f)
         add(@"low_contrast_flat", @"info", @"Low tonal spread (P90-P10 < 0.32); gentle S-curve or contrast lift may add separation.");
     if (!st.isBW) {
-        if (st.midB > 0.032f) add(@"warm_midtone_cast", @"info", @"Noticeably warm/yellow midtone cast (OkLab b* > +0.032).");
-        else if (st.midB < -0.025f) add(@"cool_midtone_cast", @"info", @"Noticeably cool/blue midtone cast (OkLab b* < -0.025).");
-        if (st.midA > 0.022f) add(@"magenta_cast", @"info", @"Magenta tint bias in midtones (OkLab a* > +0.022).");
-        else if (st.midA < -0.022f) add(@"green_cast", @"info", @"Green tint bias in midtones (OkLab a* < -0.022).");
+        // Avoid flagging natural heavy foliage (green/yellow hue sectors > 18%) as an ambient WB cast
+        // when highlights are near-neutral.
+        const bool foliageDominant = (st.secWeight[3] + st.secWeight[2] > 0.18f) &&
+                                     (std::fabs(st.hiA) < 0.012f && std::fabs(st.hiB) < 0.018f);
+        if (st.midB > 0.032f && !foliageDominant)
+            add(@"warm_midtone_cast", @"info", @"Noticeably warm/yellow midtone cast (OkLab b* > +0.032).");
+        else if (st.midB < -0.025f)
+            add(@"cool_midtone_cast", @"info", @"Noticeably cool/blue midtone cast (OkLab b* < -0.025).");
+        if (st.midA > 0.022f)
+            add(@"magenta_cast", @"info", @"Magenta tint bias in midtones (OkLab a* > +0.022).");
+        else if (st.midA < -0.022f && !foliageDominant)
+            add(@"green_cast", @"info", @"Green tint bias in midtones (OkLab a* < -0.022).");
         if (st.shB < -0.024f) add(@"cool_shadow_cast", @"info", @"Cool blue/cyan shadow cast.");
         if (st.satOverPct > 6.0f) add(@"oversaturated_gamut", @"warn", @"High percentage of extreme-chroma pixels (>6%); verify gamut clipping.");
         if (st.outOfSrgbPct > 2.5f) add(@"wide_gamut_rich", @"info", @"Rich Display P3 / Rec.2020 colors outside sRGB; consider Display P3 export.");

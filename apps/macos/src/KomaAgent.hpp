@@ -25,7 +25,66 @@ static NSDictionary* choices(NSArray* values, NSString* description) {
 
 namespace KomaAgent {
 constexpr int maxColorSamples=8;
-static NSArray* makeTools(bool images, bool editor=false) {
+static NSArray* annotateAndFilterTools(NSArray* rawTools, NSString* toolset, bool editor) {
+    static NSSet* readOnlyTools = [NSSet setWithArray:@[
+        @"koma_describe", @"koma_list_photos", @"koma_analyze", @"koma_preview",
+        @"koma_cull", @"koma_cluster", @"koma_editor_state", @"koma_editor_photos",
+        @"koma_editor_exif", @"koma_editor_preview"
+    ]];
+    static NSSet* idempotentTools = [NSSet setWithArray:@[
+        @"koma_describe", @"koma_list_photos", @"koma_analyze", @"koma_preview",
+        @"koma_cull", @"koma_cluster", @"koma_editor_state", @"koma_editor_photos",
+        @"koma_editor_exif", @"koma_editor_preview", @"koma_editor_select",
+        @"koma_editor_view", @"koma_editor_apply"
+    ]];
+    static NSSet* essentialHeadless = [NSSet setWithArray:@[
+        @"koma_describe", @"koma_list_photos", @"koma_analyze",
+        @"koma_auto_grade", @"koma_preview", @"koma_export"
+    ]];
+    static NSSet* essentialEditor = [NSSet setWithArray:@[
+        @"koma_describe", @"koma_analyze",
+        @"koma_editor_state", @"koma_editor_photos", @"koma_editor_select",
+        @"koma_editor_preview", @"koma_editor_auto_grade", @"koma_editor_apply",
+        @"koma_editor_mask", @"koma_editor_export"
+    ]];
+    static NSSet* catalogHeadless = [NSSet setWithArray:@[
+        @"koma_describe", @"koma_list_photos", @"koma_cull",
+        @"koma_cluster", @"koma_export_lut"
+    ]];
+    static NSSet* catalogEditor = [NSSet setWithArray:@[
+        @"koma_describe", @"koma_editor_state", @"koma_editor_photos",
+        @"koma_editor_exif", @"koma_editor_cull", @"koma_editor_cluster",
+        @"koma_editor_meta", @"koma_editor_variant", @"koma_editor_presets",
+        @"koma_editor_sync", @"koma_editor_batch_export", @"koma_editor_export_lut"
+    ]];
+
+    NSSet* allow = nil;
+    if ([toolset isEqualToString:@"essential"] || [toolset isEqualToString:@"core"]) {
+        allow = editor ? essentialEditor : essentialHeadless;
+    } else if ([toolset isEqualToString:@"catalog"]) {
+        allow = editor ? catalogEditor : catalogHeadless;
+    }
+
+    NSMutableArray* out = [NSMutableArray arrayWithCapacity:rawTools.count];
+    for (NSDictionary* t in rawTools) {
+        NSString* name = t[@"name"];
+        if (allow && ![allow containsObject:name]) continue;
+        NSMutableDictionary* mt = [t mutableCopy];
+        BOOL ro = [readOnlyTools containsObject:name];
+        BOOL idem = [idempotentTools containsObject:name];
+        mt[@"annotations"] = @{
+            @"title": name,
+            @"readOnlyHint": @(ro),
+            @"destructiveHint": @NO,
+            @"idempotentHint": @(idem),
+            @"openWorldHint": @NO
+        };
+        [out addObject:mt];
+    }
+    return out;
+}
+
+static NSArray* makeTools(bool images, bool editor=false, NSString* toolset=@"all") {
     NSDictionary* unit=range(-1,1);
     NSMutableDictionary* grading=[@{@"exposureEv":range(-1.5,1.5), @"vignetteFeather":range(.15,1)} mutableCopy];
     for (NSString* key in @[@"contrast",@"highlights",@"shadows",@"whites",@"blacks",@"temp",@"tint",
@@ -130,7 +189,7 @@ static NSArray* makeTools(bool images, bool editor=false) {
         @{@"name":@"koma_preview", @"description":[preview stringByAppendingString:
           @" Start from the original each call. Omit edit to inspect a reference in the input folder. Optional output saves a JPEG."],
           @"inputSchema":object(previewFields,@[@"input"])},
-        @{@"name":@"koma_export", @"description":@"Export from the original with the complete edit. JPEG/PNG, 10-bit HEIC, or 16-bit TIFF. Preserves EXIF by default (GPS stripped). Omit sizing for full resolution. Choose at most one of longEdge, shortEdge, percent or width/height (fit). Returns final dimensions, bit depth and color space.",
+        @{@"name":@"koma_export", @"description":@"Stateless export from the original with the complete edit. IMPORTANT: ALWAYS pass the complete 'edit' object (e.g. from koma_auto_grade or koma_preview) — omitting 'edit' exports an UNGRADED original! JPEG/PNG, 10-bit HEIC, or 16-bit TIFF. Preserves EXIF by default (GPS stripped). Omit sizing for full resolution. Choose at most one of longEdge, shortEdge, percent or width/height (fit). Returns outputPath, appliedRecipe, usedDefaultEdit, final dimensions, bit depth and color space.",
           @"inputSchema":object(exportFields,@[@"input",@"output"])},
         @{@"name":@"koma_cull", @"description":@"Batch technical culling & ranking over up to 50 input photos: evaluates sharpness/focus, exposure balance, highlight/shadow/channel clipping, dynamic range and portrait skin, returning sorted overallScore (0-100), recommendedRating (1-5) and anomaly flags.",
           @"inputSchema":object(@{
@@ -159,7 +218,7 @@ static NSArray* makeTools(bool images, bool editor=false) {
               @"title":@{@"type":@"string",@"maxLength":@64,@"description":@"Optional LUT title header."}
           },@[@"output"])}
     ];
-    if (!editor) return tools;
+    if (!editor) return annotateAndFilterTools(tools, toolset, false);
     NSMutableDictionary* patch=[edit[@"properties"] mutableCopy];
     patch[@"recipeId"]=@{@"type":@"string",@"description":@"Exact profile ID. Enables film. Omit to keep current film."};
     patch[@"filmDisabled"]=boolean;
@@ -188,7 +247,7 @@ static NSArray* makeTools(bool images, bool editor=false) {
     NSDictionary* index=@{@"type":@"integer",@"minimum":@0,@"maximum":@11};
     NSMutableDictionary* changes=[maskFields() mutableCopy];
     [changes removeObjectForKey:@"kind"];
-    return [tools arrayByAddingObjectsFromArray:@[
+    NSArray* allTools = [tools arrayByAddingObjectsFromArray:@[
         @{@"name":@"koma_editor_state",@"description":@"Read active photo, edit, masks, revision and undo/redo status.",
           @"inputSchema":object(@{})},
         @{@"name":@"koma_editor_photos",@"description":@"List up to 100 photos in the current editor filter.",
@@ -294,6 +353,7 @@ static NSArray* makeTools(bool images, bool editor=false) {
             @"title":@{@"type":@"string",@"maxLength":@64,@"description":@"Optional LUT title header."}
           },@[@"revision",@"output"])}
     ]];
+    return annotateAndFilterTools(allTools, toolset, true);
 }
 
 static NSString* validate(id value, NSDictionary* schema, NSString* path) {

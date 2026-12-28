@@ -83,7 +83,7 @@ flowchart LR
 
 ### 原生面向 AI Agent 的专业调色接口 —— 工具驱动，零像素破坏、零幻觉
 
-Koma 原生面向主流 AI Agent（**Claude、Codex、Cursor、Antigravity** 等）开放标准化工具接口（**MCP — Model Context Protocol**、命令行 JSONL 与零依赖 Python SDK），**软件本身无需任何模型密钥**。
+Koma 原生面向主流 AI Agent（**Claude、Codex、Cursor、腾讯 WorkBuddy、DeepSeek Harness、豆包工作台、Antigravity** 等）开放标准化工具接口（**MCP — `stdio` 与本地 `Streamable HTTP`**、命令行 JSONL 与零依赖 Python SDK），**软件本身无需任何模型密钥**，并同时兼容多模态视觉模型（GPT / Gemini / Claude / DeepSeek 视觉 / 豆包）与纯文本推理模型（DeepSeek-V3 / R1 定量双路数据模式）。
 
 与让生成式模型直接重绘图像不同，在 Koma 中，AI 并不是凭空「改画」，而是**严格沿着专业调色软件的标准流程，通过调用真实暗房与调色工具来完成调整**——所有曝光、胶片化学、相纸曲线、HSL、色轮与蒙版都以非破坏数学管线实时运算在你的 RAW / 原片上。因此**绝不会发生像素破坏、图案错乱或 AI 幻觉**：照片的每一处光学细节都原样保留，且 AI 调出的每一步参数都透明可见、随时可手工微调或一键撤销。
 
@@ -125,9 +125,27 @@ bash apps/macos/scripts/build.sh build/release/Koma.app
 bash tests/macos/Check-Koma.command build/release/Koma.app
 ```
 
-#### 接入你的 AI Agent（一句话自动连接 / MCP / Python）
+#### 接入你的 AI Agent（全面适配 Claude / Codex / Cursor / 腾讯 WorkBuddy / DeepSeek Harness / 豆包工作台）
 
-**最省事的方式——直接把下面这段指令复制发给你的 AI Agent**（Claude Code、Codex、Cursor、Antigravity 等），让它自己帮你连上 Koma 并加载暗房技能，完全不用手动改配置文件：
+> **模型能力分级说明**：Koma 的 Agent 接入分为两种模式——**具备视觉能力的多模态模型**（开启 `--include-images`，如 GPT / Gemini / Claude / `deepseek-flash` / 豆包视觉）既能分析直方图与曲线数据，又能亲自「看图」核验成片、对比图与局部细节，**整体效果最好**；**无视觉能力的纯文本模型**（加 `--no-images`）只能依靠曲线与色偏等数值指标做定量判断，无法直接查看画面内容，**可能达不到很理想的主观调色效果**。
+
+**方式一（普通用户最推荐，零命令行）：在 Koma 图形界面一键自动安装**
+- 打开 `Koma.app`，点击菜单栏「**文件 → 连接 AI 助手（一键安装 / 复制配置）…**」，Koma 会自动检测本机已安装的 **腾讯 WorkBuddy / CodeBuddy**、**DeepSeek Harness（DSH NEXT 桌面 + CLI）**、**豆包工作台**、**Claude（Desktop + Code CLI）**、**Cursor**、**Codex（Desktop + CLI）**、**Gemini CLI**、**OpenCode**，点一次「**一键自动安装**」即可自动备份原配置（`*.bak-koma`）、无损合并 MCP 并写入 `Koma.app` 内置的暗房技能 `SKILL.md`（也可双击发行包里的 `Install-Koma-Agents.command` 完成向导式接入）。
+- 点击菜单栏「**文件 → 安装命令行工具（koma CLI）…**」即可将 `koma` 安装到 `~/.local/bin/koma`，直接在终端或脚本中操控暗房显影、参考图仿色、批量导出、3D LUT 烘焙及已打开的桌面窗口（`koma doctor` / `koma stocks` / `koma auto-grade` / `koma grade` / `koma batch` / `koma editor`）。
+- 豆包工作台点击后会自动启动仅限 `127.0.0.1` 的加密 Streamable HTTP MCP 服务（默认 `--toolset essential` 精简工具集防止工具数超限）并复制 URL + Bearer Token。
+- Koma 内置 MCP `prompts/list`（自动注册 `/koma:darkroom_grade` 等斜杠工作流）、只读工具 `annotations` 自动审批提示与 `null` 参数宽容解析，详见 [docs/Agent.md](docs/Agent.md)。
+
+**方式二（开发者 / 自动化脚本）：一行命令自动接入并安装暗房 Skill**（支持 `auto` / `all` / `claude` / `codex` / `cursor` / `workbuddy` / `deepseek` / `doubao`，无损合并现有配置；纯文本无视觉模型追加 `--no-images`）：
+
+```bash
+python3 scripts/install_agent_integration.py \
+  --app build/release/Koma.app \
+  --input ~/Pictures/Koma-Input \
+  --output ~/Pictures/Koma-Output \
+  --client auto
+```
+
+**方式三：直接复制给你的 AI Agent 自动配置**（Claude Code、Codex、Cursor、WorkBuddy、Antigravity 等）：
 
 ```text
 请帮我把本地的 Koma 接入为 MCP 服务，并加载它的暗房调色技能：
@@ -250,7 +268,7 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 
 ### Native AI-Steered Color Grading — Real Tools, Zero Pixel Destruction
 
-Koma is built from day one to expose a **standardized professional tool interface** (**MCP — Model Context Protocol**, CLI, and Python SDK) directly to mainstream AI Agents (**Claude, Codex, Cursor, Antigravity**, etc.) — with **zero API keys required inside Koma**.
+Koma is built from day one to expose a **standardized professional tool interface** (**MCP over `stdio` & local `Streamable HTTP`**, CLI, and Python SDK) directly to mainstream AI Agents (**Claude, Codex, Cursor, Tencent WorkBuddy, DeepSeek Harness, Doubao Workbench, Antigravity**, etc.) — with **zero API keys required inside Koma**, supporting both multimodal vision models and text-only reasoning models (via Track A quantitative telemetry).
 
 Unlike generative image-editing models that overwrite and distort your image, your AI Agent operates Koma strictly through **standard color-grading tools and a disciplined darkroom workflow** — adjusting optical exposure, film stocks, RA-4 paper, curves, OkLCH HSL, and non-destructive masks on your original RAW/photo. That means **no pixel destruction, no texture warping, and no AI hallucinations**: every detail of your photograph remains optically intact, and every adjustment stays inspectable, undoable, and tweakable by hand.
 
@@ -292,9 +310,21 @@ bash apps/macos/scripts/build.sh build/release/Koma.app
 bash tests/macos/Check-Koma.command build/release/Koma.app
 ```
 
-#### Connect Your AI Agent (One-Prompt Setup, MCP, or Python)
+#### Connect Your AI Agent (Claude, Codex, Cursor, WorkBuddy, DeepSeek Harness & Doubao Workbench)
 
-**Easiest way — paste this prompt directly to your AI Agent** (Claude Code, Codex, Cursor, Antigravity, etc.) and let it wire up Koma and load the darkroom skill for you automatically:
+> **Two Model Modes**: **Vision-capable multimodal models** (default `--include-images`, e.g. GPT / Gemini / Claude / `deepseek-flash` / Doubao Vision) inspect BOTH numerical telemetry and live rendered visuals for the **best grading quality**. **Text-only models without vision** (`--no-images`) can only analyze curves, histograms, and color metrics without seeing the image itself, so subjective visual results are more limited.
+
+**Fastest way — zero-dependency one-command installer** (non-destructively merges MCP config + installs the bilingual darkroom `SKILL.md` for `claude`, `codex`, `cursor`, `workbuddy`, `deepseek`, `doubao`, or `all`; add `--no-images` only for text-only models):
+
+```bash
+python3 scripts/install_agent_integration.py \
+  --app build/release/Koma.app \
+  --input ~/Pictures/Koma-Input \
+  --output ~/Pictures/Koma-Output \
+  --client all
+```
+
+Or use **File → Copy Agent MCP Config…** inside Koma to pick your client (**Claude / Cursor JSON**, **Codex TOML**, **Tencent WorkBuddy**, **DeepSeek Harness `cordis.patch.yml`**, or **Doubao Workbench local Streamable HTTP** on `127.0.0.1` with `--toolset essential`), or paste this prompt directly to your AI Agent:
 
 ```text
 Please connect Koma as an MCP server for me and load its darkroom grading skill:

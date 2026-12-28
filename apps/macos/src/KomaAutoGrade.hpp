@@ -84,12 +84,16 @@ static float intent_loss(const KomaReferenceMatch::ImageStats& st, const IntentT
     loss += 1.6f * std::fabs(st.p02 - tgt.p02);
     loss += 1.6f * std::fabs(st.p98 - tgt.p98);
 
-    // 2. Clipping guardrails (highlight / shadow / per-channel red clip)
+    // 2. Clipping guardrails (highlight / shadow / per-channel red & blue-low clip)
     float maxHiClip = std::max({st.chClipHigh[0], st.chClipHigh[1], st.chClipHigh[2]});
     float avgLoClip = (st.chClipLow[0] + st.chClipLow[1] + st.chClipLow[2]) / 3.f;
+    float maxLoClip = std::max({st.chClipLow[0], st.chClipLow[1], st.chClipLow[2]});
     if (maxHiClip > 2.5f) loss += 0.035f * (maxHiClip - 2.5f);
     if (st.chClipHigh[0] > 3.0f) loss += 0.025f * (st.chClipHigh[0] - 3.0f);
     if (avgLoClip > 4.0f) loss += 0.020f * (avgLoClip - 4.0f);
+    if (maxLoClip > 2.0f) loss += 0.035f * (maxLoClip - 2.0f);
+    // Protect bright daylight / overcast skies from being crushed into muddy gray
+    if (tgt.p98 >= 0.90f && st.p98 < 0.86f) loss += 2.6f * (0.86f - st.p98);
 
     // 3. Skin tone protection guardrail
     if (st.skinFrac > 0.04f) {
@@ -146,8 +150,14 @@ struct GradeState {
         blacks = std::clamp(blacks, -0.45f, 0.50f);
         temp = std::clamp(temp, -0.55f, 0.55f);
         tint = std::clamp(tint, -0.35f, 0.35f);
-        vibrance = std::clamp(vibrance, -0.45f, 0.45f);
-        saturation = isBW ? 0.f : std::clamp(saturation, -0.45f, 0.40f);
+        vibrance = std::clamp(vibrance, -0.35f, 0.30f);
+        saturation = isBW ? 0.f : std::clamp(saturation, -0.35f, 0.25f);
+        // Prevent stacking excessive positive vibrance + saturation (protects foliage & blue shadows)
+        if (!isBW && (vibrance + saturation) > 0.40f) {
+            float scale = 0.40f / (vibrance + saturation);
+            vibrance *= scale;
+            saturation *= scale;
+        }
         halationAmount = std::clamp(halationAmount, 0.f, 2.f);
     }
 
@@ -194,7 +204,20 @@ static NSDictionary* run_closed_loop_auto_grade(
     const TrialFn& renderTrial
 ) {
     if (!baselineStats.valid || !renderTrial) return nil;
-    const IntentTarget& tgt = resolve_intent(intentName);
+    const IntentTarget& baseTgt = resolve_intent(intentName);
+    IntentTarget tgt = baseTgt;
+    // Scene-aware high-key overcast protection: avoid forcing bright overcast skies down to dark mid-gray
+    const bool highKeyDaylight = !tgt.isBW &&
+                                 std::strcmp(tgt.intentId, "cinematic_night") != 0 &&
+                                 baselineStats.brightFrac > 0.20f &&
+                                 baselineStats.p50 > 0.56f;
+    if (highKeyDaylight) {
+        tgt.p50 = std::max(tgt.p50, std::min(baselineStats.p50 - 0.03f, 0.60f));
+        tgt.p98 = std::max(tgt.p98, 0.92f);
+    }
+    const bool foliageHeavy = !tgt.isBW &&
+                              (baselineStats.secWeight[3] + baselineStats.secWeight[2] > 0.18f) &&
+                              (std::fabs(baselineStats.hiA) < 0.012f && std::fabs(baselineStats.hiB) < 0.018f);
     NSString* recipeId = pick_recipe_for_intent(tgt, baselineStats, explicitRecipeId);
 
     bool stockIsBW = tgt.isBW;
@@ -221,12 +244,13 @@ static NSDictionary* run_closed_loop_auto_grade(
     cur.highlights = std::clamp((tgt.p98 - baselineStats.p98) * 1.40f, -0.55f, 0.30f);
     cur.shadows = std::clamp((tgt.p02 - baselineStats.p02) * 2.20f, -0.30f, 0.55f);
     if (!stockIsBW) {
-        cur.temp = std::clamp((tgt.midB - baselineStats.midB) * 2.60f, -0.38f, 0.38f);
-        cur.tint = std::clamp((tgt.midA - baselineStats.midA) * 2.20f, -0.24f, 0.24f);
+        const float wbScale = foliageHeavy ? 0.35f : 1.0f;
+        cur.temp = std::clamp((tgt.midB - baselineStats.midB) * 2.60f * wbScale, -0.38f, 0.38f);
+        cur.tint = std::clamp((tgt.midA - baselineStats.midA) * 2.20f * wbScale, -0.24f, 0.24f);
         if (baselineStats.meanChroma > 0.015f) {
             float cr = tgt.chroma / baselineStats.meanChroma - 1.f;
-            cur.vibrance = std::clamp(cr * 0.32f, -0.28f, 0.30f);
-            cur.saturation = std::clamp(cr * 0.22f, -0.25f, 0.22f);
+            cur.vibrance = std::clamp(cr * 0.24f, -0.24f, 0.22f);
+            cur.saturation = std::clamp(cr * 0.16f, -0.22f, 0.16f);
         }
         // Subtle split-tone for cinematic_night / airy_jp
         if (std::strcmp(tgt.intentId, "cinematic_night") == 0) {
@@ -274,13 +298,16 @@ static NSDictionary* run_closed_loop_auto_grade(
         cur.expEv += std::clamp(dLuma * 2.15f * damp, -0.45f, 0.45f);
         cur.contrast += std::clamp((tgt.contrast - st.contrast) * 0.90f * damp, -0.25f, 0.25f);
 
-        // Highlight & per-channel red clip recovery
+        // Highlight & per-channel red clip recovery (or white-point lift on dim overcast skies)
         float maxHi = std::max({st.chClipHigh[0], st.chClipHigh[1], st.chClipHigh[2]});
         if (maxHi > 2.0f || st.p98 > 0.975f) {
             cur.highlights -= std::clamp((0.18f + 0.025f * maxHi) * damp, 0.06f, 0.32f);
             cur.whites -= std::clamp(0.10f * damp, 0.03f, 0.16f);
         } else {
             cur.highlights += std::clamp((tgt.p98 - st.p98) * 1.10f * damp, -0.22f, 0.20f);
+            if (st.p98 < tgt.p98 - 0.04f) {
+                cur.whites += std::clamp((tgt.p98 - st.p98) * 1.50f * damp, 0.0f, 0.24f);
+            }
         }
 
         // Shadow crush lift or matte floor anchor
@@ -299,15 +326,17 @@ static NSDictionary* run_closed_loop_auto_grade(
 
         // White balance & chroma residual convergence
         if (!stockIsBW) {
-            cur.temp += std::clamp((tgt.midB - st.midB) * 3.10f * damp, -0.26f, 0.26f);
-            cur.tint += std::clamp((tgt.midA - st.midA) * 2.60f * damp, -0.18f, 0.18f);
+            const float wbScale = foliageHeavy ? 0.35f : 1.0f;
+            cur.temp += std::clamp((tgt.midB - st.midB) * 3.10f * damp * wbScale, -0.26f, 0.26f);
+            cur.tint += std::clamp((tgt.midA - st.midA) * 2.60f * damp * wbScale, -0.18f, 0.18f);
             if (st.meanChroma > 0.012f) {
                 float cr = tgt.chroma / st.meanChroma - 1.f;
-                cur.vibrance += std::clamp(cr * 0.30f * damp, -0.18f, 0.18f);
-                cur.saturation += std::clamp(cr * 0.20f * damp, -0.16f, 0.15f);
+                cur.vibrance += std::clamp(cr * 0.22f * damp, -0.16f, 0.14f);
+                cur.saturation += std::clamp(cr * 0.14f * damp, -0.14f, 0.12f);
             }
-            if (st.chClipHigh[0] > 3.5f || st.satOverPct > 14.f) {
-                cur.saturation -= 0.10f * damp;
+            if (st.chClipHigh[0] > 3.5f || st.chClipLow[2] > 2.0f || st.satOverPct > 14.f) {
+                cur.saturation -= 0.12f * damp;
+                cur.vibrance -= 0.08f * damp;
             }
         }
         cur.clamp();

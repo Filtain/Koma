@@ -29,12 +29,15 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/$title.app"
 c="$bundle/Contents"
 r="$c/Resources"
-mkdir -p "$c"/{MacOS,Helpers,Frameworks} "$r"/{web,Licenses,shaders,recipes/v1/spectral_luts}
+mkdir -p "$c"/{MacOS,Helpers,Frameworks} "$r"/{web,Licenses,shaders,agent,cli,recipes/v1/spectral_luts}
 (cd vendor/skyseg && shasum -a 256 -c SHA256SUMS)
 clang++ -fobjc-arc apps/macos/scripts/compile_sky.mm -framework Foundation -framework CoreML -o "$stage/compile_sky"
 "$stage/compile_sky" vendor/skyseg/SkySegmentation.mlpackage "$r/SkySegmentation.mlmodelc"
 cp vendor/skyseg/LICENSE "$r/Licenses/SkySeg-LICENSE"
 cp vendor/skyseg/SOURCE.md "$r/Licenses/SkySeg-SOURCE.md"
+cp sdk/skills/koma-darkroom/SKILL.md scripts/install_agent_integration.py "$r/agent/"
+cp scripts/koma_cli.py "$r/cli/koma"
+chmod 755 "$r/agent/install_agent_integration.py" "$r/cli/koma"
 cp apps/macos/Info.plist "$c/"
 cp apps/macos/build/Koma "$c/MacOS/"
 cp build/koma-raw "$c/Helpers/"

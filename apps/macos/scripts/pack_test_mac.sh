@@ -42,7 +42,9 @@ kit="$d/$name"
 mkdir "$kit"
 # AppleDouble sidecars on exFAT must not become unsigned resources on APFS.
 rsync -a --exclude='._*' --exclude='.DS_Store' "$src/" "$kit/$title.app/"
-cp -X tests/macos/Check-Koma.command "$guide" sdk/python/koma_agent.py sdk/skills/koma-darkroom/SKILL.md LICENSE NOTICE.md SPEKTRAFILM_LICENSE.txt "$kit/"
+cp -X tests/macos/Check-Koma.command "$guide" sdk/python/koma_agent.py sdk/skills/koma-darkroom/SKILL.md scripts/install_agent_integration.py scripts/Install-Koma-Agents.command LICENSE NOTICE.md SPEKTRAFILM_LICENSE.txt "$kit/"
+cp -X scripts/koma_cli.py "$kit/koma"
+chmod 755 "$kit/Install-Koma-Agents.command" "$kit/install_agent_integration.py" "$kit/koma"
 # Keep examples runnable directly inside the unpacked kit.
 sed -e '/^## 构建与验证/,$d' \
     -e "s|../build/release/$title.app|$title.app|g" \

@@ -71,7 +71,11 @@
     [fileMenu addItemWithTitle:(en ? @"Export 3D LUT (.cube)…" : @"导出 3D LUT (.cube)…") action:@selector(menuExportLut:) keyEquivalent:@""].target = self;
     [fileMenu addItemWithTitle:(en ? @"Write XMP Sidecar Metadata" : @"写入 XMP Sidecar 元数据") action:@selector(menuWriteXmpSidecar:) keyEquivalent:@""].target = self;
     [fileMenu addItem:[NSMenuItem separatorItem]];
-    [fileMenu addItemWithTitle:(en ? @"Copy Agent MCP Config…" : @"复制 Agent 连接配置…") action:@selector(menuAgentConfig:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Connect AI Agent (1-Click Install / Config)…" : @"连接 AI 助手（一键安装 / 复制配置）…") action:@selector(menuAgentConfig:) keyEquivalent:@""].target=self;
+    [fileMenu addItemWithTitle:(en ? @"Install Command-Line Tool (koma CLI)…" : @"安装命令行工具（koma CLI）…") action:@selector(menuInstallCli:) keyEquivalent:@""].target=self;
+    self.httpMcpMenu=[fileMenu addItemWithTitle:(en ? @"Start Local HTTP MCP Server (Doubao / WorkBuddy / DeepSeek)…" : @"启动本地 HTTP MCP 服务（豆包 / WorkBuddy / DeepSeek）…") action:@selector(menuToggleHttpMcp:) keyEquivalent:@""];
+    self.httpMcpMenu.target=self;
+    self.httpMcpMenu.state=(self.httpMcpTask && self.httpMcpTask.running) ? NSControlStateValueOn : NSControlStateValueOff;
     self.editorMenu=[fileMenu addItemWithTitle:(en ? @"Allow Agent to Control Editor Window" : @"允许 Agent 控制编辑窗口") action:@selector(menuEditorControl:) keyEquivalent:@""];
     self.editorMenu.target=self;
     fileItem.submenu = fileMenu;
@@ -120,60 +124,6 @@
     winItem.submenu = winMenu;
 
     [NSApp setMainMenu:mainMenu];
-}
-
-static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL editor) {
-    NSMutableArray* args=[@[@"--mcp",source.path,output.path] mutableCopy];
-    if (images) [args addObject:@"--include-images"];
-    if (editor) [args addObject:@"--editor"];
-    NSDictionary* command=@{@"command":NSBundle.mainBundle.executablePath, @"args":args};
-    return [NSJSONSerialization dataWithJSONObject:@{@"mcpServers":@{@"koma":command}}
-        options:NSJSONWritingPrettyPrinted|NSJSONWritingWithoutEscapingSlashes error:nil];
-}
-
-- (void)menuAgentConfig:(id)sender {
-    const BOOL en = [[self activeLanguage] isEqualToString:@"en"];
-    auto choose=[en](NSString* message, BOOL create) -> NSURL* {
-        NSOpenPanel* panel=NSOpenPanel.openPanel;
-        panel.canChooseFiles=NO;
-        panel.canChooseDirectories=YES;
-        panel.canCreateDirectories=create;
-        panel.message=message;
-        panel.prompt=en ? @"Choose" : @"选择";
-        return [panel runModal]==NSModalResponseOK ? panel.URL : nil;
-    };
-    NSURL* source=choose(en ? @"Choose the input folder that the Agent may read. A dedicated working folder is recommended."
-                            : @"选择允许 Agent 列出和处理照片的文件夹。建议使用单独的工作目录。",NO);
-    if (!source) return;
-    NSURL* output=choose(en ? @"Choose the output folder for previews and exports. Existing files are never overwritten."
-                            : @"选择保存预览和成片的文件夹。重名时会保留已有文件。",YES);
-    if (!output) return;
-    NSAlert* alert=[NSAlert new];
-    alert.messageText=en ? @"Copy Koma MCP Configuration" : @"复制 Koma 的 MCP 配置";
-    alert.informativeText=en
-        ? [NSString stringWithFormat:@"Input Folder: %@\nOutput Folder: %@\n\nOnce configured, the Agent can inspect quantitative curves/gamut diagnostics and render previews. If inline visual proofs are enabled, your Agent may send preview JPEGs to its vision model for Dual-Track Inspection.\n\nEnabling Editor Window Control allows local tools under your macOS account to switch library photos, edit, cull, manage variants/albums, and export. Revoke anytime from the File menu.",source.path,output.path]
-        : [NSString stringWithFormat:@"读取照片　%@\n保存结果　%@\n\n配置生效后，Agent 可获取文件名和曲线/色域定量诊断。若允许返回实时视觉预览图，Agent 可启用「数据 + 实图」双路并行诊断（所用 Agent 可能将预览图发送给云端多模态模型）。\n\n开启窗口控制后，本机同账户程序还可切换图库列表中的照片、修改并保存编辑、选片打星、管理副本和批量导出。切换图库和重启后仍允许，可从文件菜单撤销。",source.path,output.path];
-    NSButton* images=[NSButton checkboxWithTitle:(en ? @"Enable Dual-Track visual proofs (inline JPEGs & color samples)" : @"允许向 Agent 返回实时视觉预览图和局部取色（双路诊断）") target:nil action:nil];
-    images.state=NSControlStateValueOn;
-    [images sizeToFit];
-    NSButton* live=[NSButton checkboxWithTitle:(en ? @"Allow Agent to control editor window (remember approval)" : @"允许 Agent 控制编辑窗口并记住授权") target:nil action:nil];
-    live.state=[self editorControlGranted] ? NSControlStateValueOn : NSControlStateValueOff;
-    NSStackView* options=[NSStackView stackViewWithViews:@[images,live]];
-    options.orientation=NSUserInterfaceLayoutOrientationVertical;
-    options.alignment=NSLayoutAttributeLeading;
-    [options setFrameSize:options.fittingSize];
-    alert.accessoryView=options;
-    [alert addButtonWithTitle:(en ? @"Copy Config" : @"复制配置")];
-    [alert addButtonWithTitle:(en ? @"Cancel" : @"取消")];
-    if ([alert runModal]!=NSAlertFirstButtonReturn) return;
-    BOOL editor=live.state==NSControlStateValueOn;
-    if (![self rememberEditorControl:editor]) return;
-    NSData* data=agentConfig(source,output,images.state==NSControlStateValueOn,editor);
-    NSPasteboard* board=NSPasteboard.generalPasteboard;
-    [board clearContents];
-    BOOL ok=[board setString:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] forType:NSPasteboardTypeString];
-    [self callJS:@"onToast" withDict:@{@"message":ok ? (en ? @"Copied. Merge into your Agent's MCP config." : @"已复制。请合并到 Agent 的 MCP 配置中。")
-                                                     : (en ? @"Failed to write to clipboard" : @"无法写入剪贴板")}];
 }
 
 - (void)libraryError:(NSString*)reason {
@@ -328,6 +278,7 @@ static NSData* agentConfig(NSURL* source, NSURL* output, BOOL images, BOOL edito
                 }
                 activeController=next;
                 NSApp.delegate=next;
+                [self stopLocalHttpMcpServer];
                 self->_sessionStopped.store(true);
                 ++self->_latestLoadTicket;
                 [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"chromafilm"];

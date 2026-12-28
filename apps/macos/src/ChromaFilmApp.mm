@@ -38,6 +38,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unistd.h>
 #include <vector>
 
 #import "KomaImageCodec.hpp"
@@ -246,6 +247,10 @@ struct RenderedFrameEntry {
 @property (nonatomic, strong) dispatch_source_t editorListener;
 @property (nonatomic, strong) NSUUID* editorSession;
 @property (nonatomic, strong) NSMenuItem* editorMenu;
+@property (nonatomic, strong) NSTask* httpMcpTask;
+@property (nonatomic, copy) NSString* httpMcpUrl;
+@property (nonatomic, copy) NSString* httpMcpToken;
+@property (nonatomic, strong) NSMenuItem* httpMcpMenu;
 @property (nonatomic, strong) NSWindow* window;
 @property (nonatomic, strong) CFDropWebView* webView;
 @property (nonatomic) CFSoftProofMode softProofMode;
@@ -296,7 +301,6 @@ struct RenderedFrameEntry {
 - (void)menuSetLanguageZh:(id)sender;
 - (void)menuSetLanguageEn:(id)sender;
 - (void)buildMainMenu;
-- (void)menuAgentConfig:(id)sender;
 - (void)libraryError:(NSString*)reason;
 - (NSString*)catalogPath:(NSString*)key;
 - (NSString*)catalogTitle:(NSString*)key;
@@ -670,6 +674,10 @@ static ChromaFilmAppDelegate* activeController;
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
     _sessionStopped.store(true);
+    if (self.httpMcpTask && self.httpMcpTask.running) {
+        [self.httpMcpTask terminate];
+    }
+    self.httpMcpTask = nil;
     [self setEditorControl:NO];
     _batchCancelRequested.store(true);
     dispatch_sync(_libQueue, ^{});
@@ -988,6 +996,7 @@ static ChromaFilmAppDelegate* activeController;
 @end
 
 #import "KomaRenderPipeline.inc"
+#import "KomaAgentIntegration.inc"
 #import "KomaCatalogSession.inc"
 #import "KomaWebBridge.inc"
 #import "KomaExportService.inc"
@@ -995,7 +1004,26 @@ static ChromaFilmAppDelegate* activeController;
 
 int main(int argc, const char* argv[]) {
     @autoreleasepool {
-        if (argc>1 && (!strcmp(argv[1],"--mcp") || !strcmp(argv[1],"--agent") || !strcmp(argv[1],"--mcp-config")))
+        if (argc>1 && (!strcmp(argv[1],"--cli") || !strcmp(argv[1],"-h") || !strcmp(argv[1],"--help") || !strcmp(argv[1],"--version"))) {
+            NSString* cliPath = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"cli/koma"];
+            if ([NSFileManager.defaultManager isReadableFileAtPath:cliPath]) {
+                const char* py = [NSFileManager.defaultManager isExecutableFileAtPath:@"/usr/bin/python3"]
+                    ? "/usr/bin/python3" : "/opt/homebrew/bin/python3";
+                std::vector<char*> cargs;
+                cargs.push_back(const_cast<char*>(py));
+                cargs.push_back(const_cast<char*>("-B"));
+                cargs.push_back(const_cast<char*>(cliPath.UTF8String));
+                cargs.push_back(const_cast<char*>("--app"));
+                cargs.push_back(const_cast<char*>(NSBundle.mainBundle.bundlePath.UTF8String));
+                int start = !strcmp(argv[1], "--cli") ? 2 : 1;
+                for (int i = start; i < argc; ++i) cargs.push_back(const_cast<char*>(argv[i]));
+                cargs.push_back(nullptr);
+                execv(py, cargs.data());
+            }
+            fprintf(stderr, "Koma CLI bundle missing at %s\n", cliPath.UTF8String);
+            return 1;
+        }
+        if (argc>1 && (!strcmp(argv[1],"--mcp") || !strcmp(argv[1],"--mcp-http") || !strcmp(argv[1],"--agent") || !strcmp(argv[1],"--mcp-config")))
             return [[ChromaFilmAppDelegate new] runAgent:NSProcessInfo.processInfo.arguments];
         NSApplication* app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];

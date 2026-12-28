@@ -4,12 +4,71 @@
 
 已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.1`、`build = 119`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
-## 连接自己的 Agent
+## 连接自己的 Agent（全面适配 Claude / Codex / Cursor / 腾讯 WorkBuddy / DeepSeek Harness / 豆包工作台）
 
-1. 在新包内打开照片，选择「文件 → 复制 Agent 连接配置…」。选择输入目录和输出目录。只用窗口工具时，输入目录可为空文件夹。
-2. 勾选「允许 Agent 控制编辑窗口并记住授权」并复制配置。已有带 `--editor` 的连接配置时，可直接选择「文件 → 允许 Agent 控制编辑窗口 → 允许并记住」。如果希望视觉模型直接看图和取色，另勾选「允许向 Agent 返回 JPEG 预览图和局部取色」。两个权限独立。
-3. 在客户端合并生成的 `mcpServers.koma` 条目，保留其他服务和逐次调用审批。如果客户端要求分栏填写，将 `command` 作为程序路径，`args` 数组逐项作为参数。重新连接后，可通过 `tools/list` 检查是否有 28 个工具（后台模式为 9 个）。MCP `initialize` 响应内建**主动式双路并行（定量数据 + 实时实图）暗房诊断指令**，也可直接加载 [sdk/skills/koma-darkroom/SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
-4. 首次安装默认关闭。确认一次后，切换图库时保持连接，退出后断开，下次启动自动恢复。再次点击「文件 → 允许 Agent 控制编辑窗口」即可立即断开并撤销以后的自动开启。菜单显示短横线表示已授权但未能监听，可点击撤销。移动应用、更换测试包或修改目录后需更新客户端配置。客户端必须指向当前打开的同一个应用包。
+> **接入前说明：模型分两种工作模式（视觉能力决定上限）**
+>
+> | 接入模式 | 适用模型 | Koma 传输开关 | 实际调色能力与效果 |
+> | :--- | :--- | :--- | :--- |
+> | **模式一：多模态视觉双路模式（强烈推荐）** | GPT / Gemini / Claude / DeepSeek 视觉（如 `deepseek-flash`）/ 豆包视觉等 | 开启 `--include-images`（图形界面勾选「开启实时视觉预览图与取色」） | **效果最理想**：大模型既读取 Koma 的 13 点影调曲线、RGB 直方图、广色域与 OkLab 色偏数据，又能**亲自「看见」渲染成片、前后对比图、1:1 局部细节与参考图对比**，可准确判断肤色、构图、主体光影与主观审美。 |
+> | **模式二：纯文本定量降级模式（效果受限）** | 无视觉能力的纯文本模型（如纯文本 DeepSeek-V3 / R1） | 省略 `--include-images`（安装脚本加 `--no-images`） | **仅能做数据分析，可能达不到理想效果**：模型看不到真实画面内容，只能根据曲线、直方图、色偏数值及 Koma 本地 GPU 的 `koma_auto_grade` / 35 卷闭环仿色结果做定量判断；适合基础批量校正，涉及主观审美与精细局部修图时建议换用视觉模型。 |
+
+### 方式 A：图形界面一键自动安装（普通用户最推荐，零命令行）
+1. 打开 `Koma.app`，点击顶部菜单栏「**文件 → 连接 AI 助手（一键安装 / 复制配置）…**」。
+2. 弹窗会自动检测本机已安装的 **WorkBuddy、DeepSeek Harness（DSH NEXT）、Claude、Cursor、Codex、豆包工作台**，并默认使用 `~/Pictures/Koma-Input` 与 `~/Pictures/Koma-Output`（也可勾选自定义目录）。
+3. 确认上方视觉模式开关（视觉模型保持勾选；纯文本模型取消勾选），点击「**一键自动安装**」即可——Koma 会自动备份原有配置（`*.bak-koma`）、无损合并 MCP 配置并安装内置暗房技能 `SKILL.md`；豆包工作台还会自动启动本地 `127.0.0.1` Streamable HTTP 服务并复制 URL 与 Bearer Token。
+   - **DeepSeek Harness（DSH NEXT）**：自动热加载，无需重启即可使用。
+   - **WorkBuddy / Claude / Cursor / Codex**：若客户端已打开，重启一次即生效。
+4. 发行包中还附带了可双击运行的 `Install-Koma-Agents.command` 引导脚本，适合在打开 Koma 前一键完成全部配置。
+
+### 方式 B：一行命令自动安装（开发者 / 自动化脚本）
+`Koma.app` 内部已自包含安装器与技能（`Koma.app/Contents/Resources/agent/`），也可直接运行仓库脚本，零第三方依赖、自动备份、无损合并：
+
+```bash
+python3 scripts/install_agent_integration.py \
+  --app build/release/Koma.app \
+  --input ~/Pictures/Koma-Input \
+  --output ~/Pictures/Koma-Output \
+  --client auto
+```
+支持 `--client auto|all|claude|codex|cursor|workbuddy|deepseek|dsh|doubao`（DeepSeek Harness 默认 `--dsh-profile auto` 同时无损更新 `desktop` 与 `web` 两个 profile；可加 `--dry-run` 预览或 `--uninstall` 卸载；若所接模型**不具备视觉能力**，请追加 `--no-images` 切到模式二纯数据降级模式）。
+
+### 方式 D：直接用 `koma` 命令行工具（CLI）操控 Koma（无需打开桌面窗口，或联动已打开窗口）
+Koma 内置零依赖命令行工具 `koma`（打包在 `Koma.app/Contents/Resources/cli/koma`，也可直接通过 `Koma.app/Contents/MacOS/Koma --cli ...` 调用）：
+
+1. **一键安装到 `PATH`**：在 Koma 菜单栏点「**文件 → 安装命令行工具（koma CLI）…**」，或终端运行：
+   ```bash
+   ./build/release/Koma.app/Contents/MacOS/Koma --cli install-cli
+   ```
+2. **常用暗房与自动化命令**（全部支持 `--json` 结构化输出，方便 Shell 脚本与 CLI Agent 调用）：
+   ```bash
+   koma doctor                                                       # 全链路体检（签名、Metal GPU 调色实效、全部客户端状态）
+   koma stocks --search portra                                       # 检索 35 卷物理胶片 ID
+   koma analyze photo.arw --reference ref.jpg -o compare.jpg         # 曝光/色偏诊断与 35 卷闭环参考图仿色
+   koma auto-grade photo.jpg --intent editorial_film -o graded.jpg   # GPU 3 轮闭环自动定调并直接导出满分辨率成片
+   koma grade photo.arw -o out.heic --recipe portra400_documentary \
+        --ev -0.3 --paper glossy --color-space displayP3 --hdr       # 指定胶片/相纸/调色参数导出 10-bit P3 HDR
+   koma batch ./raws -o ./graded --auto-grade editorial_film         # 整目录批量显影导出
+   koma cull ./shoot && koma cluster ./shoot                         # 批量技术挑片与 Apple Vision 连拍聚类
+   koma lut -o portra_look.cube --recipe portra400_documentary --size 65  # 烘焙 65^3 Adobe 3D LUT
+   koma editor state                                                 # 实时查看/操控已打开的 Koma 桌面窗口
+   koma agents install --client auto                                 # 一键配置全部 8 大桌面与 CLI AI 客户端
+   ```
+
+### 方式 C：仅复制配置 / 手动启停本地 HTTP MCP 服务
+在「连接 AI 助手…」弹窗中也可点击「**仅复制配置**」手动粘贴，或随时通过「**文件 → 启动本地 HTTP MCP 服务（豆包 / WorkBuddy / DeepSeek）…**」与命令行 `--mcp-http` 启停本地 HTTP 桥接：
+```bash
+KOMA="./build/release/Koma.app/Contents/MacOS/Koma"
+
+# 生成 Codex TOML / WorkBuddy JSON / DeepSeek Harness YAML / 豆包 HTTP 配置
+"$KOMA" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --include-images --editor --client codex
+"$KOMA" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --include-images --editor --client workbuddy
+"$KOMA" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --editor --client deepseek   # 纯文本 DeepSeek-V3/R1 省去 --include-images；视觉模型可加 --include-images
+"$KOMA" --mcp-config ~/Pictures/Koma-Input ~/Pictures/Koma-Output --include-images --editor --client doubao --port 47219
+
+# 手动启动本地回环 Streamable HTTP MCP（严格绑定 127.0.0.1 + 随机 Bearer Token + Origin 防护）
+"$KOMA" --mcp-http ~/Pictures/Koma-Input ~/Pictures/Koma-Output --include-images --editor --toolset essential --port 47219
+```
 
 > 帮我给 Koma 当前这张照片提亮主体 0.3 EV，压暗天空 0.4 EV，保留现有蒙版。打开分屏让我看效果，等我确认后再导出 16 位 TIFF。
 
@@ -199,6 +258,7 @@ bash apps/macos/scripts/build.sh "$app"
 bash tests/macos/Check-Koma.command "$app"
 python3 -B tests/macos/p7.py "$app"
 python3 -B tests/macos/agent.py "$app"
+python3 -B tests/macos/agent_multiclient.py "$app"
 uv run --no-project --with 'mcp>=1.12,<2' python -B tests/macos/agent_mcp.py "$app"
 uv run --no-project --with pillow python -B tests/macos/agent_systematic.py "$app"
 uv run --no-project --with 'mcp>=1.12,<2' --with pillow python -B tests/macos/agent_editor.py "$app"
