@@ -26,8 +26,10 @@
 - **中英双语 & Metal 极速冷启动**：增量式 `i18n.js` 观察器支持顶部 `EN / 中文` 与原生菜单即时切换双语界面；Metal 管线 `MTLBinaryArchive` 持久化缓存 + 多核并行编译 + 配方 LRU 缓存显著缩短冷启动与切卷延迟。
 - **主动式双路并行 AI Agent 全流程暗房（9/28 工具）**：支持 **数据路 + 实时视觉路** 双轨联合检验，集成**本地闭环自动基线调色（`koma_auto_grade` / `koma_editor_auto_grade`）**、**Apple Vision 连拍相似聚类挑片（`koma_cluster` / `koma_editor_cluster`）**与 **3D LUT 烘焙导出（`koma_export_lut` / `koma_editor_export_lut`）**，并涵盖智能选片、星标色标相册、EXIF/镜头库、虚拟副本与多副本批量交付导出，详见 [Agent.md](Agent.md) 与 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
 
-## 开源许可与致谢
+## 1.3.1 许可与致谢
 
-- Koma 源码采用 **Apache-2.0** 协议（见 `LICENSE`）。
+本指南对应 1.3.1。仓库根目录的《Koma 社区许可协议 1.0》从随附该协议的 1.3.2 起适用，不改变 1.3.1 的已有授权。
+
+- Koma 源码采用 **Apache-2.0** 协议（见 `LICENSE-APACHE-2.0.txt`）。
 - 衍生胶片配方与光谱 LUT 采用 **CC BY-SA 4.0**（源自 Andrea Volpato 的 `spektrafilm`，见 `SPEKTRAFILM_LICENSE.txt`）。
 - RAW 解码组件 `LibRaw` 采用 **LGPL-2.1**（隔离动态库与子进程）；天空分割模型 `SkySegmentation` 采用 **MIT**。完整声明见 `NOTICE.md`。

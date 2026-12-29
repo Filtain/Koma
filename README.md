@@ -1,12 +1,12 @@
 <h1 align="center">Koma</h1>
 
 <p align="center">
-  <strong>一款真正属于 AI 时代的开源物理胶片暗房与专业调色软件 · An open-source optical film darkroom &amp; color-grading studio built for the AI era.</strong>
+  <strong>免费使用、源码公开的物理胶片暗房与 AI 调色软件 · A free-to-use, source-available film darkroom with AI-assisted color grading.</strong>
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/Code-Apache--2.0-blue.svg" alt="Code: Apache-2.0" /></a>
-  <a href="SPEKTRAFILM_LICENSE.txt"><img src="https://img.shields.io/badge/Film%20Profiles-CC%20BY--SA%204.0-lightgrey.svg" alt="Film Data: CC BY-SA 4.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Koma%20Community%201.0-blue.svg" alt="Koma Community License 1.0" /></a>
+  <a href="SPEKTRAFILM_LICENSE.txt"><img src="https://img.shields.io/badge/spektrafilm%20derivatives-CC%20BY--SA%204.0-lightgrey.svg" alt="spektrafilm derivatives: CC BY-SA 4.0" /></a>
   <a href="#快速开始"><img src="https://img.shields.io/badge/macOS-Apple%20Metal-black.svg" alt="macOS: Apple Metal" /></a>
   <a href="docs/Agent.md"><img src="https://img.shields.io/badge/AI%20Agent-MCP%20%C2%B7%20CLI%20%C2%B7%20Python%20%C2%B7%20Skill-emerald.svg" alt="AI Ready: MCP · CLI · Python" /></a>
 </p>
@@ -23,8 +23,10 @@
 
 ## 简体中文
 
-> **一款真正属于 AI 时代的开源专业调色软件。不是套滤镜，也不是一张死板的 LUT。**
+> **Koma 是一款免费使用、源码公开的专业调色软件。**
 > **Koma** 运行在 macOS（Apple Metal）上：它通过**严格模拟物理光学胶片暗房**来重构照片色彩；把日常胶片后期所需的修图、蒙版、装裱与图库功能完整集成在一个原生应用里；并且**原生面向主流 AI Agent 开放标准化调色工具接口**——让 AI 沿着专业调色流程操作真实暗房工具，而不是涂抹重绘像素，从根源杜绝像素破坏与画面幻觉。
+
+**许可变更从 1.3.2 起适用。** 1.3.1 及此前按 Apache 2.0 发布的代码仍适用原许可。[查看使用范围](#使用许可与致谢)
 
 ### 为什么做 Koma？—— 物理光学暗房，也是属于 AI 的专业调色台
 
@@ -217,25 +219,34 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `tests/` | 跨平台 CMake CTest 核心测试（`tests/core/`）与 macOS 端到端测试套件（`tests/macos/`） |
 | `docs/` | 详细文档：[四平台架构](docs/Architecture-MultiPlatform.md) · [使用与升级指南](docs/Release.md) · [Agent / MCP 接入指南](docs/Agent.md) · [色彩架构](docs/ColorGamut-4Platform.md) |
 
-### 开源许可与致谢
+### 使用许可与致谢
 
-Koma 采用清晰的双层开源协议，**用户使用 Koma 导出的照片 100% 归用户所有**：
+自 1.3.2 起，随附 [Koma 社区许可协议 1.0](LICENSE) 的版本按下列方式授权。Koma 公开源码，方便学习和个人开发。
 
-| 层级 | 协议 | 说明 |
-| :--- | :--- | :--- |
-| **Koma 自研源码**（`core/`、`engine/`、`platform/`、`ui/`、`apps/`、`sdk/`、`scripts/`、`tests/`） | **Apache-2.0** | 详见 [`LICENSE`](LICENSE) |
-| **衍生胶片配方与光谱 LUT**（`assets/recipes/v1/`） | **CC BY-SA 4.0** | 部分源自 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm)，详见 [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt) 与 [`assets/recipes/v1/CHANGELOG.txt`](assets/recipes/v1/CHANGELOG.txt) |
-| **LibRaw**（RAW 解码助手） | **LGPL-2.1** | 独立动态库与子进程隔离，详见 [`vendor/SOURCE.md`](vendor/SOURCE.md) 与 [`vendor/LICENSE.LGPL`](vendor/LICENSE.LGPL) |
-| **SkySegmentation CoreML 模型** | **MIT** | U²-Net 天空分割权重，详见 [`vendor/skyseg/LICENSE`](vendor/skyseg/LICENSE) |
+| 你想做什么 | 许可范围 |
+| :--- | :--- |
+| 用官方版修图、接单、交付照片或出售印刷品 | 个人、工作室和企业均可免费使用。Koma 不要求作品署名或分成。 |
+| 修改代码、调整自研配方、编译自己的版本 | 允许个人非商业自用。用修改版接单需另获书面授权。 |
+| Fork 仓库、给官方提交补丁或 PR | 允许按[贡献指南](CONTRIBUTING.md)协作。分享软件时请发官方下载链接。 |
+| 公开发布修改版、转发安装包或换名上架 | 即使免费也须事先取得书面授权。 |
+| 销售软件、将引擎嵌入商业插件、提供收费 API，或靠广告、订阅、内购变现 | 须事先取得书面授权。将受保护的配方或 LUT 导出后出售也一样。 |
 
-更多详细说明与完整声明见 [贡献指南](CONTRIBUTING.md) 与 [版权与第三方许可声明](NOTICE.md)。
+如需商业集成或分发，请联系 [Koma 项目维护者](https://github.com/Filtain/Koma)，说明拟使用的组件、用途和分发方式。
+
+**历史授权与第三方数据**独立适用。已按 [Apache 2.0](LICENSE-APACHE-2.0.txt) 授权的代码仍可按原协议修改、商用和再分发。新协议仅覆盖权利人有权按其授权的部分。
+
+- **Koma Spectra 0.4（自 1.3.2 起）** 的 Gold 200、Portra 400、Ektar 100 和 PRO 400H（M1、M2）共五份配置中，独立创作的模型、调色和 LUT 内容适用社区许可。共用数据按各自来源授权。
+- 源自 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) 的配方与 LUT 及其衍生内容继续适用 [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt)，可依原协议商用。详见[配方变更记录](assets/recipes/v1/CHANGELOG.txt)。
+- [LibRaw](vendor/LICENSE.LGPL) 采用 LGPL-2.1，[天空分割模型](vendor/skyseg/LICENSE) 采用 MIT。完整清单见[版权与第三方许可声明](NOTICE.md)。
 
 ---
 
 ## English
 
-> **An open-source professional color-grading studio built for the AI era — not a filter, and not a baked LUT.**
+> **Koma is a free-to-use, source-available film darkroom for macOS.**
 > Koma reconstructs your digital photograph from the ground up inside a **physical optical film darkroom** on macOS (Apple Metal), integrates a complete modern grading workflow, and opens a **native professional tool interface for AI Agents** — so AI grades your photos through real darkroom controls with zero pixel damage and zero hallucinations.
+
+**The license change starts with 1.3.2.** Code released under Apache 2.0 in 1.3.1 and earlier retains those terms. [See licensing details](#licensing--attribution).
 
 ### Why Koma? — Real Optical Physics, and Real Tools for AI
 
@@ -429,13 +440,20 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 
 ### Licensing & Attribution
 
-Koma uses a clean dual-layer open-source license model. **Photographs exported with Koma belong 100% to you.**
+Starting with 1.3.2, releases carrying the [Koma Community License 1.0](LICENSE) follow these terms. The source is available for study and personal development.
 
-| Layer | License | Notes |
-| :--- | :--- | :--- |
-| **Koma Source Code** (`core/`, `engine/`, `platform/`, `ui/`, `apps/`, `sdk/`, `scripts/`, `tests/`) | **Apache-2.0** | See [`LICENSE`](LICENSE). |
-| **Derived Film Profiles & Spectral LUTs** (`assets/recipes/v1/`) | **CC BY-SA 4.0** | Portions derived from [spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato. See [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt) & [`assets/recipes/v1/CHANGELOG.txt`](assets/recipes/v1/CHANGELOG.txt). |
-| **LibRaw** (RAW decoding helper) | **LGPL-2.1** | Isolated dynamic library & subprocess. See [`vendor/SOURCE.md`](vendor/SOURCE.md) & [`vendor/LICENSE.LGPL`](vendor/LICENSE.LGPL). |
-| **SkySegmentation CoreML Model** | **MIT** | U²-Net sky segmentation weights. See [`vendor/skyseg/LICENSE`](vendor/skyseg/LICENSE). |
+| What you want to do | Permission |
+| :--- | :--- |
+| Use the official app for paid retouching, client delivery or print sales | Free for individuals, studios and businesses. Koma requires no credit or royalties on the images. |
+| Change the code, adjust Koma profiles or build a custom version | Personal, noncommercial use is permitted. Paid work with a modified version requires prior written permission. |
+| Fork the repository or submit patches and pull requests upstream | Follow the [contribution guide](CONTRIBUTING.md). Share official download links with others. |
+| Publish a modified release, mirror installers or rebrand the app | Prior written permission is required, even for free distribution. |
+| Sell the software, embed its engine in a commercial plugin, offer a paid API or monetize through ads, subscriptions or in-app purchases | Prior written permission is required. This also applies to selling exports of covered profiles or LUTs. |
 
-Full attribution details are collected in [`NOTICE.md`](NOTICE.md).
+For commercial integration or distribution, contact the [Koma maintainers](https://github.com/Filtain/Koma) with the components, intended use and distribution method.
+
+**Earlier grants and third-party terms remain in effect.** You can still modify, use commercially and redistribute code previously licensed under [Apache 2.0](LICENSE-APACHE-2.0.txt) under those terms. The community license applies only where rights holders can and do grant it.
+
+- **Koma Spectra 0.4 in 1.3.2** includes five profiles for Gold 200, Portra 400, Ektar 100 and PRO 400H (M1 and M2). The community license covers independently authored models, grading and LUT content. Shared data keeps its respective licenses.
+- Profiles and LUTs derived from Andrea Volpato's [spektrafilm](https://github.com/andreavolpato/spektrafilm) remain under [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt), which permits commercial use under its conditions. See the [recipe change log](assets/recipes/v1/CHANGELOG.txt).
+- [LibRaw](vendor/LICENSE.LGPL) uses LGPL-2.1 and [sky segmentation weights](vendor/skyseg/LICENSE) use MIT. See [NOTICE.md](NOTICE.md) for full attribution.

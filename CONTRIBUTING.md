@@ -48,6 +48,23 @@ cmake -S . -B build/cmake-core && cmake --build build/cmake-core --parallel && c
 
 ## Licensing of Contributions
 
-- **Source code contributions** are licensed under **Apache-2.0** (see [`LICENSE`](LICENSE)).
-- **Modifications or additions to derived film profiles / LUTs under `assets/recipes/v1/`** are licensed under **CC BY-SA 4.0** (see [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt)) and must be documented in [`assets/recipes/v1/CHANGELOG.txt`](assets/recipes/v1/CHANGELOG.txt).
-- **Never** modify [`SPEKTRAFILM_LICENSE.txt`](SPEKTRAFILM_LICENSE.txt) or strip third-party attribution notices from [`NOTICE.md`](NOTICE.md).
+You may fork Koma and share the branches, patches and pull requests needed
+for upstream review under the [Koma Community License 1.0](LICENSE). Keep
+standalone builds and unrelated changes private for personal, noncommercial
+use. Contact the [maintainers](https://github.com/Filtain/Koma) before
+distributing builds or undertaking commercial integration.
+
+- Submit only work you have the right to contribute. You keep your copyright.
+  By intentionally submitting original changes under the community license,
+  you allow the Koma project to review, modify, merge, build and distribute
+  them in the official source and releases under that license, including
+  the permission for users to do paid image work. This permission does not
+  transfer ownership or grant blanket permission to relicense your work.
+- Identify any separately licensed material and its provenance in your pull
+  request. Preserve prior grants, including [Apache 2.0](LICENSE-APACHE-2.0.txt)
+  for previously licensed code. Do not remove notices from [NOTICE.md](NOTICE.md)
+  or edit the upstream [spektrafilm license](SPEKTRAFILM_LICENSE.txt).
+- For profiles and LUTs, record sources, changes and applicable licenses in
+  the [recipe change log](assets/recipes/v1/CHANGELOG.txt). Keep spektrafilm
+  adaptations under CC BY-SA 4.0. Distinguish original model or grading work
+  from reused elements, even in a single file.

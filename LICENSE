@@ -1,201 +1,159 @@
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
+Koma 社区许可协议 1.0
+Koma Community License 1.0
 
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+Copyright 2026 Koma Contributors
 
-   1. Definitions.
+中文正文（English translation below）
 
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
+一、适用范围
 
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
+本协议适用于随附本协议的 Koma 1.3.2 及后续版本中，权利人有权并选择按本协议
+授权的原创代码、可执行程序、文档和自研数据（统称“许可内容”）。自研数据包括
+NOTICE.md 列明的独立创作的胶片配方、光谱模型和查找表（LUT）部分。各权利人
+保留各自的权利。你可以依据本协议行使下列全球性、非独占、免许可费的权利。
 
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
+二、免费使用官方版和创作影像
 
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
+任何个人或组织都可以免费下载、安装、备份和运行 Koma 项目发布的未修改官方版，
+也可以在组织内部为此复制和部署官方版。可以使用官方版从事商业摄影、收费修图、
+批量处理和印制，向客户交付作品，展示、许可或销售有权处置的影像和印刷品。
+使用内置调节工具、自设参数或导入自己的预设，均属于正常使用。
 
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
+Koma 不要求对这些作品署名、分成或采用本协议，也不改变作品的权属。此项许可
+不包括将软件功能本身提供给客户调用，也不将含有许可内容的配方、模型或 LUT
+视作成片。你独立创作且不含许可内容的素材和预设由你自行处置。
 
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
+三、个人修改和项目贡献
 
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
+任何人都可以查看、下载和研究源码。个人可以为自己的非商业用途复制、编译、
+测试、修改许可内容，制作并自行运行衍生版本，包括调整自研配方和光谱数据。
+个人修改版不得用于收费工作或其他商业目的。
 
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
+你可以在官方代码托管平台按平台条款 Fork 本项目，并为向官方提交和评审改动，
+在必要范围内公开相关代码分支、补丁和拉取请求。请保留许可、署名和变更说明，
+并遵循 CONTRIBUTING.md。该例外仅涵盖上述协作，不授权另行发布软件版本。
 
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the Licensor as "Not a Contribution."
+四、另需书面授权的行为
 
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated into the Work.
+除上述许可、其他适用许可或法律另有允许外，未经相关权利人事先书面授权，不得：
 
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
+1. 向第三方分发、转授、出租或出售许可内容或其修改版，包括免费提供安装包、
+   发布修改版源码、换名上架或捆绑分发。可以分享官方下载链接。
+2. 将许可内容或其衍生版本用于商业产品、插件、付费开发或商业服务，包括以
+   订阅、广告、内购、付费 API、在线调色平台或其他方式从软件功能本身获利。
+3. 以独立商品或商业产品组件的形式提供受本协议保护的引擎、配方、光谱数据
+   或 LUT，包括导出、转换或重新打包后仍含有受保护内容的版本。
 
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a litigative proceeding) alleging that
-      the Work or a Contribution incorporated within the Work constitutes
-      direct or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
+申请授权请联系 https://github.com/Filtain/Koma 的维护者，说明拟用组件、
+用途和分发方式。提交申请不构成许可。未经明确授予的权利由各权利人保留。
+本协议不授予任何商标权，也不允许冒充官方或暗示官方背书。
 
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
+五、已有许可、第三方内容与法定权利
 
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
+本协议不追溯变更任何先前授予的许可。已按 Apache License 2.0 授权的代码
+仍可按该许可使用，包括修改、商用和再分发。详见 LICENSE-APACHE-2.0.txt。
+单独授权的组件和数据按各自许可使用，详见 NOTICE.md。尤其是 spektrafilm
+及其按 CC BY-SA 4.0 授权的衍生数据，不受本协议的非商业或分发限制。
 
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
+本协议不限制其他许可授予的权利，包括按 LGPL 修改、替换、重新链接相关库，
+以及为调试这些修改而进行逆向工程的权利。本协议不限制适用法律保留的权利，
+也不对不受权利人专有权利保护的事实、思想或方法主张排他权利。
 
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, patent notice,
-          trademark, and attribution notices from the Source form of
-          the Work, excluding those notices that do not pertain to any
-          part of the Work; and
+六、违约与责任
 
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Work, in at least one of the following
-          places: within a NOTICE text file distributed as part of the
-          Derivative Works; within the Source form or documentation,
-          if provided along with the Derivative Works; or, within a
-          display generated by the Derivative Works, if and wherever such
-          third-party notices are normally displayed. The contents of
-          the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE file from the Work, provided
-          that such additional notices cannot be construed as modifying
-          the License.
+违反本协议时，违反者在本协议下的授权终止，应停止未经许可的使用和分发。
+其他独立许可及依法享有的权利不受影响。在适用法律允许的范围内，许可内容
+按现状提供，不附带任何明示或默示保证，权利人不承担因使用或无法使用许可
+内容而产生的损害赔偿责任。法律禁止排除或限制的责任除外。
 
-      You may add Your own copyright notice to Your own Derivative Works
-      and may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your own Derivative Works,
-      provided Your use, reproduction, or distribution of the Work otherwise
-      complies with the conditions stated in this License.
+中文为准，英文译文供参考。
 
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted by You to the Work by You
-      to the Licensor shall be under the terms and conditions of this
-      License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
+---
 
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the copyright notice of the Work.
+English translation
 
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, including, without limitation,
-      any warranties or conditions of TITLE, NON-INFRINGEMENT,
-      MERCHANTABILITY, or FITNESS FOR A PARTICULAR PURPOSE. You are solely
-      responsible for determining the sensitiveness and appropriateness of
-      using or redistributing the Work and assume any risks associated with
-      Your exercise of permissions under this License.
+1. Scope
 
-   8. Limitation of Warranty. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
+This license covers original code, executables, documentation and data in Koma
+1.3.2 and later versions carrying these terms, to the extent their respective
+rights holders can and do license them on these terms ("Covered Material").
+This includes the independently authored elements of the film profiles,
+spectral models and lookup tables (LUTs) identified in NOTICE.md. Each rights
+holder retains their rights and grants you the following worldwide,
+nonexclusive, royalty-free permissions.
 
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and accept support, warranty, or additional liability obligations
-      and/or rights consistent with this License. However, in accepting
-      such obligations, You may only act on Your own behalf and on Your
-      sole responsibility, and not on behalf of any other Contributor,
-      and only if You agree to indemnify, defend, and hold each Contributor
-      harmless for any liability incurred by, or claims against, such
-      Contributor by reason of your accepting any such warranty or
-      additional liability.
+2. Free use of official releases and creation of images
 
-   END OF TERMS AND CONDITIONS
+Anyone, including organizations, may download, install, back up and run the
+unmodified official releases distributed by the Koma project free of charge.
+Organizations may copy and deploy them internally for these purposes. You may
+use official releases for commercial photography, paid retouching, batch
+processing and printing. You may deliver, display, license and sell images
+and prints you have rights to. Using built-in controls, custom settings or
+your own presets is ordinary use.
 
-   APPENDIX: How to apply the Apache License to your work.
+Koma requires no credit, royalties or licensing terms for these works and
+claims no change in their ownership. This permission does not cover giving
+customers access to the software's functions. Profiles, models and LUTs that
+contain Covered Material are outside the image output permission. You control
+your independently created assets and presets that contain no Covered Material.
 
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with contributors' name, copyright notice, and other
-      third-party notices. The text should be enclosed in the appropriate
-      comment files for the syntax format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
+3. Personal modifications and contributions
 
-   Copyright 2026 Koma Contributors
+Anyone may view, download and study the source. Individuals may copy, compile,
+test, modify and create and run derivative versions of Covered Material,
+including changes to profiles and spectral data, for their own noncommercial
+use. Personal modifications may not be used for paid work or other commercial
+purposes.
 
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
+You may fork the project on its official code hosting platform under that
+platform's terms. You may share branches, patches and pull requests publicly
+as needed to propose changes to the official project and have them reviewed.
+Retain license, credit and change notices and follow CONTRIBUTING.md. This
+collaboration exception does not authorize separate releases.
 
-       http://www.apache.org/licenses/LICENSE-2.0
+4. Uses requiring separate written permission
 
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
+Except as permitted above, by other applicable licenses or by law, the following
+require prior written permission from the relevant rights holders.
+
+1. Distributing, sublicensing, renting or selling Covered Material or modified
+   versions to others, including free installers, publishing modified source,
+   rebranding or bundling. You may share links to official downloads.
+2. Using Covered Material or derivatives in commercial products, plugins, paid
+   development or commercial services, including monetizing the software's
+   functionality through subscriptions, ads, in-app purchases, paid APIs or
+   hosted grading services.
+3. Offering covered engines, profiles, spectral data or LUTs as standalone
+   products or commercial product components, including exports, conversions
+   and repackaged versions that retain protected material.
+
+For permission, contact the maintainers at https://github.com/Filtain/Koma
+with the components, intended use and distribution method. A request is not
+permission. All rights not expressly granted are reserved. This license grants
+no trademark rights or permission to impersonate the project or imply endorsement.
+
+5. Existing licenses, third-party material and statutory rights
+
+All prior grants remain intact. Code already licensed under Apache License 2.0
+remains available under that license, including for modification, commercial
+use and redistribution. See LICENSE-APACHE-2.0.txt. Separate component and data
+licenses apply as detailed in NOTICE.md. In particular, the noncommercial and
+distribution restrictions here do not apply to spektrafilm material and its
+derivatives licensed under CC BY-SA 4.0.
+
+Nothing here limits rights granted by other licenses, including LGPL rights
+to modify, replace or relink libraries and reverse engineer to debug those
+modifications. Statutory rights are preserved. No exclusive rights are claimed
+over facts, ideas or methods outside the rights holders' exclusive rights.
+
+6. Breach and liability
+
+Breach terminates the permissions granted to the violator by this license.
+Unauthorized use and distribution must stop. Independent licenses and legal
+rights remain unaffected. To the extent allowed by law, Covered Material is
+provided as is, without express or implied warranty. Rights holders are not
+liable for damages arising from use or inability to use Covered Material.
+Liability that cannot legally be excluded or limited remains unaffected.
+
+The Chinese text controls. This English translation is for reference.

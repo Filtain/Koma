@@ -36,13 +36,21 @@ for key in CFBundleIdentifier CFBundleName CFBundleShortVersionString CFBundleVe
         exit 1
     fi
 done
+# A build with the same version may still carry the pre-transition license.
+notices=(LICENSE LICENSE-APACHE-2.0.txt NOTICE.md SPEKTRAFILM_LICENSE.txt)
+for notice in "${notices[@]}"; do
+    if ! cmp -s "$notice" "$src/Contents/Resources/Licenses/$notice"; then
+        echo "应用许可与当前工程不一致，请重新构建应用 ($notice)" >&2
+        exit 1
+    fi
+done
 d=$(mktemp -d /tmp/koma-kit.XXXXXXXX)
 trap 'rm -rf "$d"' EXIT
 kit="$d/$name"
 mkdir "$kit"
 # AppleDouble sidecars on exFAT must not become unsigned resources on APFS.
 rsync -a --exclude='._*' --exclude='.DS_Store' "$src/" "$kit/$title.app/"
-cp -X tests/macos/Check-Koma.command "$guide" sdk/python/koma_agent.py sdk/skills/koma-darkroom/SKILL.md scripts/install_agent_integration.py scripts/Install-Koma-Agents.command LICENSE NOTICE.md SPEKTRAFILM_LICENSE.txt "$kit/"
+cp -X tests/macos/Check-Koma.command "$guide" sdk/python/koma_agent.py sdk/skills/koma-darkroom/SKILL.md scripts/install_agent_integration.py scripts/Install-Koma-Agents.command "${notices[@]}" "$kit/"
 cp -X scripts/koma_cli.py "$kit/koma"
 chmod 755 "$kit/Install-Koma-Agents.command" "$kit/install_agent_integration.py" "$kit/koma"
 # Keep examples runnable directly inside the unpacked kit.

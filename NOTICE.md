@@ -1,24 +1,48 @@
 # NOTICE & Third-Party Licenses
 
-Koma — Native macOS Physical Film Darkroom & AI-Steered Color Grading
+Koma — Physical Film Darkroom & AI-Steered Color Grading for macOS
 
 Copyright 2026 Koma Contributors
 
-## 1. Koma Source Code (Apache License 2.0)
+## 1. Koma Community License 1.0 and earlier grants
 
-Unless explicitly noted below, all original source code in this repository —
-including the pure C++ core (`core/`), optical darkroom engine (`engine/`),
-cross-platform color management modules (`platform/`), shared desktop studio UI
-(`ui/`), platform application shells (`apps/`), MCP / CLI / Python agent SDK &
-skills (`sdk/`), build scripts (`scripts/`), and tests (`tests/`) —
-is licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE)).
+Starting with Koma 1.3.2 builds carrying this [license](LICENSE), the Koma
+Community License 1.0 covers the project's original code, binaries, documentation
+and independent creative data where the rights holders grant those terms.
+Individuals and organizations may use official releases for paid image work.
+Personal modifications are for noncommercial self-use. See the license for
+contributions, distribution and commercial licensing.
 
-Photographs and rendered images exported by users with Koma belong solely to
-the user with no copyleft or royalty obligations.
+**Earlier grants remain in effect.** The [Apache License 2.0](LICENSE-APACHE-2.0.txt)
+continues to apply to code previously distributed under it, including the
+[pre-transition source tree](https://github.com/Filtain/Koma/tree/c22d5acc9c5c70c86b293a29e09f9bd921e658bd)
+where so licensed. The community license covers the new original changes to
+those files, subject to any separate notices. A version number alone does
+not change the license of a previously distributed copy.
 
----
+## 2. Film profiles and spectral data
 
-## 2. Film Profiles, Sensitometry & Spectral LUT Derivatives (CC BY-SA 4.0)
+The recipe directory may contain material under different licenses. Apply the
+following by provenance, including when one file contains several sources.
+See the [recipe change log](assets/recipes/v1/CHANGELOG.txt) (in packages,
+`recipes/v1/CHANGELOG.txt`).
+
+### Koma Spectra 0.4 (when included from 1.3.2 onwards)
+
+The community license covers Koma's independently authored fitting models,
+creative calibrations and original LUT content in the five `ks04_` profiles
+and matching `spectral_luts/ks04_*.lut3d` files for Gold 200, Portra 400,
+Ektar 100 and PRO 400H (M1 and M2). It also covers the independently authored
+scanner and print model elements of `ks04_papers_and_cmfs.json`.
+
+These models use manufacturer datasheets, including Kodak and Fujifilm
+publications. Profile metadata records the source document and page.
+The prefix identifies the calibration, not exclusive ownership of every
+field. Pre-existing settings, standard data, manufacturer materials and
+third-party elements retain their respective rights and licenses. Any
+spektrafilm adaptations remain under CC BY-SA 4.0, including within mixed files.
+
+### spektrafilm and derivatives (CC BY-SA 4.0)
 
 Portions of the film sensitometry curves, paper profiles, and baked spectral
 LUT derivatives under [`assets/recipes/v1/`](assets/recipes/v1/) are derived from:
@@ -30,7 +54,7 @@ LUT derivatives under [`assets/recipes/v1/`](assets/recipes/v1/) are derived fro
 - Modifications made by Koma Contributors are documented in
   [`assets/recipes/v1/CHANGELOG.txt`](assets/recipes/v1/CHANGELOG.txt).
 
-Per CC BY-SA 4.0, all derived profiles and LUTs under `assets/recipes/v1/` remain
+Profiles and LUTs derived from spektrafilm, including legacy replay data, remain
 licensed under **CC BY-SA 4.0** and must retain attribution to Andrea Volpato
 and the canonical source above. The name "spektrafilm" is not part of Koma's
 branding and is referenced purely for factual attribution.
