@@ -7,14 +7,23 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Koma%20Community%201.0-blue.svg" alt="Koma Community License 1.0" /></a>
   <a href="SPEKTRAFILM_LICENSE.txt"><img src="https://img.shields.io/badge/spektrafilm%20derivatives-CC%20BY--SA%204.0-lightgrey.svg" alt="spektrafilm derivatives: CC BY-SA 4.0" /></a>
-  <a href="#快速开始"><img src="https://img.shields.io/badge/macOS-Apple%20Metal-black.svg" alt="macOS: Apple Metal" /></a>
-  <a href="#快速开始"><img src="https://img.shields.io/badge/Windows-x64%20OpenCL-blue.svg" alt="Windows x64 with OpenCL" /></a>
+  <a href="https://github.com/Filtain/Koma/releases/tag/v1.3.2"><img src="https://img.shields.io/badge/macOS-Apple%20Metal-black.svg" alt="macOS: Apple Metal" /></a>
+  <a href="https://github.com/Filtain/Koma/releases/tag/v1.3.2"><img src="https://img.shields.io/badge/Windows-x64%20OpenCL-blue.svg" alt="Windows x64 with OpenCL" /></a>
   <a href="docs/Agent.md"><img src="https://img.shields.io/badge/AI%20Agent-MCP%20%C2%B7%20CLI%20%C2%B7%20Python%20%C2%B7%20Skill-emerald.svg" alt="AI Ready: MCP · CLI · Python" /></a>
 </p>
 
 <p align="center">
   <a href="#简体中文">简体中文</a> · <a href="#english">English</a>
 </p>
+
+## 下载 Koma 1.3.2 · Download
+
+| 选择电脑 / Computer | 下载应用 / Download ZIP | 解压后打开 / Open |
+| --- | --- | --- |
+| **Windows** · Intel / AMD 64 位 | [**下载 Windows 版 · x64**](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-Windows-x64.zip) | `Koma.exe` |
+| **Mac** · Apple 芯片 / Apple silicon · macOS 14+ | [**下载 Mac 版 · arm64**](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip) | `Koma.app` |
+
+[版本说明 / Release notes](https://github.com/Filtain/Koma/releases/tag/v1.3.2) · [文件校验 / SHA256SUMS](https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS) · [安装说明](#快速开始) · [Quick start](#quick-start)
 
 <p align="center">
   <img src="docs/assets/koma-hero.png" alt="Koma — 物理光学胶片暗房 · AI 专业调色" width="84%" />
@@ -118,12 +127,12 @@ Koma 原生面向主流桌面与命令行 AI 生态（**Claude Desktop & Code CL
 
 #### 下载桌面版
 
-在 [GitHub Releases](https://github.com/Filtain/Koma/releases) 按系统选包。升级前请退出旧版，分别备份图库和原片。
+在 [GitHub Releases](https://github.com/Filtain/Koma/releases/tag/v1.3.2) 按系统选包。升级前请退出旧版，分别备份图库和原片。
 
-- **Windows x64** · 完整解压 `Koma-1.3.2-Windows-x64.zip` 到新文件夹，双击 `Koma.exe`。请保留同目录下的 DLL 和资源文件。需要 WebView2、x64 Visual C++ 运行库及支持 OpenCL 1.2 图像和运行时编译的显卡驱动。预览使用 SDR sRGB。[Windows 使用与构建指南](apps/windows/README.md)
-- **Mac（Apple 芯片）** · 在 macOS 14 或更高版本上解压 `Koma-1.3.2-macOS-arm64.zip`，打开 `Koma.app`。支持 M 系列芯片、P3/XDR 画布和本机 Agent。Intel Mac 暂无预编译包。
+- **Windows x64** · 完整解压 [`Koma-1.3.2-Windows-x64.zip`](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-Windows-x64.zip) 到新文件夹，双击 `Koma.exe`。请保留同目录下的 DLL 和资源文件。需要 WebView2、x64 Visual C++ 运行库及支持 OpenCL 1.2 图像和运行时编译的显卡驱动。预览使用 SDR sRGB。[Windows 使用与构建指南](apps/windows/README.md)
+- **Mac（Apple 芯片）** · 在 macOS 14 或更高版本上解压 [`Koma-1.3.2-macOS-arm64.zip`](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip)，打开 `Koma.app`。支持 M 系列芯片、P3/XDR 画布和本机 Agent。Intel Mac 暂无预编译包。
 
-Windows 版未做 Authenticode 签名，Mac 版采用本地签名，未经 Apple 公证。可在发布页下载 `SHA256SUMS` 核对文件。[使用与升级](docs/Release.md) · [图库备份、恢复与换机](docs/Catalog-Recovery.md)
+Windows 版未做 Authenticode 签名，Mac 版采用本地签名，未经 Apple 公证。可下载 [`SHA256SUMS`](https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS) 核对文件。[使用与升级](docs/Release.md) · [图库备份、恢复与换机](docs/Catalog-Recovery.md)
 
 #### 从源码编译 macOS 版
 
@@ -348,12 +357,12 @@ Unlike generative image-editing models that overwrite and distort your image, yo
 
 #### Download the desktop app
 
-Choose your system on [GitHub Releases](https://github.com/Filtain/Koma/releases). Before upgrading, close the old app and back up your catalog and original images separately.
+Choose your system on [GitHub Releases](https://github.com/Filtain/Koma/releases/tag/v1.3.2). Before upgrading, close the old app and back up your catalog and original images separately.
 
-- **Windows x64** · Extract all of `Koma-1.3.2-Windows-x64.zip` into a new folder and open `Koma.exe`. Keep the DLLs and resources together. The app requires WebView2, the x64 Visual C++ runtime and a GPU driver with OpenCL 1.2 image support and runtime compilation. Previews use SDR sRGB. [Windows guide and build instructions](apps/windows/README.md)
-- **Mac with Apple silicon** · On macOS 14 or later, unzip `Koma-1.3.2-macOS-arm64.zip` and open `Koma.app`. The M-series build supports P3/XDR and the local agent service. An Intel Mac build is currently unavailable.
+- **Windows x64** · Extract all of [`Koma-1.3.2-Windows-x64.zip`](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-Windows-x64.zip) into a new folder and open `Koma.exe`. Keep the DLLs and resources together. The app requires WebView2, the x64 Visual C++ runtime and a GPU driver with OpenCL 1.2 image support and runtime compilation. Previews use SDR sRGB. [Windows guide and build instructions](apps/windows/README.md)
+- **Mac with Apple silicon** · On macOS 14 or later, unzip [`Koma-1.3.2-macOS-arm64.zip`](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip) and open `Koma.app`. The M-series build supports P3/XDR and the local agent service. An Intel Mac build is currently unavailable.
 
-The Windows build is unsigned. The Mac build is ad-hoc signed and has no Apple notarization. Verify your ZIP against `SHA256SUMS` on the release page. [Upgrade guide](docs/Release.md) · [Catalog backup and migration](docs/Catalog-Recovery.md)
+The Windows build is unsigned. The Mac build is ad-hoc signed and has no Apple notarization. Verify your ZIP against [`SHA256SUMS`](https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS). [Upgrade guide](docs/Release.md) · [Catalog backup and migration](docs/Catalog-Recovery.md)
 
 #### Build the macOS app from source
 
