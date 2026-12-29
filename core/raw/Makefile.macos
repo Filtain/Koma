@@ -1,0 +1,16 @@
+CXX := clang++
+CXXFLAGS := -std=c++17 -O2 -Wall -Wextra
+CPPFLAGS += -I$(LIBRAW_DIR)
+BUILD_DIR := ../../build/raw-helper
+OBJS := $(addprefix $(BUILD_DIR)/obj/,main.o KomaRawResize.o)
+.PHONY: helper
+helper: ../../build/koma-raw
+
+include ../../mk/compile.mk
+vpath %.cpp . ../../platform/macos
+$(OBJ_DIR)/%.o: %.cpp
+	$(COMPILE)
+
+../../build/koma-raw: LINK_FLAGS := -framework Accelerate -Wl,-rpath,@executable_path/../Frameworks
+../../build/koma-raw: $(OBJS) ../../build/libraw-koma.dylib force-precise
+	$(LINK)

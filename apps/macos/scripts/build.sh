@@ -18,18 +18,14 @@ export COPYFILE_DISABLE=1
 if [[ ! -f vendor/LibRaw-42f89c16.zip || ! -f vendor/skyseg/SkySegmentation.mlpackage/Data/com.apple.CoreML/weights/weight.bin ]]; then
     bash scripts/fetch_assets.sh
 fi
-echo "95a5c092fd12c16359b8a13afac58bf1b4aaad50e27d2c9221f275c496b79ca2  vendor/LibRaw-42f89c16.zip" | shasum -a 256 -c -
-make -C engine
-if [[ ! -x build/koma-raw || ! -s build/libraw-koma.dylib || core/raw/main.cpp -nt build/koma-raw || core/raw/build.sh -nt build/koma-raw || vendor/LibRaw-42f89c16.zip -nt build/koma-raw ]]; then
-    bash core/raw/build.sh
-fi
-make -C apps/macos binary
+jobs="${KOMA_JOBS:-$(sysctl -n hw.activecpu)}"
+make -j "$jobs" macos-dev
 stage=$(mktemp -d /tmp/koma-build.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/$title.app"
 c="$bundle/Contents"
 r="$c/Resources"
-mkdir -p "$c"/{MacOS,Helpers,Frameworks} "$r"/{web,Licenses,shaders,agent,cli,recipes/v1/spectral_luts}
+mkdir -p "$c"/{MacOS,Helpers,Frameworks} "$r"/{web,Licenses,shaders,agent,cli,lensdb,recipes/v1/spectral_luts}
 (cd vendor/skyseg && shasum -a 256 -c SHA256SUMS)
 clang++ -fobjc-arc apps/macos/scripts/compile_sky.mm -framework Foundation -framework CoreML -o "$stage/compile_sky"
 "$stage/compile_sky" vendor/skyseg/SkySegmentation.mlpackage "$r/SkySegmentation.mlmodelc"
@@ -43,6 +39,11 @@ cp apps/macos/build/Koma "$c/MacOS/"
 cp build/koma-raw "$c/Helpers/"
 cp build/libraw-koma.dylib engine/build/libchromafilm_metal.dylib "$c/Frameworks/"
 cp LICENSE LICENSE-APACHE-2.0.txt NOTICE.md SPEKTRAFILM_LICENSE.txt vendor/{SOURCE.md,LICENSE.LGPL,COPYRIGHT} "$r/Licenses/"
+cp vendor/pugixml/LICENSE.md "$r/Licenses/pugixml-LICENSE.md"
+cp vendor/nlohmann/LICENSE.MIT "$r/Licenses/nlohmann-json-LICENSE.MIT"
+cp assets/lensdb/*.xml assets/lensdb/LICENSE.CC-BY-SA-3.0.txt assets/lensdb/SOURCE.md "$r/lensdb/"
+cp assets/lensdb/LICENSE.CC-BY-SA-3.0.txt "$r/Licenses/Lensfun-LICENSE.CC-BY-SA-3.0.txt"
+cp assets/lensdb/SOURCE.md "$r/Licenses/Lensfun-SOURCE.md"
 cp assets/recipes/v1/CHANGELOG.txt "$r/Licenses/Recipes-CHANGELOG.txt"
 cp assets/recipes/v1/CHANGELOG.txt "$r/recipes/v1/"
 cp apps/macos/build/Koma.icns "$r/"
@@ -55,27 +56,19 @@ if [[ -d apps/macos/build/Koma.icon ]] && xcrun --find actool >/dev/null 2>&1; t
         plutil -replace CFBundleIconName -string Koma "$c/Info.plist"
     fi
 fi
-cp ui/studio-web/{index.html,bridge_transport.js,i18n.js,app.js,scopes_curve.js,film_catalog.js,library_ui.js,viewport_zoom.js,compare_grid.js,agent_bridge.js,studio_tools.js,liquid_glass.js,styles.css,grading.js,grading.css,local.js,local.css,geometry.js,photo.js,photo.css} "$r/web/"
+cp ui/studio-web/{index.html,bridge_transport.js,save_queue.js,i18n.js,app.js,scopes_curve.js,film_data.gen.js,film_catalog.js,library_ui.js,viewport_zoom.js,compare_grid.js,agent_bridge.js,studio_tools.js,liquid_glass.js,styles.css,grading.js,grading.css,local.js,local.css,geometry.js,photo.js,photo.css} "$r/web/"
 cp engine/shaders/metal/chromafilm_kernels.metal "$r/shaders/"
 # Precompile Metal shaders into .metallib when full Xcode Metal toolchain is available (e.g., macOS CI / release builds)
 if xcrun --find metal >/dev/null 2>&1 && xcrun --find metallib >/dev/null 2>&1; then
-    if xcrun -sdk macosx metal -c -O2 -ffast-math -mmacosx-version-min=14.0 \
-        engine/shaders/metal/chromafilm_kernels.metal -o "$stage/chromafilm_kernels.air" >/dev/null 2>&1 \
-        && xcrun -sdk macosx metallib "$stage/chromafilm_kernels.air" -o "$r/shaders/chromafilm_kernels.metallib" >/dev/null 2>&1; then
-        true
+    if make -C engine metallib; then
+        cp engine/build/chromafilm_kernels.metallib "$r/shaders/"
+    else
+        echo "Metal precompile unavailable. The runtime will compile the packaged source." >&2
     fi
 fi
 cp assets/recipes/v1/*.json "$r/recipes/v1/"
 cp assets/recipes/v1/spectral_luts/*.lut3d "$r/recipes/v1/spectral_luts/"
-"${PYTHON:-python3}" -B - "$r" <<'PY'
-import sys,json
-from pathlib import Path
-root=Path(sys.argv[1])/'recipes/v1'
-ids={r['recipe_id'] for r in json.loads((root/'manifest.json').read_text())['recipes']}
-ids.update('portra400_documentary_statusm1 gold200_vintage_statusm1 ektar100_vivid_statusm1 pro400h_airy_statusm1 acros100ii_bw_monom1 cinestill800t_cinema_night1 pro400h_airy_statusm2 acros100ii_bw_monom2'.split())
-if len(ids)!=43 or any(not (root/(name+'.json')).stat().st_size or not (root/'spectral_luts'/(name+'.lut3d')).stat().st_size for name in ids):
-    sys.exit('Missing recipe data')
-PY
+"${PYTHON:-python3}" -B scripts/gen_film_catalog.py --check --package "$r/recipes/v1"
 find "$bundle" \( -name '._*' -o -name '.DS_Store' \) -delete
 for bin in "$c"/Frameworks/*.dylib "$c/Helpers/koma-raw" "$bundle"; do
     codesign --force --sign - "$bin"

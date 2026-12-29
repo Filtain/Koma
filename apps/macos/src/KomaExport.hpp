@@ -18,7 +18,7 @@ static NSString* export_stem(NSString* name) {
     return stem.length ? stem : @"Koma";
 }
 
-static NSString* export_name(NSString* source, NSDictionary* edit, NSString* ext) {
+static inline NSString* export_name(NSString* source, NSDictionary* edit, NSString* ext) {
     NSString* rid = [edit[@"filmDisabled"] boolValue] ? @"original" : edit[@"recipeId"];
     if (![rid isKindOfClass:NSString.class] || !rid.length || [rid containsString:@"/"] || [rid containsString:@":"]) rid=@"koma";
     NSString* stem = [source.lastPathComponent.stringByDeletingPathExtension stringByReplacingOccurrencesOfString:@":" withString:@"_"];
@@ -80,7 +80,7 @@ static int copy_export_exclusive(int dir,const char* temp,const char* path,declt
     return err;
 }
 
-static NSURL* publish_export(int dir, NSString* temp, NSURL* requested, int& error) {
+static inline NSURL* publish_export(int dir, NSString* temp, NSURL* requested, int& error) {
     NSURL* parent=requested.URLByDeletingLastPathComponent;
     NSString* stem=export_stem(requested.lastPathComponent);
     for (NSUInteger n=1;n<=10000;++n) {

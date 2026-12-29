@@ -1,6 +1,6 @@
 # NOTICE & Third-Party Licenses
 
-Koma — Physical Film Darkroom & AI-Steered Color Grading for macOS
+Koma — Physical Film Darkroom & AI-Steered Color Grading for macOS and Windows
 
 Copyright 2026 Koma Contributors
 
@@ -22,12 +22,12 @@ not change the license of a previously distributed copy.
 
 ## 2. Film profiles and spectral data
 
-The recipe directory may contain material under different licenses. Apply the
+The recipe directory contains material under different licenses. Apply the
 following by provenance, including when one file contains several sources.
 See the [recipe change log](assets/recipes/v1/CHANGELOG.txt) (in packages,
 `recipes/v1/CHANGELOG.txt`).
 
-### Koma Spectra 0.4 (when included from 1.3.2 onwards)
+### Koma Spectra 0.4
 
 The community license covers Koma's independently authored fitting models,
 creative calibrations and original LUT content in the five `ks04_` profiles
@@ -73,7 +73,9 @@ under the **GNU Lesser General Public License version 2.1 (LGPL-2.1)** option:
 - Isolation & rebuildability: LibRaw is compiled as a standalone dynamic library
   (`Contents/Frameworks/libraw-koma.dylib`) invoked only by the separate helper
   subprocess (`Contents/Helpers/koma-raw`). Anyone can rebuild or replace
-  `libraw-koma.dylib` via `bash core/raw/build.sh`.
+  `libraw-koma.dylib` via `bash core/raw/build.sh`. On Windows the equivalent
+  files are `libraw-koma.dll` and `koma-raw.exe`. The CMake target `raw-koma`
+  builds the replaceable DLL from the same pinned source archive.
 
 ---
 
@@ -90,7 +92,25 @@ Local AI sky segmentation uses converted U²-Net CoreML weights:
 
 ---
 
-## 5. Spectral Calibration Reference Datasets
+## 5. Lensfun Optical Calibration Database (CC BY-SA 3.0)
+
+Offline precision lens distortion, vignetting, and transverse chromatic
+aberration (TCA) calibration tables under [`assets/lensdb/`](assets/lensdb/)
+are unmodified XML database files from the **Lensfun** project:
+
+- **Project**: Lensfun (<https://lensfun.github.io/>, <https://github.com/lensfun/lensfun>)
+- **Upstream snapshot**: commit `87f8212fb2378b23f40b02cb9c826894970ebb3a` (`data/db/*.xml`)
+- **License**: **Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)**
+  (see [`assets/lensdb/LICENSE.CC-BY-SA-3.0.txt`](assets/lensdb/LICENSE.CC-BY-SA-3.0.txt)
+  and [`assets/lensdb/SOURCE.md`](assets/lensdb/SOURCE.md))
+- **Clean-room separation**: Koma does **not** include or link `liblensfun`
+  (LGPL-3.0). All XML parsing and optical correction math in `core/optics/` is
+  original Koma C++17 code reading the unmodified CC BY-SA 3.0 XML dataset
+  as an independent resource collection.
+
+---
+
+## 6. Spectral Calibration Reference Datasets
 
 The spectral tables and film/paper colorimetric profiles bundled under `assets/recipes/v1/`
 were validated against the following publicly published colorimetric datasets:
@@ -101,3 +121,31 @@ were validated against the following publicly published colorimetric datasets:
   — National Institute of Standards and Technology (NIST)
 - **BabelColor ColorChecker Average 30 Spectral Data** (`CC_Avg30_spectrum_CGATS`)
   — BabelColor
+
+---
+
+## 7. Desktop runtime and data dependencies
+
+- Catalog XMP parsing uses [pugixml](https://github.com/zeux/pugixml) (MIT).
+  Studio documents use [JSON for Modern C++](https://github.com/nlohmann/json)
+  (MIT). The catalog uses [SQLite](https://sqlite.org/) and mask compression
+  uses [zlib](https://zlib.net/).
+- Windows packages include the WebView2 loader and its license, the Khronos
+  OpenCL header license, and the zlib license. GPU drivers and the WebView2
+  runtime are provided by the host.
+- When local selection is enabled on Windows, the package also includes ONNX
+  Runtime and its notices, sky segmentation and U²-Net subject model files.
+  See [selection sources](vendor/selection/SOURCE.md) and the shipped
+  `Licenses/Selection` and `Licenses/ONNXRuntime` directories.
+
+---
+
+## 8. Trademark & Compatibility Notice
+
+All film stock names, camera body names, lens model names, and third-party
+profile format names (such as DNG/DCP/LCP) referenced in Koma's UI, metadata
+matchers, or documentation are trademarks of their respective owners and are
+used solely for factual identification and interoperability. Koma is an
+independent software project and is not affiliated with, sponsored by, or
+endorsed by any camera, lens, film, or software manufacturer. Koma does **not**
+bundle or redistribute proprietary Adobe `.dcp` or `.lcp` profile files.

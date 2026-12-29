@@ -1,10 +1,17 @@
-# Koma v8 Color Gamut Architecture & 4-Platform Color Management
+# Koma color gamut and display management
 
-This document describes Koma's wide-gamut optical darkroom & color-management architecture (**Koma 1.0.0 / `CF_RENDER_VERSION = 8`**), records the verified GPU/CPU parity & platform CMS metrics, and outlines the physical-device acceptance checklist across **macOS, iOS, Windows, and Android**.
-
----
+The current source tree uses renderer v9. Saved edits retain their original
+version. See [Developing Koma's renderer](Rendering-and-Builds.md) for the
+generated color ABI, extended linear output and reproducible regression tests.
+Section 2 records historical measurements made with v8.
 
 ## 1. Architecture Summary
+
+The diagram covers the rendering core and available platform adapters. The
+current Windows desktop uses the OpenCL film stages with WebView2 presentation
+and sRGB-tagged exports. Wider export profiles and the native P3/XDR canvas
+below describe the macOS app. Windows DXGI and mobile surfaces remain separate
+from the shipping desktop presentation path.
 
 ```
 Input Media (Display P3 / Adobe RGB / ProPhoto / RAW)
@@ -13,13 +20,13 @@ Input Media (Display P3 / Adobe RGB / ProPhoto / RAW)
   ├─ LibRaw Helper (`koma-raw`, RAW5 float32)        ──► ExtendedLinearSRGB RGBA32F (negative wide-gamut preserved)
   │
   ▼
-Stage A/B/C: Metal Film & Grading Engine (v8 `wide_gamut = true`)
+Stage A/B/C: Metal and OpenCL Film & Grading Engine (v8+ `wide_gamut = true`)
   ├─ Spectral entry (`k_spectral_entry_3d`) lifts ExtendedLinearSRGB ─► Rec.2020 linear BEFORE non-negative clamping
   ├─ Film scanner / RA-4 paper / Post-grading run in perceptual Rec.2020 D65 working space (v1–v7 preserved bit-for-bit via function constant)
   │
   ▼
 Stage E: Single-Pass Perceptual OutputTransform + Soft Proofing (`k_output_transform` / `koma_color_space.cpp` / `koma_output_transform.wgsl`)
-  ├─ Optional Soft Proofing (sRGB / Display P3 / Adobe RGB / ProPhoto or Custom ICC) in primary-independent OkLab
+  ├─ Optional Soft Proofing (sRGB / Display P3 / Adobe RGB / ProPhoto / Rec.2020 or CPU-only matrix/TRC ICC) in OkLab
   ├─ Target Export: sRGB | Display P3 | Adobe RGB (1998) | ProPhoto RGB (ROMM, Bradford D65↔D50) | Rec.2020 (16-bit TIFF / 8-bit PNG & JPEG + ICC)
   └─ Target Viewport (4-OS Native Display Management):
        ├─ macOS   : CAMetalLayer RGBA16Float + kCGColorSpaceExtendedLinearDisplayP3 (EDR=NO -> ColorSync)
@@ -33,14 +40,14 @@ Stage E: Single-Pass Perceptual OutputTransform + Soft Proofing (`k_output_trans
 
 | Layer | Scope | Key Files |
 |---|---|---|
-| **Engine** | Metal v8 Rec.2020 Working Space, `k_output_transform`, `RAW5` Wide Ingest | [`engine/include/chromafilm_metal.h`](../engine/include/chromafilm_metal.h), [`engine/backends/metal/cf_metal_engine.mm`](../engine/backends/metal/cf_metal_engine.mm), [`engine/shaders/metal/chromafilm_kernels.metal`](../engine/shaders/metal/chromafilm_kernels.metal) |
+| **Engine** | Metal v8+ Rec.2020 Working Space, `k_output_transform`, `RAW5` Wide Ingest | [`engine/include/chromafilm_metal.h`](../engine/include/chromafilm_metal.h), [`engine/backends/metal/cf_metal_engine.mm`](../engine/backends/metal/cf_metal_engine.mm), [`engine/shaders/metal/chromafilm_kernels.metal`](../engine/shaders/metal/chromafilm_kernels.metal) |
 | **macOS App** | Wide-Gamut Export, Mount Preservation, LibRaw `RAW5` Client | [`apps/macos/src/ChromaFilmApp.mm`](../apps/macos/src/ChromaFilmApp.mm), [`apps/macos/src/KomaOutput.hpp`](../apps/macos/src/KomaOutput.hpp), [`apps/macos/src/KomaRaw.hpp`](../apps/macos/src/KomaRaw.hpp), [`apps/macos/src/CFMount.mm`](../apps/macos/src/CFMount.mm), [`apps/macos/src/CFFilmFrame.mm`](../apps/macos/src/CFFilmFrame.mm) |
 | **Core & 4-Platform CMS** | Colorimetry, ICC 33³ LUT Baker, WGSL Shader & Native Viewports | [`core/color/koma_color_space.hpp`](../core/color/koma_color_space.hpp), [`core/color/koma_color_space.cpp`](../core/color/koma_color_space.cpp), [`engine/shaders/wgsl/koma_output_transform.wgsl`](../engine/shaders/wgsl/koma_output_transform.wgsl), [`platform/macos/KomaMetalCanvas.mm`](../platform/macos/KomaMetalCanvas.mm), [`platform/ios/KomaIOSCanvasView.mm`](../platform/ios/KomaIOSCanvasView.mm), [`platform/ios/KomaIOSPhotoIngest.mm`](../platform/ios/KomaIOSPhotoIngest.mm), [`platform/windows/KomaWinDisplayCMS.cpp`](../platform/windows/KomaWinDisplayCMS.cpp), [`platform/android/KomaAndroidColor.cpp`](../platform/android/KomaAndroidColor.cpp), [`platform/android/KomaWideColorSurface.kt`](../platform/android/KomaWideColorSurface.kt) |
-| **Tests** | Cross-Platform CMS Unit Suite | [`tests/core/test_platform_cms.cpp`](../tests/core/test_platform_cms.cpp) |
+| **Tests** | Display policy, GPU transforms and film baselines | [CMS](../tests/core/test_platform_cms.cpp), [GPU parity](../tests/core/gpu_parity.py), [film charts](../tests/core/film_chart.py) |
 
 ---
 
-## 2. Quantitative Verification Highlights
+## 2. Historical v8 measurements
 
 ### 2.1 Synthetic 16-Bit Display P3 Wide-Gamut Export (`600×360`)
 - **Embedded ICC Verification**: **PASS** on 100% of exported 16-bit TIFFs (`sRGB IEC61966-2.1` 3144 B, `Display P3` 536 B, `Adobe RGB (1998)` 560 B, `ROMM RGB: ISO 22028-2:2013` 568 B).
@@ -77,11 +84,11 @@ Per-patch Display P3 OkLCH chroma gains (v8 Display P3 vs v7 Display P3):
 
 ### 2.2 Metal GPU vs C++ CPU Parity, Soft-Proof Fidelity & 16-Bit Gradient
 
-Verified on Apple Silicon across all `6 CFColorSpace × 5 CFSoftProofMode = 30` combinations:
+These v8 results cover 6 output spaces and the original 5 GPU proof settings. The current tests cover all 36 space/proof pairs plus extended-range cases. Custom ICC proofing uses the CPU.
 
 | Check | Measured Result | Status |
 |---|---|---|
-| **Enum ABI Parity** (`CFSoftProofMode 0..4 == koma::SoftProofMode 0..4`) | Compile-time `static_assert` verified across Metal, C++, WGSL | **PASS** |
+| **Enum ABI Parity** (`CFSoftProofMode 0..4 == koma::SoftProofMode 0..4`) | Historical shared subset of Metal and C++ IDs | **PASS** |
 | **Pure Neutrals** (`0.0`, `0.18`, `0.5`, `1.0`) across all 30 combos | Max abs error = **`2.384e-07`** (`< 1e-4`) | **PASS** |
 | **In-sRGB Interior Colors** across all 30 combos | Max abs error = **`1.788e-07`** (`< 1e-4`) | **PASS** |
 | **Out-of-sRGB Display P3 Interior (90% sat)** in P3/ProPhoto/Rec2020/ExtLinP3 combos | Max abs error = **`1.937e-07`** (`< 1e-4`) | **PASS** |
@@ -109,10 +116,12 @@ All **8/8** test suites in [`tests/core/test_platform_cms.cpp`](../tests/core/te
 
 ## 3. Physical Device Acceptance Checklist (4 Platforms)
 
-Automated CI on macOS verifies mathematical colorimetry, GPU/CPU transforms, ICC tagging, 33³ LUT baking, Windows/Android strategy resolvers, and macOS end-to-end rendering. The physical display pipeline checks below require real hardware for each OS target.
+Unit tests exercise the portable policies and transforms. The GPU probes run
+Metal or WebGPU on the selected adapter. Native presentation, display switching
+and measured panel output require hardware on each OS.
 
 ### macOS (Apple Silicon / Intel)
-- **Verified in CI**: Metal v8 Rec.2020 pipeline, `KomaMetalCanvas.mm` compilation/linking, `--agent` wide-gamut 16-bit TIFF/PNG/JPEG ICC export, `CFMount` P3 preservation, LibRaw `RAW5` + Core Image wide ingest.
+- [Metal regression tests](Rendering-and-Builds.md#verify-on-each-backend) cover film and color transforms. [Export checks](../tests/macos/color_management.py) exercise embedded profiles and resized output.
 - **Physical Hardware Acceptance**:
   - [ ] Dual-monitor drag test: drag Koma window live between built-in Display P3 screen and an external sRGB (or Adobe RGB) monitor; confirm `NSWindowDidChangeScreenNotification` re-targets ColorSync cleanly without color pop or crushed shadows.
   - [ ] Verify `wantsExtendedDynamicRangeContent = NO` keeps SDR reference white locked to macOS SDR brightness (no HDR boost bloom on XDR Liquid Retina panels).
@@ -122,12 +131,17 @@ Automated CI on macOS verifies mathematical colorimetry, GPU/CPU transforms, ICC
 - **Verified in Repo**: Source implementation ready in [`platform/ios/KomaIOSCanvasView.mm`](../platform/ios/KomaIOSCanvasView.mm) (`BGR10_XR` / `RGBA16Float` + `kCGColorSpaceExtendedLinearDisplayP3`) and [`platform/ios/KomaIOSPhotoIngest.mm`](../platform/ios/KomaIOSPhotoIngest.mm).
 - **Physical Hardware Acceptance**:
   - [ ] Build & launch Xcode iOS target on A12+ Display P3 iPhone and verify `MTLPixelFormatBGR10_XR` / `RGBA16Float` swapchain renders saturated Display P3 reds/greens beyond sRGB.
-  - [ ] Ingest real iPhone **Display P3 HEIC** and **Apple ProRAW DNG** via `PHAsset` (`KomaIOSPhotoIngest.mm`); verify negative `ExtendedLinearSRGB` coordinates are preserved end-to-end into v8.
+  - [ ] Ingest real iPhone **Display P3 HEIC** and **Apple ProRAW DNG** via `PHAsset` (`KomaIOSPhotoIngest.mm`); verify negative `ExtendedLinearSRGB` coordinates reach the wide-gamut working space.
   - [ ] Verify `koma_ios_display_advisory()` triggers cleanly and confirm visual neutrality with **True Tone** and **Night Shift** toggled ON vs OFF.
   - [ ] Verify graceful sRGB fallback on non-P3 / simulator displays without banding or crash.
 
 ### Windows (Win10 / Win11)
-- **Verified in CI**: `KomaWinDisplayCMS.cpp` state machine, Double-CMS prevention logic, ICC v2/v4 matrix-TRC parser, and 33³ tetrahedral LUT baker (`max error 9.36e-5`) verified in `test_platform_cms`.
+
+The current [Windows desktop app](../apps/windows/README.md) uses OpenCL and
+WebView2 with an SDR sRGB preview. The DXGI/ACM scenarios below belong to
+the separate native display adapter and remain a hardware acceptance checklist.
+
+- `test_platform_cms` exercises double-CMS prevention, ICC parsing and display LUT sampling. Windows monitor discovery needs a native test.
 - **Physical Hardware Acceptance**:
   - [ ] Compile `platform/` on Windows with MSVC (`mscms`, `dxgi`, `user32`, `gdi32`) and verify `QueryDisplayConfig(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO)`.
   - [ ] **Win11 ACM / WCG ON Double-CMS Test**: enable Windows 11 Auto Color Management; confirm Koma selects `DXGI_FORMAT_R16G16B16A16_FLOAT` + `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709` (`scRGB FP16`) and **disables** the app 33³ ICC LUT (no washed-out or over-saturated Double-CMS).
@@ -136,7 +150,7 @@ Automated CI on macOS verifies mathematical colorimetry, GPU/CPU transforms, ICC
   - [ ] Optional `KOMA_USE_LCMS2=ON` test with a LUT-based (`A2B0`/`B2A0`) hardware calibration ICC profile.
 
 ### Android (Vulkan + Kotlin `SurfaceView`)
-- **Verified in CI**: Vulkan swapchain color-space strategy resolver (`KomaAndroidColor.cpp`) and WGSL output-transform shader (`koma_output_transform.wgsl`) verified in `test_platform_cms`.
+- `test_platform_cms` checks the Android display strategy. `gpu_parity.py --wgsl` exercises the output shader on an available WebGPU adapter.
 - **Physical Hardware Acceptance**:
   - [ ] Build Android NDK + Kotlin integration (`KomaWideColorSurface.kt`) and verify `Window.colorMode = COLOR_MODE_WIDE_COLOR_GAMUT` + `VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT` swapchain creation across managed wide-gamut devices.
   - [ ] Verify color accuracy in **Natural / Professional (managed)** display mode vs **Vivid / Saturated** OEM mode; confirm advisory banner appears when OEM Vivid mode or unsupported color management is detected.

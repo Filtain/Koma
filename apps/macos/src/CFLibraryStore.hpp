@@ -37,7 +37,15 @@ NSSet<NSString*>* cf_raw_extensions(void);
 - (NSDictionary*)photoByPath:(NSString*)path;
 
 // Save per-photo Layer 1 + Layer 2 edit JSON
-- (BOOL)saveEditJSON:(NSString*)jsonStr forPhotoId:(NSString*)photoId;
+- (BOOL)saveEditJSON:(NSString*)jsonStr forPhotoId:(NSString*)photoId
+             variant:(NSString*)variant request:(NSString*)request queued:(BOOL*)queued;
+- (NSString*)pendingEditForPhoto:(NSString*)photoId;
+- (BOOL)retryPendingWrites;
+- (BOOL)hasPendingWrites;
+- (BOOL)recoveryDurable;
+- (NSInteger)recoveredEditCount;
+- (NSString*)activeCopyForPhoto:(NSString*)photoId;
+- (int64_t)revisionForPhoto:(NSString*)photoId;
 
 // Batch apply edit JSON to multiple photos (Copy / Paste Settings)
 - (NSInteger)applyEditJSON:(NSString*)jsonStr toPhotoIds:(NSArray<NSString*>*)photoIds;
@@ -61,10 +69,10 @@ NSSet<NSString*>* cf_raw_extensions(void);
 
 // Virtual Copies (Variants) per photo
 - (NSArray<NSDictionary*>*)variantsForPhotoId:(NSString*)photoId;
-- (NSDictionary*)createVariantForPhotoId:(NSString*)photoId name:(NSString*)name editJSON:(NSString*)jsonStr;
-- (BOOL)saveVariantEditJSON:(NSString*)jsonStr forVariantId:(NSString*)variantId;
-- (BOOL)renameVariantId:(NSString*)variantId toName:(NSString*)name;
-- (BOOL)deleteVariantId:(NSString*)variantId;
+- (NSDictionary*)createVariantForPhotoId:(NSString*)photoId name:(NSString*)name edit:(NSDictionary*)edit
+                             currentEdit:(NSDictionary*)current primaryName:(NSString*)primaryName;
+- (BOOL)renameVariantId:(NSString*)variantId photoId:(NSString*)photoId toName:(NSString*)name;
+- (BOOL)deleteVariantId:(NSString*)variantId photoId:(NSString*)photoId;
 
 // Fast 2-tier thumbnail lookup/generation (graded thumb preferred over original thumb)
 - (NSData*)thumbnailDataForPhotoId:(NSString*)photoId preferOriginal:(BOOL)preferOriginal;

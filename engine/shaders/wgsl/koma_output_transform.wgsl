@@ -1,32 +1,36 @@
 // Koma Cross-Platform OutputTransform Shader (WGSL / WebGPU)
 //
-// Implements exact parity with `core/color/koma_color_space.cpp` and Koma Metal v8:
+// Shared math with `core/color/koma_color_space.cpp` and the Koma Metal output stage:
 //   - Working Space Decode (sRGB, Display P3, Adobe RGB, ProPhoto RGB, Rec.2020, ExtendedLinearP3)
 //   - Exact D65 CIE Colorimetry + Bradford D65 <-> D50 (ProPhoto)
 //   - Primary-independent OkLab constant-L / constant-hue gamut compression
 //   - Optional Soft-Proofing with out-of-gamut overlay
-//   - Optional 33^3 Monitor ICC Display 3D LUT (trilinear hardware sampling)
-//   - Dual entry points: compute (`cs_output_transform`) & viewport render (`vs_fullscreen` + `fs_output_transform`)
+//   - Optional 33^3 Monitor ICC Display 3D LUT (tetrahedral interpolation)
+//   - Compute outputs for RGBA16F and RGBA32F, and a split-view viewport pipeline
 
-const CS_SRGB               : u32 = 0u;
-const CS_DISPLAY_P3         : u32 = 1u;
-const CS_ADOBE_RGB          : u32 = 2u;
-const CS_PROPHOTO_RGB       : u32 = 3u;
-const CS_REC2020            : u32 = 4u;
+// BEGIN GENERATED COLOR ABI
+// Generated from core/color/color_spec.json by scripts/gen_color_constants.py. Do not edit.
+const CS_SRGB : u32 = 0u;
+const CS_DISPLAY_P3 : u32 = 1u;
+const CS_ADOBE_RGB : u32 = 2u;
+const CS_PROPHOTO_RGB : u32 = 3u;
+const CS_REC2020 : u32 = 4u;
 const CS_EXTENDED_LINEAR_P3 : u32 = 5u;
 
-const PROOF_OFF             : u32 = 0u;
-const PROOF_SRGB            : u32 = 1u;
-const PROOF_DISPLAY_P3      : u32 = 2u;
-const PROOF_ADOBE_RGB       : u32 = 3u;
-const PROOF_PROPHOTO_RGB    : u32 = 4u;
-const PROOF_REC2020         : u32 = 5u;
+const PROOF_OFF : u32 = 0u;
+const PROOF_SRGB : u32 = 1u;
+const PROOF_DISPLAY_P3 : u32 = 2u;
+const PROOF_ADOBE_RGB : u32 = 3u;
+const PROOF_PROPHOTO_RGB : u32 = 4u;
+const PROOF_REC2020 : u32 = 5u;
+const PROOF_CUSTOM_ICC : u32 = 6u;
 
-const DISPLAY_STANDARD_SDR      : u32 = 0u;
-const DISPLAY_WIDE_GAMUT_P3     : u32 = 1u;
-const DISPLAY_EXTENDED_LINEAR_P3: u32 = 2u;
-const DISPLAY_SCRGB_FP16        : u32 = 3u;
-const DISPLAY_MONITOR_ICC_LUT   : u32 = 4u;
+const DISPLAY_STANDARD_SDR : u32 = 0u;
+const DISPLAY_WIDE_GAMUT_P3 : u32 = 1u;
+const DISPLAY_EXTENDED_LINEAR_P3 : u32 = 2u;
+const DISPLAY_SCRGB_FP16 : u32 = 3u;
+const DISPLAY_MONITOR_ICC_LUT : u32 = 4u;
+// END GENERATED COLOR ABI
 
 struct OutputTransformUniforms {
     working_space     : u32,
@@ -46,6 +50,9 @@ struct OutputTransformUniforms {
 
     pan_offset        : vec2<f32>,
     tex_size          : vec2<f32>,
+    working_uses_srgb_oetf : u32, // Rec.2020 film texture, distinct from BT.2020-encoded files
+    preserve_extended_p3 : u32,
+    reserved : vec2<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u_params : OutputTransformUniforms;
@@ -55,6 +62,7 @@ struct OutputTransformUniforms {
 @group(0) @binding(4) var t_lut33   : texture_3d<f32>;
 @group(0) @binding(5) var s_lut33   : sampler;
 @group(0) @binding(6) var t_out     : texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var t_out_f32 : texture_storage_2d<rgba32float, write>;
 
 // ---------------------------------------------------------------------------
 // Exact Row-Major Matrix Helper (WGSL mat3x3 is column-major, so we dot rows)
@@ -70,189 +78,140 @@ fn mul_rm3(m : RowMat3, v : vec3<f32>) -> vec3<f32> {
     return vec3<f32>(dot(m.r0, v), dot(m.r1, v), dot(m.r2, v));
 }
 
+// BEGIN GENERATED COLOR TRANSFORMS
+// Generated from core/color/color_spec.json by scripts/gen_color_constants.py. Do not edit.
 fn rgb_to_xyz_d65_mat(cs : u32) -> RowMat3 {
-    switch cs {
-        case CS_DISPLAY_P3, CS_EXTENDED_LINEAR_P3: {
-            return RowMat3(
-                vec3<f32>(+0.4865709486, +0.2656676932, +0.1982172852),
-                vec3<f32>(+0.2289745641, +0.6917385218, +0.0792869141),
-                vec3<f32>(+0.0000000000, +0.0451133819, +1.0439443689)
-            );
-        }
-        case CS_ADOBE_RGB: {
-            return RowMat3(
-                vec3<f32>(+0.5766690429, +0.1855582379, +0.1882286462),
-                vec3<f32>(+0.2973449753, +0.6273635663, +0.0752914585),
-                vec3<f32>(+0.0270313614, +0.0706888525, +0.9913375368)
-            );
-        }
-        case CS_PROPHOTO_RGB: {
-            return RowMat3(
-                vec3<f32>(+0.7555849466, +0.1127239959, +0.0821469845),
-                vec3<f32>(+0.2683182806, +0.7151231912, +0.0165585281),
-                vec3<f32>(+0.0039159729, -0.0129335507, +1.0980753286)
-            );
-        }
-        case CS_REC2020: {
-            return RowMat3(
-                vec3<f32>(+0.6369580483, +0.1446169036, +0.1688809752),
-                vec3<f32>(+0.2627002120, +0.6779980715, +0.0593017165),
-                vec3<f32>(+0.0000000000, +0.0280726930, +1.0609850577)
-            );
-        }
-        default: {
-            return RowMat3(
-                vec3<f32>(+0.4123907993, +0.3575843394, +0.1804807884),
-                vec3<f32>(+0.2126390059, +0.7151686788, +0.0721923154),
-                vec3<f32>(+0.0193308187, +0.1191947798, +0.9505321522)
-            );
-        }
+    if (cs == CS_DISPLAY_P3 || cs == CS_EXTENDED_LINEAR_P3) {
+        return RowMat3(
+            vec3<f32>(0.4865709486, 0.2656676932, 0.1982172852),
+            vec3<f32>(0.2289745641, 0.6917385218, 0.0792869141),
+            vec3<f32>(0.0, 0.0451133819, 1.0439443689));
     }
+    if (cs == CS_ADOBE_RGB) {
+        return RowMat3(
+            vec3<f32>(0.5766690429, 0.1855582379, 0.1882286462),
+            vec3<f32>(0.2973449753, 0.6273635663, 0.0752914585),
+            vec3<f32>(0.0270313614, 0.0706888525, 0.9913375368));
+    }
+    if (cs == CS_PROPHOTO_RGB) {
+        return RowMat3(
+            vec3<f32>(0.7555849466, 0.1127239959, 0.0821469845),
+            vec3<f32>(0.2683182806, 0.7151231912, 0.0165585281),
+            vec3<f32>(0.0039159729, -0.0129335507, 1.0980753286));
+    }
+    if (cs == CS_REC2020) {
+        return RowMat3(
+            vec3<f32>(0.6369580483, 0.1446169036, 0.1688809752),
+            vec3<f32>(0.262700212, 0.6779980715, 0.0593017165),
+            vec3<f32>(0.0, 0.028072693, 1.0609850577));
+    }
+    return RowMat3(
+        vec3<f32>(0.4123907993, 0.3575843394, 0.1804807884),
+        vec3<f32>(0.2126390059, 0.7151686788, 0.0721923154),
+        vec3<f32>(0.0193308187, 0.1191947798, 0.9505321522));
 }
 
 fn xyz_d65_to_rgb_mat(cs : u32) -> RowMat3 {
-    switch cs {
-        case CS_DISPLAY_P3, CS_EXTENDED_LINEAR_P3: {
-            return RowMat3(
-                vec3<f32>(+2.4934969119, -0.9313836179, -0.4027107845),
-                vec3<f32>(-0.8294889696, +1.7626640603, +0.0236246858),
-                vec3<f32>(+0.0358458302, -0.0761723893, +0.9568845240)
-            );
-        }
-        case CS_ADOBE_RGB: {
-            return RowMat3(
-                vec3<f32>(+2.0415879038, -0.5650069743, -0.3447313508),
-                vec3<f32>(-0.9692436363, +1.8759675015, +0.0415550574),
-                vec3<f32>(+0.0134442806, -0.1183623922, +1.0151749944)
-            );
-        }
-        case CS_PROPHOTO_RGB: {
-            return RowMat3(
-                vec3<f32>(+1.4032029378, -0.2230228699, -0.1016104785),
-                vec3<f32>(-0.5262303212, +1.4816174226, +0.0170250891),
-                vec3<f32>(-0.0112022653, +0.0182464035, +0.9112472275)
-            );
-        }
-        case CS_REC2020: {
-            return RowMat3(
-                vec3<f32>(+1.7166511880, -0.3556707838, -0.2533662814),
-                vec3<f32>(-0.6666843518, +1.6164812366, +0.0157685458),
-                vec3<f32>(+0.0176398574, -0.0427706133, +0.9421031212)
-            );
-        }
-        default: {
-            return RowMat3(
-                vec3<f32>(+3.2409699419, -1.5373831776, -0.4986107603),
-                vec3<f32>(-0.9692436363, +1.8759675015, +0.0415550574),
-                vec3<f32>(+0.0556300797, -0.2039769589, +1.0569715142)
-            );
-        }
+    if (cs == CS_DISPLAY_P3 || cs == CS_EXTENDED_LINEAR_P3) {
+        return RowMat3(
+            vec3<f32>(2.4934969119, -0.9313836179, -0.4027107845),
+            vec3<f32>(-0.8294889696, 1.7626640603, 0.0236246858),
+            vec3<f32>(0.0358458302, -0.0761723893, 0.956884524));
     }
-}
-
-// ---------------------------------------------------------------------------
-// Exact OETF & EOTF
-// ---------------------------------------------------------------------------
-
-fn oetf_1(cs : u32, linear : f32) -> f32 {
-    if (cs == CS_EXTENDED_LINEAR_P3) {
-        return linear;
+    if (cs == CS_ADOBE_RGB) {
+        return RowMat3(
+            vec3<f32>(2.0415879038, -0.5650069743, -0.3447313508),
+            vec3<f32>(-0.9692436363, 1.8759675015, 0.0415550574),
+            vec3<f32>(0.0134442806, -0.1183623922, 1.0151749944));
     }
-    let x = clamp(linear, 0.0, 1.0);
-    switch cs {
-        case CS_ADOBE_RGB: {
-            return pow(x, 256.0 / 563.0);
-        }
-        case CS_PROPHOTO_RGB: {
-            if (x < (1.0 / 512.0)) { return 16.0 * x; }
-            return pow(x, 1.0 / 1.8);
-        }
-        case CS_REC2020: {
-            let alpha = 1.09929682680944;
-            let beta  = 0.018053968510807;
-            if (x < beta) { return 4.5 * x; }
-            return alpha * pow(x, 0.45) - (alpha - 1.0);
-        }
-        default: {
-            if (x <= 0.0031308) { return 12.92 * x; }
-            return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
-        }
+    if (cs == CS_PROPHOTO_RGB) {
+        return RowMat3(
+            vec3<f32>(1.4032029378, -0.2230228699, -0.1016104785),
+            vec3<f32>(-0.5262303212, 1.4816174226, 0.0170250891),
+            vec3<f32>(-0.0112022653, 0.0182464035, 0.9112472275));
     }
-}
-
-fn eotf_1(cs : u32, encoded : f32) -> f32 {
-    if (cs == CS_EXTENDED_LINEAR_P3) {
-        return encoded;
+    if (cs == CS_REC2020) {
+        return RowMat3(
+            vec3<f32>(1.716651188, -0.3556707838, -0.2533662814),
+            vec3<f32>(-0.6666843518, 1.6164812366, 0.0157685458),
+            vec3<f32>(0.0176398574, -0.0427706133, 0.9421031212));
     }
-    let y = clamp(encoded, 0.0, 1.0);
-    switch cs {
-        case CS_ADOBE_RGB: {
-            return pow(y, 563.0 / 256.0);
-        }
-        case CS_PROPHOTO_RGB: {
-            if (y < (1.0 / 32.0)) { return y / 16.0; }
-            return pow(y, 1.8);
-        }
-        case CS_REC2020: {
-            let alpha = 1.09929682680944;
-            let beta  = 0.018053968510807;
-            if (y < 4.5 * beta) { return y / 4.5; }
-            return pow((y + (alpha - 1.0)) / alpha, 1.0 / 0.45);
-        }
-        default: {
-            if (y <= 0.04045) { return y / 12.92; }
-            return pow((y + 0.055) / 1.055, 2.4);
-        }
+    return RowMat3(
+        vec3<f32>(3.2409699419, -1.5373831776, -0.4986107603),
+        vec3<f32>(-0.9692436363, 1.8759675015, 0.0415550574),
+        vec3<f32>(0.0556300797, -0.2039769589, 1.0569715142));
+}
+
+fn xyz_d65_to_oklab(v : vec3<f32>) -> vec3<f32> {
+    let a = vec3<f32>(
+        dot(vec3<f32>(0.8190224426, 0.3619062605, -0.128873786), v),
+        dot(vec3<f32>(0.0329836559, 0.9292868603, 0.0361446659), v),
+        dot(vec3<f32>(0.0481771938, 0.2642395277, 0.6335478283), v));
+    let b = sign(a) * pow(abs(a), vec3<f32>(1.0 / 3.0));
+    return vec3<f32>(
+        dot(vec3<f32>(0.2104542553, 0.793617785, -0.0040720468), b),
+        dot(vec3<f32>(1.9779984951, -2.428592205, 0.4505937099), b),
+        dot(vec3<f32>(0.0259040371, 0.7827717662, -0.808675766), b));
+}
+
+fn oklab_to_xyz_d65(v : vec3<f32>) -> vec3<f32> {
+    let a = vec3<f32>(
+        dot(vec3<f32>(0.9999999985, 0.3963377922, 0.2158037581), v),
+        dot(vec3<f32>(1.0000000089, -0.1055613423, -0.0638541748), v),
+        dot(vec3<f32>(1.0000000547, -0.0894841821, -1.2914855379), v));
+    let b = a * a * a;
+    return vec3<f32>(
+        dot(vec3<f32>(1.2268798682, -0.5578149935, 0.2813910523), b),
+        dot(vec3<f32>(-0.0405757473, 1.1122868054, -0.0717110581), b),
+        dot(vec3<f32>(-0.0763729441, -0.4214933224, 1.5869240172), b));
+}
+
+fn oetf_1(cs : u32, v : f32) -> f32 {
+    if (cs == CS_EXTENDED_LINEAR_P3) { return v; }
+    let x = clamp(v, 0.0, 1.0);
+    if (cs == CS_ADOBE_RGB) {
+        return pow(x, 256.0 / 563.0);
     }
+    if (cs == CS_PROPHOTO_RGB) {
+        if (x < 0.001953125) { return x * 16.0; }
+        return pow(x, 1.0 / 1.8);
+    }
+    if (cs == CS_REC2020) {
+        if (x < 0.018053968510807) { return x * 4.5; }
+        return 1.09929682680944 * pow(x, 0.45) - (1.09929682680944 - 1.0);
+    }
+    if (x <= 0.0031308) { return x * 12.92; }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
 }
 
-fn oetf_3(cs : u32, v : vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(oetf_1(cs, v.x), oetf_1(cs, v.y), oetf_1(cs, v.z));
+fn oetf_3(cs : u32, v : vec3<f32>) -> vec3<f32> { return vec3<f32>(oetf_1(cs, v.x), oetf_1(cs, v.y), oetf_1(cs, v.z)); }
+
+fn kc_decode_srgb_positive(x: f32) -> f32 {
+    if (x <= 0.04045) { return x / 12.92; }
+    return pow((x + 0.055) / 1.055, 2.4);
+}
+fn kc_decode_extended_srgb(v: f32) -> f32 {
+    return sign(v) * kc_decode_srgb_positive(abs(v));
+}
+fn eotf_1(cs : u32, v : f32) -> f32 {
+    if (cs == CS_EXTENDED_LINEAR_P3) { return v; }
+    let x = clamp(v, 0.0, 1.0);
+    if (cs == CS_ADOBE_RGB) {
+        return pow(x, 563.0 / 256.0);
+    }
+    if (cs == CS_PROPHOTO_RGB) {
+        if (x < 0.001953125 * 16.0) { return x / 16.0; }
+        return pow(x, 1.8);
+    }
+    if (cs == CS_REC2020) {
+        if (x < 4.5 * 0.018053968510807) { return x / 4.5; }
+        return pow((x + (1.09929682680944 - 1.0)) / 1.09929682680944, 1.0 / 0.45);
+    }
+    return kc_decode_srgb_positive(x);
 }
 
-fn eotf_3(cs : u32, v : vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(eotf_1(cs, v.x), eotf_1(cs, v.y), eotf_1(cs, v.z));
-}
-
-// ---------------------------------------------------------------------------
-// Primary-Independent OkLab (via CIE XYZ D65) & Constant-L/h Gamut Compression
-// ---------------------------------------------------------------------------
-
-fn signed_cbrt(x : f32) -> f32 {
-    return select(-pow(-x, 1.0 / 3.0), pow(x, 1.0 / 3.0), x >= 0.0);
-}
-
-fn xyz_d65_to_oklab(xyz : vec3<f32>) -> vec3<f32> {
-    let m1 = RowMat3(
-        vec3<f32>(+0.8190224426, +0.3619062605, -0.1288737860),
-        vec3<f32>(+0.0329836559, +0.9292868603, +0.0361446659),
-        vec3<f32>(+0.0481771938, +0.2642395277, +0.6335478283)
-    );
-    let m2 = RowMat3(
-        vec3<f32>(+0.2104542553, +0.7936177850, -0.0040720468),
-        vec3<f32>(+1.9779984951, -2.4285922050, +0.4505937099),
-        vec3<f32>(+0.0259040371, +0.7827717662, -0.8086757660)
-    );
-    let lms = mul_rm3(m1, xyz);
-    let lms_c = vec3<f32>(signed_cbrt(lms.x), signed_cbrt(lms.y), signed_cbrt(lms.z));
-    return mul_rm3(m2, lms_c);
-}
-
-fn oklab_to_xyz_d65(lab : vec3<f32>) -> vec3<f32> {
-    let m2_inv = RowMat3(
-        vec3<f32>(+0.9999999985, +0.3963377922, +0.2158037581),
-        vec3<f32>(+1.0000000089, -0.1055613423, -0.0638541748),
-        vec3<f32>(+1.0000000547, -0.0894841821, -1.2914855379)
-    );
-    let m1_inv = RowMat3(
-        vec3<f32>(+1.2268798682, -0.5578149935, +0.2813910523),
-        vec3<f32>(-0.0405757473, +1.1122868054, -0.0717110581),
-        vec3<f32>(-0.0763729441, -0.4214933224, +1.5869240172)
-    );
-    let lms_c = mul_rm3(m2_inv, lab);
-    let lms = lms_c * lms_c * lms_c;
-    return mul_rm3(m1_inv, lms);
-}
+fn eotf_3(cs : u32, v : vec3<f32>) -> vec3<f32> { return vec3<f32>(eotf_1(cs, v.x), eotf_1(cs, v.y), eotf_1(cs, v.z)); }
+// END GENERATED COLOR TRANSFORMS
 
 fn in_unit_cube(v : vec3<f32>) -> bool {
     return all(v >= vec3<f32>(0.0)) && all(v <= vec3<f32>(1.0));
@@ -291,7 +250,7 @@ fn gamut_compress_to_cs(xyz : vec3<f32>, dst_cs : u32, soft_knee : f32) -> vec3<
             }
             lo = 1.0;
             hi = inv_knee;
-            for (var i : u32 = 0u; i < 16u; i = i + 1u) {
+            for (var i : u32 = 0u; i < 18u; i = i + 1u) {
                 let mid = 0.5 * (lo + hi);
                 let v = mul_rm3(m, oklab_to_xyz_d65(vec3<f32>(lab.x, lab.yz * mid)));
                 if (all(v >= vec3<f32>(-1e-6)) && all(v <= vec3<f32>(1.0 + 1e-6))) { lo = mid; } else { hi = mid; }
@@ -299,7 +258,7 @@ fn gamut_compress_to_cs(xyz : vec3<f32>, dst_cs : u32, soft_knee : f32) -> vec3<
         } else {
             lo = 0.0;
             hi = 1.0;
-            for (var i : u32 = 0u; i < 16u; i = i + 1u) {
+            for (var i : u32 = 0u; i < 18u; i = i + 1u) {
                 let mid = 0.5 * (lo + hi);
                 let v = mul_rm3(m, oklab_to_xyz_d65(vec3<f32>(lab.x, lab.yz * mid)));
                 if (all(v >= vec3<f32>(-1e-6)) && all(v <= vec3<f32>(1.0 + 1e-6))) { lo = mid; } else { hi = mid; }
@@ -317,7 +276,7 @@ fn gamut_compress_to_cs(xyz : vec3<f32>, dst_cs : u32, soft_knee : f32) -> vec3<
 
     var lo : f32 = 0.0;
     var hi : f32 = 1.0;
-    for (var i : u32 = 0u; i < 14u; i = i + 1u) {
+    for (var i : u32 = 0u; i < 16u; i = i + 1u) {
         let t = 0.5 * (lo + hi);
         let v = mul_rm3(m, oklab_to_xyz_d65(vec3<f32>(lab.x, lab.yz * t)));
         if (in_unit_cube(v)) { lo = t; } else { hi = t; }
@@ -325,15 +284,67 @@ fn gamut_compress_to_cs(xyz : vec3<f32>, dst_cs : u32, soft_knee : f32) -> vec3<
     return clamp(mul_rm3(m, oklab_to_xyz_d65(vec3<f32>(lab.x, lab.yz * lo))), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn sample_monitor_lut33(rgb : vec3<f32>) -> vec3<f32> {
-    // Texel-center remap for exact 33^3 hardware trilinear interpolation
-    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    let uvw = (c * 32.0 + vec3<f32>(0.5)) / 33.0;
-    return textureSampleLevel(t_lut33, s_lut33, uvw, 0.0).rgb;
+fn lut_texel(p: vec3<i32>) -> vec3<f32> {
+    return textureLoad(t_lut33, min(p, vec3<i32>(32)), 0).rgb;
 }
 
-fn apply_output_transform(working_rgb : vec3<f32>) -> vec3<f32> {
-    let work_lin = select(eotf_3(u_params.working_space, working_rgb), working_rgb, u_params.working_is_linear != 0u);
+// Same six tetrahedra and R-fastest addressing as sample_lut_33_tetrahedral.
+fn sample_monitor_lut33(rgb: vec3<f32>) -> vec3<f32> {
+    let coord = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * 32.0;
+    let base = vec3<i32>(coord);
+    let f = fract(coord);
+    let c0 = lut_texel(base);
+    let c3 = lut_texel(base + vec3<i32>(1));
+    let r = vec3<i32>(1, 0, 0);
+    let g = vec3<i32>(0, 1, 0);
+    let b = vec3<i32>(0, 0, 1);
+    var a1 = r;
+    var a2 = g;
+    if (f.r >= f.g) {
+        if (f.b > f.r) { a1 = b; a2 = r; }
+        else if (f.b > f.g) { a2 = b; }
+    } else {
+        a1 = g;
+        a2 = r;
+        if (f.b >= f.g) { a1 = b; a2 = g; }
+        else if (f.b >= f.r) { a2 = b; }
+    }
+    let c1 = lut_texel(base + a1);
+    let c2 = lut_texel(base + a1 + a2);
+    let a3 = vec3<i32>(1) - a1 - a2;
+    return c0 + (c1 - c0) * dot(f, vec3<f32>(a1)) + (c2 - c1) * dot(f, vec3<f32>(a2))
+              + (c3 - c2) * dot(f, vec3<f32>(a3));
+}
+
+fn finite_rgb(rgb: vec3<f32>) -> vec3<f32> {
+    let exponent = bitcast<vec3<u32>>(rgb) & vec3<u32>(0x7f800000u);
+    return select(rgb, vec3<f32>(0.0), exponent == vec3<u32>(0x7f800000u));
+}
+
+fn finite_alpha(v: f32) -> f32 {
+    return select(v, 1.0, (bitcast<u32>(v) & 0x7f800000u) == 0x7f800000u);
+}
+
+fn apply_output_transform(src : vec3<f32>) -> vec3<f32> {
+    if (u_params.soft_proof_mode > PROOF_REC2020) { return vec3<f32>(0.0); }
+    let working_rgb = finite_rgb(src);
+    let extended = u_params.display_mode == DISPLAY_SCRGB_FP16 ||
+        (u_params.preserve_extended_p3 != 0u && (u_params.display_mode == DISPLAY_EXTENDED_LINEAR_P3 ||
+                                                u_params.target_space == CS_EXTENDED_LINEAR_P3));
+    var work_lin = working_rgb;
+    if (u_params.working_is_linear == 0u) {
+        if (u_params.working_uses_srgb_oetf != 0u && extended) {
+            work_lin = vec3<f32>(kc_decode_extended_srgb(working_rgb.r), kc_decode_extended_srgb(working_rgb.g),
+                                 kc_decode_extended_srgb(working_rgb.b));
+        } else {
+            let curve = select(u_params.working_space, CS_SRGB, u_params.working_uses_srgb_oetf != 0u);
+            work_lin = eotf_3(curve, working_rgb);
+        }
+    }
+    if (u_params.target_space == CS_REC2020 && u_params.working_space == CS_REC2020 &&
+        u_params.soft_proof_mode == PROOF_OFF && u_params.display_mode <= DISPLAY_WIDE_GAMUT_P3) {
+        return oetf_3(CS_REC2020, work_lin);
+    }
     var xyz = mul_rm3(rgb_to_xyz_d65_mat(u_params.working_space), work_lin);
 
     // Optional Soft-Proofing pass
@@ -379,12 +390,18 @@ fn apply_output_transform(working_rgb : vec3<f32>) -> vec3<f32> {
     // macOS / iOS Extended Linear Display P3 (SDR paper-white P3 canvas parity with Metal v8)
     if (u_params.display_mode == DISPLAY_EXTENDED_LINEAR_P3 ||
         u_params.target_space == CS_EXTENDED_LINEAR_P3) {
+        if (u_params.preserve_extended_p3 != 0u) {
+            return mul_rm3(xyz_d65_to_rgb_mat(CS_DISPLAY_P3), xyz);
+        }
         if (did_proof && proof_cs == CS_DISPLAY_P3) { return proof_lin; }
         return gamut_compress_to_cs(xyz, CS_DISPLAY_P3, u_params.soft_knee);
     }
 
     if (did_proof && proof_cs == u_params.target_space) {
         return oetf_3(u_params.target_space, proof_lin);
+    }
+    if (u_params.target_space == CS_REC2020 && u_params.working_space == CS_REC2020) {
+        return oetf_3(CS_REC2020, mul_rm3(xyz_d65_to_rgb_mat(CS_REC2020), xyz));
     }
     let dst_lin = gamut_compress_to_cs(xyz, u_params.target_space, u_params.soft_knee);
     return oetf_3(u_params.target_space, dst_lin);
@@ -394,15 +411,37 @@ fn apply_output_transform(working_rgb : vec3<f32>) -> vec3<f32> {
 // Entry Point 1: Compute Shader (Texture-to-Texture)
 // ---------------------------------------------------------------------------
 
+fn transform_texel(xy : vec2<i32>) -> vec4<f32> {
+    let src = textureLoad(t_source, xy, 0);
+    return vec4<f32>(apply_output_transform(src.rgb), finite_alpha(src.a));
+}
+
+// Round finite f32 values to binary16 before writing. Some backends truncate
+// on texture stores, and older Vulkan implementations cannot use quantizeToF16.
+// Normal values drop 13 fraction bits with a ties-to-even bias. Subnormals
+// are uniformly spaced at 2^-24. Cap finite highlights at the largest half.
+fn round_to_half(v : vec4<f32>) -> vec4<f32> {
+    let x = clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0));
+    let bits = bitcast<vec4<u32>>(x);
+    let odd = (bits >> vec4<u32>(13u)) & vec4<u32>(1u);
+    let normal = bitcast<vec4<f32>>((bits + vec4<u32>(0xfffu) + odd) & vec4<u32>(0xffffe000u));
+    let subnormal = round(x * 16777216.0) / 16777216.0;
+    return select(normal, subnormal, abs(x) < vec4<f32>(1.0 / 16384.0));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_output_transform(@builtin(global_invocation_id) gid : vec3<u32>) {
-    let dims = textureDimensions(t_source);
-    if (gid.x >= dims.x || gid.y >= dims.y) {
-        return;
-    }
-    let src = textureLoad(t_source, vec2<i32>(gid.xy), 0);
-    let out_rgb = apply_output_transform(src.rgb);
-    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(out_rgb, src.a));
+    if (any(gid.xy >= min(textureDimensions(t_source), textureDimensions(t_out)))) { return; }
+    let xy = vec2<i32>(gid.xy);
+    textureStore(t_out, xy, round_to_half(transform_texel(xy)));
+}
+
+// Optional export and metering path. Hosts bind only the chosen output texture.
+@compute @workgroup_size(8, 8, 1)
+fn cs_output_transform_f32(@builtin(global_invocation_id) gid : vec3<u32>) {
+    if (any(gid.xy >= min(textureDimensions(t_source), textureDimensions(t_out_f32)))) { return; }
+    let xy = vec2<i32>(gid.xy);
+    textureStore(t_out_f32, xy, transform_texel(xy));
 }
 
 // ---------------------------------------------------------------------------
@@ -460,5 +499,5 @@ fn fs_output_transform(in_v : VsOut) -> @location(0) vec4<f32> {
             out_rgb = mix(out_rgb, vec3<f32>(0.85), 0.75);
         }
     }
-    return vec4<f32>(out_rgb, sample_rgba.a);
+    return vec4<f32>(out_rgb, finite_alpha(sample_rgba.a));
 }

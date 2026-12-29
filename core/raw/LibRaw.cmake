@@ -1,0 +1,28 @@
+# Match the macOS decoder pin. Keep LibRaw in a replaceable, separate DLL.
+include(FetchContent)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+set(archive "${CMAKE_CURRENT_LIST_DIR}/../../vendor/LibRaw-42f89c16.zip")
+if(NOT EXISTS "${archive}")
+    set(archive "https://codeload.github.com/LibRaw/LibRaw/zip/42f89c165763272a5482a254c446337f8048e0df")
+endif()
+FetchContent_Declare(koma_libraw
+    URL "${archive}"
+    URL_HASH SHA256=95a5c092fd12c16359b8a13afac58bf1b4aaad50e27d2c9221f275c496b79ca2
+    SOURCE_SUBDIR no_cmake)
+FetchContent_MakeAvailable(koma_libraw)
+file(GLOB_RECURSE raw_sources CONFIGURE_DEPENDS "${koma_libraw_SOURCE_DIR}/src/*.cpp")
+list(FILTER raw_sources EXCLUDE REGEX "_ph\\.cpp$")
+add_library(raw-koma SHARED ${raw_sources})
+target_include_directories(raw-koma SYSTEM PUBLIC "${koma_libraw_SOURCE_DIR}")
+set_property(TARGET raw-koma PROPERTY CXX_EXTENSIONS ON)
+target_compile_definitions(raw-koma PRIVATE LIBRAW_BUILDLIB _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
+if(WIN32)
+    set_target_properties(raw-koma PROPERTIES PREFIX "lib")
+    target_link_libraries(raw-koma PRIVATE ws2_32)
+    target_compile_definitions(raw-koma PUBLIC LIBRAW_WIN32_DLLDEFS LIBRAW_WIN32_UNICODEPATHS NOMINMAX)
+    if(MINGW)
+        target_link_options(raw-koma PRIVATE -static -static-libstdc++ -static-libgcc)
+    endif()
+endif()

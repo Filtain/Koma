@@ -35,13 +35,47 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure & build core + platform CMS (CMake)
+      - name: Validate generated color and film sources
+        if: matrix.os == 'ubuntu-latest'
+        run: make verify-generated
+
+      - name: Install Linux color, RAW and software Vulkan dependencies
+        if: matrix.os == 'ubuntu-latest'
         run: |
-          cmake -S . -B build-core
+          sudo apt-get update
+          sudo apt-get install -y pkg-config liblcms2-dev libsqlite3-dev libraw-dev libvulkan-dev mesa-vulkan-drivers
+          python3 -m venv .ci-venv
+          .ci-venv/bin/python -m pip install --quiet numpy wgpu==0.33.0
+
+      - name: Configure & build core + platform CMS (CMake)
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            flags+=(-DKOMA_USE_LCMS2=ON -DKOMA_BUILD_RAW_HELPER=ON)
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            flags+=(-DKOMA_BUILD_WINDOWS=ON -DKOMA_WINDOWS_SMOKE=ON -DKOMA_WINDOWS_SELECTION=OFF)
+          fi
+          cmake -S . -B build-core "${flags[@]}"
           cmake --build build-core --config Debug --parallel
 
       - name: Run cross-platform CMS unit tests (CTest)
         run: ctest --test-dir build-core --output-on-failure -C Debug
+
+      - name: Stage the Windows app and verify native image IO on synthetic files
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          cmake --install build-core --config Debug --prefix build-staged
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\tests\windows\Smoke.ps1 -Stage .\build-staged -RunDir .\build-io -IoOnly `
+            -IoTest .\build-core\apps\windows\Debug\test_windows_io.exe
+
+      - name: Compare WebGPU with the CPU color reference
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          .ci-venv/bin/python -B tests/core/gpu_parity.py build-core/output_reference --wgsl
 
       - name: Syntax-check shared Desktop Studio Web UI
         if: matrix.os == 'ubuntu-latest'
@@ -50,6 +84,7 @@ jobs:
           for f in ui/studio-web/*.js; do
             node --check "$f"
           done
+          node tests/core/test_desktop_bridge.js
 
   macos-app-and-e2e:
     name: macOS App Bundle & E2E Darkroom Suite
@@ -71,11 +106,21 @@ jobs:
           export PATH="$PWD/.ci-venv/bin:$PATH"
           PYTHON="$PWD/.ci-venv/bin/python" bash apps/macos/scripts/build.sh build/release/Koma.app
 
+      - name: Verify incremental builds, header independence and Metal color parity
+        run: |
+          export PATH="$PWD/.ci-venv/bin:$PATH"
+          make -j4 -C apps/macos check-headers
+          .ci-venv/bin/python -B tests/macos/check_incremental.py
+          make macos-color-test PYTHON="$PWD/.ci-venv/bin/python"
+
       - name: Verify bundle metadata & headless CLI
         run: |
           APP="$PWD/build/release/Koma.app"
           codesign --verify --strict --deep "$APP"
           .ci-venv/bin/python -B tests/macos/p7.py "$APP"
+          .ci-venv/bin/python -B tests/macos/color_management.py "$APP"
+          .ci-venv/bin/python -B tests/macos/catalog_replay.py "$APP"
+          .ci-venv/bin/python -B tests/macos/catalog_recovery.py "$APP"
           .ci-venv/bin/python -B tests/macos/agent.py "$APP"
           .ci-venv/bin/python -B tests/macos/agent_multiclient.py "$APP"
 

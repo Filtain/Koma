@@ -2,6 +2,8 @@
 // Abstracts macOS WKWebView (`webkit.messageHandlers.chromafilm` + `chromafilm://app`)
 // and Windows WebView2 (`chrome.webview.postMessage` + `https://koma.local`).
 (() => {
+  const version = 1;
+  let catalogSerial;
   function detectPlatform() {
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.chromafilm) {
       return "macos";
@@ -10,6 +12,10 @@
       return "windows";
     }
     return "browser";
+  }
+
+  if (typeof document !== "undefined" && document.documentElement?.dataset) {
+    document.documentElement.dataset.platform = detectPlatform();
   }
 
   function resolveAssetOrigin(platform) {
@@ -21,12 +27,13 @@
   }
 
   function post(action, payload = {}) {
-    const msg = { action, ...(payload && typeof payload === "object" ? payload : {}) };
+    const msg = { ...(payload && typeof payload === "object" ? payload : {}), action, protocol: version };
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.chromafilm) {
       window.webkit.messageHandlers.chromafilm.postMessage(msg);
       return true;
     }
     if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+      if (catalogSerial !== undefined) msg.catalogSerial = catalogSerial;
       window.chrome.webview.postMessage(msg);
       return true;
     }
@@ -60,22 +67,29 @@
     return p === "macos" || p === "windows";
   }
 
-  // Forward Windows WebView2 host-to-web JSON events into window.ChromaUI callbacks.
-  if (window.chrome && window.chrome.webview && typeof window.chrome.webview.addEventListener === "function") {
-    window.chrome.webview.addEventListener("message", (event) => {
-      const data = event && event.data;
-      if (!data || typeof data !== "object") return;
-      const fn = data.method && window.ChromaUI && window.ChromaUI[data.method];
-      if (typeof fn === "function") {
-        fn(data.payload);
-      }
-    });
+  // Events and editor commands are distinct surfaces. Both native hosts use
+  // this receiver, so platform-specific transport cannot change the dispatch.
+  function receive(data) {
+    if (!data || typeof data !== "object" || (data.protocol != null && data.protocol !== version)) return false;
+    const api = window.ChromaNative;
+    const {method, payload} = data;
+    if (!api || typeof method !== "string" || !/^on[A-Z]/.test(method) ||
+        !Object.prototype.hasOwnProperty.call(api, method) || typeof api[method] !== "function") return false;
+    if (method === "onEngineReady" && Number.isSafeInteger(payload?.catalogSerial)) catalogSerial = payload.catalogSerial;
+    api[method](payload);
+    return true;
+  }
+
+  if (window.chrome?.webview?.addEventListener) {
+    window.chrome.webview.addEventListener("message", event => receive(event?.data));
   }
 
   window.KomaBridge = Object.freeze({
     get platform() { return detectPlatform(); },
     get assetOrigin() { return resolveAssetOrigin(detectPlatform()); },
+    version,
     isNative,
+    receive,
     post,
     url,
   });

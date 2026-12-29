@@ -42,7 +42,7 @@ def verify_headless(app: Path):
         make_test_images(src)
         with Koma(app, src, dst) as k:
             desc = k.call("koma_describe")
-            assert desc["renderVersion"] == 8
+            assert desc["renderVersion"] == 9
             caps = desc["capabilities"]
             assert caps["diagnostics"] is True and caps["referenceMatch"] is True
             assert caps["dualTrack"] is True and caps["culling"] is True

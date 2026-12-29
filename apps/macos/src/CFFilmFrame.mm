@@ -1,3 +1,4 @@
+#include "koma_layout.hpp"
 #import "CFFilmFrame.hpp"
 
 #import <Cocoa/Cocoa.h>
@@ -10,22 +11,12 @@
 #include <cstdio>
 #include <ctime>
 #include <string>
-#include <unordered_map>
+#include "../../../core/recipes/koma_catalog.hpp"
 #include <vector>
 
 namespace {
 
-enum class StockEdgeKind {
-    KodakC41,
-    FujiC41,
-    CinemaECN2,
-    SlideE6,
-    Kodachrome,
-    KodakBW,
-    IlfordBW,
-    FujiBW,
-    AltC41,
-};
+using koma::recipes::StockEdgeKind;
 
 struct StockEdgeSpec {
     std::string top_stamp;      // Primary manufacturer edge imprint
@@ -37,62 +28,11 @@ struct StockEdgeSpec {
     int notch_pattern;          // 0=Kodak V-V-U, 1=Fuji Sq-V, 2=Ilford U-U, 3=Kodak Tri-V, 4=Fuji Double-V
 };
 
-static const std::unordered_map<std::string, StockEdgeSpec>& stock_edge_table() {
-    static const std::unordered_map<std::string, StockEdgeSpec> kTable = {
-        // Kodak C-41 Color Negative
-        {"portra400_documentary", {"KODAK 400 PORTRA",        "400 PORTRA  EP  7041",    "KODAK PORTRA 400  4×5",       StockEdgeKind::KodakC41,   false, false, 0}},
-        {"portra160_portrait",    {"KODAK 160 PORTRA",        "160 PORTRA  EP  7012",    "KODAK PORTRA 160  4×5",       StockEdgeKind::KodakC41,   false, false, 0}},
-        {"portra800_warm",        {"KODAK 800 PORTRA",        "800 PORTRA  EP  7083",    "KODAK PORTRA 800  4×5",       StockEdgeKind::KodakC41,   false, false, 0}},
-        {"gold200_vintage",       {"KODAK 200-7",             "KODAK GOLD 200  GB 200",  "KODAK GOLD 200  4×5",         StockEdgeKind::KodakC41,   false, false, 0}},
-        {"ektar100_vivid",        {"KODAK EKTAR 100",         "EKTAR 100  EF  5018",     "KODAK EKTAR 100  4×5",        StockEdgeKind::KodakC41,   false, false, 3}},
-        {"ultramax400_street",    {"KODAK GC 400-8",          "KODAK ULTRAMAX 400",      "KODAK ULTRAMAX 400  4×5",     StockEdgeKind::KodakC41,   false, false, 0}},
-        {"colorplus200_retro",    {"KODAK 200-6",             "COLORPLUS 200  VR 200",   "KODAK COLORPLUS 200  4×5",    StockEdgeKind::KodakC41,   false, false, 0}},
-        {"proimage100_sunny",     {"KODAK PROIMAGE 100",      "PRO IMAGE 100  100-4",    "KODAK PRO IMAGE 100  4×5",    StockEdgeKind::KodakC41,   false, false, 0}},
-
-        // Fujifilm C-41 Color Negative
-        {"pro400h_airy",          {"FUJI PRO 400H",           "FUJICOLOR PRO 400H  CH",  "FUJI PRO 400H  4×5",          StockEdgeKind::FujiC41,    false, false, 1}},
-        {"superia_xtra400",       {"FUJI 400-8  CH",          "SUPERIA X-TRA 400",       "FUJI SUPERIA 400  4×5",       StockEdgeKind::FujiC41,    false, false, 1}},
-        {"fujicolor_c200",        {"FUJI 200  CA",            "FUJICOLOR C200  CA-24",   "FUJICOLOR C200  4×5",         StockEdgeKind::FujiC41,    false, false, 1}},
-        {"superia_premium400",    {"FUJI SUPERIA PREMIUM",    "FUJI 400  CN  JAPAN",     "FUJI PREMIUM 400  4×5",       StockEdgeKind::FujiC41,    false, false, 1}},
-        {"natura1600_night",      {"FUJI NATURA 1600",        "FUJI 1600  CU  NP",       "FUJI NATURA 1600  4×5",       StockEdgeKind::FujiC41,    false, false, 4}},
-
-        // Alternative C-41
-        {"harman_phoenix200",     {"HARMAN PHOENIX 200",      "PHOENIX 200  MOBBERLEY",  "HARMAN PHOENIX 200  4×5",     StockEdgeKind::AltC41,     false, false, 2}},
-        {"agfa_vista200",         {"AGFA VISTA 200",          "AGFAPHOTO VISTA PLUS",    "AGFA VISTA 200  4×5",         StockEdgeKind::AltC41,     false, false, 2}},
-        {"lomo_metropolis",       {"LOMO METROPOLIS",         "LOMOGRAPHY XR 100-400",   "LOMO METROPOLIS  4×5",        StockEdgeKind::AltC41,     false, false, 2}},
-
-        // Cinema ECN-2 & CineStill
-        {"vision3_500t",          {"KODAK 5219  500T",        "KJ 24 8814  1204+08",     "KODAK VISION3 500T  4×5",     StockEdgeKind::CinemaECN2, false, false, 3}},
-        {"vision3_250d",          {"KODAK 5207  250D",        "KJ 18 4429  0842+12",     "KODAK VISION3 250D  4×5",     StockEdgeKind::CinemaECN2, false, false, 3}},
-        {"vision3_50d",           {"KODAK 5203  50D",         "KJ 09 2217  0416+04",     "KODAK VISION3 50D  4×5",      StockEdgeKind::CinemaECN2, false, false, 3}},
-        {"cinestill800t_cinema",  {"CINESTILL 800T",          "800T  5219-R  C-41",      "CINESTILL 800T  4×5",         StockEdgeKind::CinemaECN2, false, false, 3}},
-        {"cinestill400d_cinema",  {"CINESTILL 400D",          "400D  DYNAMIC  C-41",     "CINESTILL 400D  4×5",         StockEdgeKind::CinemaECN2, false, false, 3}},
-        {"cinestill50d_cinema",   {"CINESTILL 50D",           "50D  5203-R  C-41",       "CINESTILL 50D  4×5",          StockEdgeKind::CinemaECN2, false, false, 3}},
-        {"eterna250d_cinema",     {"FUJI 8563  ETERNA",       "FJ 63 3108  0914+06",     "FUJI ETERNA 250D  4×5",       StockEdgeKind::CinemaECN2, false, false, 4}},
-
-        // Slide / Reversal (E-6 & K-14)
-        {"velvia50_slide",        {"FUJI RVP 50",             "FUJICHROME VELVIA 50",    "FUJI VELVIA 50  RVP 4×5",     StockEdgeKind::SlideE6,    false, true,  4}},
-        {"provia100f_slide",      {"FUJI RDP III",            "FUJICHROME PROVIA 100F",  "FUJI PROVIA 100F  RDP 4×5",   StockEdgeKind::SlideE6,    false, true,  1}},
-        {"ektachrome_e100",       {"KODAK E100",              "EKTACHROME E100  E-6",    "KODAK EKTACHROME E100  4×5",  StockEdgeKind::SlideE6,    false, true,  3}},
-        {"kodachrome64_slide",    {"KODACHROME 64",           "KR 135  SAFETY FILM",     "KODACHROME 64  4×5",          StockEdgeKind::Kodachrome, false, true,  3}},
-
-        // Black & White
-        {"trix400_bw",            {"KODAK 400TX",             "KODAK SAFETY FILM 5063",  "KODAK TRI-X 320  4×5",        StockEdgeKind::KodakBW,    true,  false, 3}},
-        {"hp5plus400_bw",         {"ILFORD HP5 PLUS",         "ILFORD HP5 PLUS 400",     "ILFORD HP5 PLUS  4×5",        StockEdgeKind::IlfordBW,   true,  false, 2}},
-        {"fp4plus125_bw",         {"ILFORD FP4 PLUS",         "ILFORD FP4 PLUS 125",     "ILFORD FP4 PLUS  4×5",        StockEdgeKind::IlfordBW,   true,  false, 2}},
-        {"acros100ii_bw",         {"FUJI 100 ACROS II",       "NEOPAN 100 ACROS II",     "FUJI ACROS 100 II  4×5",      StockEdgeKind::FujiBW,     true,  false, 1}},
-        {"doublex5222_bw",        {"EASTMAN 5222",            "KODAK DOUBLE-X  5222",    "KODAK DOUBLE-X 5222  4×5",    StockEdgeKind::KodakBW,    true,  false, 3}},
-        {"tmax400_bw",            {"KODAK 400TMY-2",          "KODAK T-MAX 400",         "KODAK T-MAX 400  4×5",        StockEdgeKind::KodakBW,    true,  false, 0}},
-        {"delta3200_bw",          {"ILFORD DELTA 3200",       "DELTA 3200 PROFESSIONAL", "ILFORD DELTA 3200  4×5",      StockEdgeKind::IlfordBW,   true,  false, 2}},
-        {"xp2super400_bw",        {"ILFORD XP2 SUPER",        "ILFORD XP2 SUPER 400",    "ILFORD XP2 SUPER  4×5",       StockEdgeKind::IlfordBW,   true,  false, 2}},
-    };
-    return kTable;
-}
-
 static StockEdgeSpec lookup_stock_spec(const std::string& recipeId, const std::string& fallbackCode) {
-    const auto& tbl = stock_edge_table();
-    auto it = tbl.find(recipeId);
-    if (it != tbl.end()) return it->second;
+    if (const auto* s = koma::recipes::find_stock(recipeId)) {
+        const auto& e = s->edge;
+        return {e.top, e.bottom, e.sheet, e.kind, s->signature.isBW, s->positive, e.notch};
+    }
     StockEdgeSpec def{};
     def.top_stamp = fallbackCode.empty() ? "KOMA 400" : fallbackCode;
     def.bottom_stamp = "SAFETY FILM  DX";
@@ -113,28 +53,7 @@ static uint32_t fnv1a_32(const std::string& s) {
     return h;
 }
 
-static void parse_ymd_digits(const std::string& s, int& y, int& m, int& d, bool& ok) {
-    ok = false;
-    std::vector<int> nums;
-    int cur = -1;
-    for (char c : s) {
-        if (c >= '0' && c <= '9') {
-            cur = (cur < 0) ? (c - '0') : (cur * 10 + (c - '0'));
-        } else if (cur >= 0) {
-            nums.push_back(cur);
-            cur = -1;
-            if (nums.size() >= 3) break;
-        }
-    }
-    if (cur >= 0 && nums.size() < 3) nums.push_back(cur);
-    if (nums.size() >= 3 && nums[0] >= 1970 && nums[0] <= 2099 &&
-        nums[1] >= 1 && nums[1] <= 12 && nums[2] >= 1 && nums[2] <= 31) {
-        y = nums[0];
-        m = nums[1];
-        d = nums[2];
-        ok = true;
-    }
-}
+using koma::layout::parse_ymd_digits;
 
 // ---------------------------------------------------------------------------
 // Authentic Chamfered 7-Segment LED Vector Renderer (Quartz Date Back)
@@ -587,23 +506,7 @@ static void draw_photo_in_gate(CGContextRef ctx, CGImageRef photo, CGRect photoR
     CGContextRestoreGState(ctx);
 }
 
-struct FilmLayout {
-    size_t width,height;
-    CGFloat band,gap;
-};
-
-static FilmLayout film_layout(size_t w,size_t h,float format) {
-    CGFloat edge=std::min(w,h);
-    if (format>75) {
-        CGFloat side=std::max(std::round(edge*.056),24.);
-        CGFloat bottom=std::max(std::round(edge*.070),30.);
-        return {size_t(w+2*side),size_t(h+side+bottom),side,bottom};
-    }
-    bool medium=format>42;
-    CGFloat band=std::max(std::round(edge*(medium ? .072 : .148)),medium?26.:44.);
-    CGFloat gap=std::max(std::round(edge*(medium ? .026 : .028)),10.);
-    return {size_t(w+2*(h>w?band:gap)),size_t(h+2*(h>w?gap:band)),band,gap};
-}
+using koma::layout::filmLayout;
 
 // Render 135 (35mm) or Half-Frame (18mm) film border onto a landscape-oriented strip
 // (For portrait images, we build a temporary rotated context or directly lay out vertical sprockets cleanly!)
@@ -621,7 +524,7 @@ static CGImageRef render_35mm_or_half_border(CGImageRef photo,
     // visually refined to ~14.2% each side so the photo stays commanding while sprockets & edge text remain 100% authentic & crisp!)
     const CGFloat shortEdge   = static_cast<CGFloat>(std::min(W, H));
     const CGFloat longEdge    = static_cast<CGFloat>(std::max(W, H));
-    auto [cw,ch,rebateBand,interGap]=film_layout(W,H,opt.format_width_mm);
+    auto [cw,ch,rebateBand,interGap]=filmLayout(W,H,opt.format_width_mm);
 
     const CGRect photoRect = portrait
         ? CGRectMake(rebateBand, interGap, W, H)
@@ -737,7 +640,7 @@ static CGImageRef render_120_border(CGImageRef photo,
     const bool portrait = (H > W);
 
     const CGFloat longEdge   = static_cast<CGFloat>(std::max(W, H));
-    auto [cw,ch,rebateBand,interGap]=film_layout(W,H,opt.format_width_mm);
+    auto [cw,ch,rebateBand,interGap]=filmLayout(W,H,opt.format_width_mm);
 
     const CGRect photoRect = portrait
         ? CGRectMake(rebateBand, interGap, W, H)
@@ -804,7 +707,7 @@ static CGImageRef render_4x5_sheet_border(CGImageRef photo,
     const size_t H = CGImageGetHeight(photo);
 
     const CGFloat shortEdge   = static_cast<CGFloat>(std::min(W, H));
-    auto [cw,ch,sideRebate,botRebate]=film_layout(W,H,opt.format_width_mm);
+    auto [cw,ch,sideRebate,botRebate]=filmLayout(W,H,opt.format_width_mm);
     const CGRect photoRect = CGRectMake(sideRebate, botRebate, W, H);
 
     if (outInset) {
@@ -909,29 +812,7 @@ std::string cf_extract_photo_date_ymd(NSString* filePath, NSString* capturedAt) 
 }
 
 std::string cf_format_quartz_date(const std::string& rawDate, int dateStyle) {
-    int y = 0, m = 0, d = 0;
-    bool ok = false;
-    parse_ymd_digits(rawDate, y, m, d, ok);
-    if (!ok) {
-        // If user entered a custom formatted string (e.g. "'98 07 14"), respect it verbatim!
-        if (!rawDate.empty()) return rawDate;
-        std::time_t now = std::time(nullptr);
-        std::tm tmBuf{};
-        localtime_r(&now, &tmBuf);
-        y = tmBuf.tm_year + 1900;
-        m = tmBuf.tm_mon + 1;
-        d = tmBuf.tm_mday;
-    }
-    char buf[32];
-    int yy = y % 100;
-    if (dateStyle == 1) {
-        std::snprintf(buf, sizeof(buf), "%04d.%02d.%02d", y, m, d);
-    } else if (dateStyle == 2) {
-        std::snprintf(buf, sizeof(buf), "%02d %02d '%02d", m, d, yy);
-    } else {
-        std::snprintf(buf, sizeof(buf), "'%02d %02d %02d", yy, m, d);
-    }
-    return buf;
+    return koma::layout::formatDate(rawDate,dateStyle);
 }
 
 void cf_parse_film_frame_options(NSDictionary* dict,
@@ -979,7 +860,7 @@ void cf_parse_film_frame_options(NSDictionary* dict,
 
 CGSize cf_frame_extent(CGSize input,const CFFilmFrameOptions& opt) {
     if (opt.enable_film_border) {
-        auto strip=film_layout(input.width,input.height,opt.format_width_mm);
+        auto strip=filmLayout(input.width,input.height,opt.format_width_mm);
         input=CGSizeMake(strip.width,strip.height);
     }
     return opt.mount ? cf_mount_extent(input,opt) : input;
@@ -1089,12 +970,7 @@ CGImageRef cf_compose_half_frame_diptych(CGImageRef leftPhoto,
     const double hR0 = double(CGImageGetHeight(rightSrc));
 
     // Match both half-frames to a shared crisp height (capped to 4200px to keep memory safe)
-    const size_t targetH = static_cast<size_t>(std::clamp(std::max(hL0, hR0), 320.0, 4200.0));
-    const size_t wL = std::max<size_t>(1, static_cast<size_t>(std::lround(targetH * (wL0 / std::max(1.0, hL0)))));
-    const size_t wR = std::max<size_t>(1, static_cast<size_t>(std::lround(targetH * (wR0 / std::max(1.0, hR0)))));
-    const double clampedSeptum = std::clamp(septumPct, 0.006, 0.06);
-    const size_t septumPx = std::max<size_t>(4, static_cast<size_t>(std::lround((wL + wR) * clampedSeptum)));
-
+    const auto [wL,wR,targetH,septumPx]=koma::layout::diptych(wL0,hL0,wR0,hR0,septumPct);
     const size_t innerW = wL + septumPx + wR;
     const size_t innerH = targetH;
 
@@ -1217,27 +1093,6 @@ CGImageRef cf_compose_half_frame_diptych(CGImageRef leftPhoto,
 // Physical-Scale Light Table / Contact Sheet Exporter
 // ---------------------------------------------------------------------------
 
-static void physical_gate_mm(float formatMm, double imgAspect, double& outWmm, double& outHmm) {
-    double a = std::clamp(imgAspect, 0.35, 3.0);
-    if (formatMm <= 20.0f) {
-        // Half-frame: 18x24mm (short side 18mm, long side 24mm)
-        if (a <= 1.0) { outWmm = 18.0; outHmm = 18.0 / a; }
-        else { outHmm = 18.0; outWmm = 18.0 * a; }
-    } else if (formatMm <= 42.0f) {
-        // 135 film: 36x24mm
-        if (a >= 1.0) { outWmm = 36.0; outHmm = 36.0 / a; }
-        else { outHmm = 36.0; outWmm = 36.0 * a; }
-    } else if (formatMm <= 75.0f) {
-        // 120 medium format: 56mm roll height (6x4.5, 6x6, 6x7)
-        if (a >= 1.0) { outHmm = 56.0; outWmm = std::clamp(56.0 * a, 42.0, 84.0); }
-        else { outWmm = 56.0; outHmm = std::clamp(56.0 / a, 42.0, 84.0); }
-    } else {
-        // 4x5 large format sheet: ~100x125mm
-        if (a >= 1.0) { outHmm = 100.0; outWmm = std::clamp(100.0 * a, 90.0, 140.0); }
-        else { outWmm = 100.0; outHmm = std::clamp(100.0 / a, 90.0, 140.0); }
-    }
-}
-
 CGImageRef cf_render_contact_sheet(NSArray<NSDictionary*>* items,
                                    NSString* title,
                                    int theme,
@@ -1280,7 +1135,7 @@ CGImageRef cf_render_contact_sheet(NSArray<NSDictionary*>* items,
         NSString* lbl = [it[@"label"] isKindOfClass:NSString.class] ? it[@"label"] : @"";
         double aspect = double(CGImageGetWidth(img)) / std::max(1.0, double(CGImageGetHeight(img)));
         double wMm = 36.0, hMm = 24.0;
-        physical_gate_mm(fmt, aspect, wMm, hMm);
+        koma::layout::physicalGate(fmt, aspect, wMm, hMm);
 
         double boxW = wMm + rebateMm * 2.0;
         double boxH = hMm + rebateMm * 2.0 + captionMm;

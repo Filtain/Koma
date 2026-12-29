@@ -5,6 +5,8 @@
 #include <math.h>
 #include "KomaMasks.hpp"
 #include "KomaPhoto.hpp"
+#include "koma_catalog_store.hpp"
+#include "koma_snapshot.hpp"
 
 // Linear RGB values measured on an 18% card. Empty means automatic metering.
 static bool valid_raw_gray(id sample) {
@@ -12,13 +14,13 @@ static bool valid_raw_gray(id sample) {
     if (![sample isKindOfClass:NSArray.class]) return false;
     if (![sample count]) return true;
     if ([sample count] != 3) return false;
+    std::vector<double> values;
     for (id v in sample) {
         if (![v isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)v)==CFBooleanGetTypeID())
             return false;
-        double x=[v doubleValue];
-        if (!isfinite(x) || x < .012 || x > .95) return false;
+        values.push_back([v doubleValue]);
     }
-    return true;
+    return koma::edit::validCard(values);
 }
 
 // Reject malformed persisted types before any native renderer reads them.
@@ -83,13 +85,13 @@ static NSDictionary* inspect_catalog_copy(NSString* dest, bool checkFiles) {
         return n;
     };
     sqlite3_exec(db,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;",nullptr,nullptr,nullptr);
-    bool ok=scalar("SELECT count(*) FROM pragma_integrity_check WHERE integrity_check!='ok'")==0 &&
+    bool ok=koma::catalog::Store::schemaReadable(db) && scalar("SELECT count(*) FROM pragma_integrity_check WHERE integrity_check!='ok'")==0 &&
         scalar("SELECT count(*) FROM pragma_foreign_key_check")==0 &&
-        scalar("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('photos','albums','album_photos','variants'))")==0 &&
-        (scalar("SELECT count(*) FROM pragma_table_info('photos')")==17 || scalar("SELECT count(*) FROM pragma_table_info('photos')")==22) &&
+        scalar("SELECT count(*) FROM sqlite_master WHERE type IN ('trigger','view') OR (type='table' AND name NOT IN ('photos','albums','album_photos','variants','koma_meta','edit_history'))")==0 &&
+        (scalar("SELECT count(*) FROM pragma_table_info('photos')")>=17 && scalar("SELECT count(*) FROM pragma_table_info('photos')")<=22) &&
         scalar("SELECT count(*) FROM albums WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR name IS NULL OR created_at IS NULL")==0 &&
         scalar("SELECT count(*) FROM album_photos WHERE added_at IS NULL OR album_id NOT IN (SELECT id FROM albums) OR photo_id NOT IN (SELECT id FROM photos)")==0 &&
-        scalar("SELECT count(*) FROM photos WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR path IS NULL OR path NOT LIKE '/%' OR rating NOT BETWEEN 0 AND 5")==0;
+        scalar("SELECT count(*) FROM photos WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR path IS NULL OR (path NOT LIKE '/%' AND path NOT GLOB '[a-zA-Z]:[\\/]*') OR rating NOT BETWEEN 0 AND 5")==0;
     if (ok && scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='variants'")==1) {
         ok=scalar("SELECT count(*) FROM pragma_table_info('variants')")==6 &&
             scalar("SELECT count(*) FROM variants WHERE id IS NULL OR length(id)!=16 OR id GLOB '*[^a-f0-9]*' OR photo_id IS NULL OR photo_id NOT IN (SELECT id FROM photos) OR name IS NULL OR created_at IS NULL OR updated_at IS NULL")==0;
@@ -134,11 +136,8 @@ static NSDictionary* inspect_catalog_copy(NSString* dest, bool checkFiles) {
     // SQLite recovery may silently ignore a partial or damaged WAL tail.
     // Check the recovered frame count before accepting this private snapshot.
     if (ok && walBytes) {
-        int frames=-1, checkpointed=-1;
-        int64_t pageSize=scalar("PRAGMA page_size");
-        ok=pageSize>0 && sqlite3_exec(db,"PRAGMA query_only=OFF",nullptr,nullptr,nullptr)==SQLITE_OK &&
-            sqlite3_wal_checkpoint_v2(db,"main",SQLITE_CHECKPOINT_FULL,&frames,&checkpointed)==SQLITE_OK &&
-            frames>=0 && frames==checkpointed && walBytes==32+uint64_t(frames)*(pageSize+24);
+        try { koma::catalog::snapshot::checkpoint(db,walBytes); }
+        catch (...) { ok=false; }
     }
     sqlite3_close(db);
     if (!ok || albums<0) return nil;
@@ -152,25 +151,8 @@ static inline NSDictionary* snapshot_catalog(NSString* original, NSString* stage
     if ([fm fileExistsAtPath:stage] || ![fm createDirectoryAtPath:stage withIntermediateDirectories:NO
         attributes:@{NSFilePosixPermissions:@0700} error:nil]) return nil;
     NSString* dest=[stage stringByAppendingPathComponent:@"library.sqlite"];
-    // Check the main file before the WAL and again afterwards to detect a concurrent checkpoint.
-    auto unchanged = [&]() {
-        for (NSString* suffix in @[@"",@"-wal"]) {
-            NSString* from=[original stringByAppendingString:suffix];
-            NSString* to=[dest stringByAppendingString:suffix];
-            if (![fm fileExistsAtPath:from] && ![fm fileExistsAtPath:to] && suffix.length) continue;
-            if (![fm contentsEqualAtPath:from andPath:to]) return false;
-        }
-        return [fm contentsEqualAtPath:original andPath:dest] &&
-               ![fm fileExistsAtPath:[original stringByAppendingString:@"-journal"]];
-    };
-    for (NSString* suffix in @[@"",@"-wal"]) {
-        NSString* path=[original stringByAppendingString:suffix];
-        if (suffix.length && ![fm fileExistsAtPath:path]) continue;
-        if (![[fm attributesOfItemAtPath:path error:nil].fileType isEqual:NSFileTypeRegular] ||
-            ![fm copyItemAtPath:path toPath:[dest stringByAppendingString:suffix] error:nil]) return nil;
-    }
-    if (!unchanged() || ![fm attributesOfItemAtPath:dest error:nil].fileSize) return nil;
-    for (NSString* suffix in @[@"",@"-wal"])
-        [fm setAttributes:@{NSFilePosixPermissions:@0600} ofItemAtPath:[dest stringByAppendingString:suffix] error:nil];
-    return inspect_catalog_copy(dest,true);
+    try { koma::catalog::Store::restoreCopy(original.UTF8String,dest.UTF8String); }
+    catch (...) { return nil; }
+    NSDictionary* info=inspect_catalog_copy(dest,true);
+    return info;
 }

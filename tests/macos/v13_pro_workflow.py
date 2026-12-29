@@ -320,6 +320,32 @@ def verify_desktop_exif_xmp_and_ui(app: Path):
             "if (activeCol !== '-1') throw new Error('clearAllFilters broke colorTag button: ' + activeCol);"
             "document.querySelector('#tabs-inspector-mode [data-val=\"film\"]')?.click();"
             "await new Promise(r=>setTimeout(r,100));"
+            "const activePid = document.querySelector('.filmstrip-item.active')?.dataset?.photoId || window.ChromaUI.getLibraryPhotos()[0]?.id;"
+            "const st0 = window.ChromaUI.agent({ name: 'koma_editor_state', photoId: activePid, arguments: {} });"
+            "if (!st0.ok || !st0.photoId) throw new Error('editor_state failed: ' + JSON.stringify(st0));"
+            "const origExp = st0.edit.userExposureEv || 0;"
+            "const pRes1 = window.ChromaUI.agent({ name: 'koma_editor_apply', photoId: st0.photoId, arguments: { revision: st0.revision, mode: 'propose', proposalTitle: 'Pro 400H Airy', proposalSummary: 'Clean overcast highlights', edit: { userExposureEv: 0.35 } } });"
+            "if (!pRes1.ok || !pRes1.proposed || pRes1.pendingProposal?.status !== 'pending_review') throw new Error('propose failed: ' + JSON.stringify(pRes1));"
+            "const pBar = document.getElementById('ai-proposal-bar');"
+            "if (!pBar || pBar.hidden) throw new Error('ai-proposal-bar did not open');"
+            "document.getElementById('btn-proposal-compare')?.click();"
+            "document.getElementById('btn-proposal-compare')?.click();"
+            "document.getElementById('btn-proposal-reject')?.click();"
+            "if (!pBar.hidden || window.ChromaUI.getProposalState().lastProposalDecision?.decision !== 'rejected') throw new Error('reject proposal failed');"
+            "const stAfterReject = window.ChromaUI.agent({ name: 'koma_editor_state', photoId: st0.photoId, arguments: {} });"
+            "if (Math.abs((stAfterReject.edit.userExposureEv || 0) - origExp) > 0.01) throw new Error('reject did not restore baseline');"
+            "const pRes2 = window.ChromaUI.agent({ name: 'koma_editor_apply', photoId: stAfterReject.photoId, arguments: { revision: stAfterReject.revision, mode: 'propose', proposalTitle: 'Copy Look', edit: { userExposureEv: 0.25 } } });"
+            "if (!pRes2.ok || !pRes2.proposed) throw new Error('propose 2 failed');"
+            "document.getElementById('btn-proposal-variant')?.click();"
+            "if (!pBar.hidden || window.ChromaUI.getProposalState().lastProposalDecision?.decision !== 'saved_as_variant') throw new Error('saveProposalAsVariant failed');"
+            "await new Promise(r=>setTimeout(r,200));"
+            "const stForAccept = window.ChromaUI.agent({ name: 'koma_editor_state', photoId: st0.photoId, arguments: {} });"
+            "const pRes3 = window.ChromaUI.agent({ name: 'koma_editor_apply', photoId: stForAccept.photoId, arguments: { revision: stForAccept.revision, mode: 'propose', proposalTitle: 'Accept Look', edit: { userExposureEv: 0.15 } } });"
+            "if (!pRes3.ok || !pRes3.proposed) throw new Error('propose 3 failed');"
+            "document.getElementById('btn-proposal-accept')?.click();"
+            "if (!pBar.hidden || window.ChromaUI.getProposalState().lastProposalDecision?.decision !== 'accepted') throw new Error('acceptProposal failed');"
+            "const stAfterAccept = window.ChromaUI.agent({ name: 'koma_editor_state', photoId: st0.photoId, arguments: {} });"
+            "if (Math.abs((stAfterAccept.edit.userExposureEv || 0) - 0.15) > 0.01) throw new Error('accept did not apply edit');"
             "window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }));"
             "window.dispatchEvent(new KeyboardEvent('keydown', { key: '0', metaKey: true }));"
             "document.getElementById('btn-auto-grade')?.click();"
@@ -393,6 +419,14 @@ def verify_desktop_exif_xmp_and_ui(app: Path):
                         pass
                     time.sleep(0.2)
                 assert st and st.get("photoId")
+                prop_res = k.call("koma_editor_apply", revision=st["revision"], mode="propose",
+                                  proposalTitle="Live IPC Proposal", proposalSummary="Testing native review bar",
+                                  edit={"recipeId": "pro400h_airy", "userExposureEv": 0.18})
+                assert prop_res["ok"] and prop_res.get("proposed") and prop_res["pendingProposal"]["status"] == "pending_review", prop_res
+                st2 = k.state()
+                assert st2.get("pendingProposal", {}).get("title") == "Live IPC Proposal", st2
+                ag_prop = k.call("koma_editor_auto_grade", revision=st2["revision"], intent="airy_jp", propose=True)
+                assert ag_prop["ok"] and ag_prop.get("proposed") and not ag_prop.get("applied") and ag_prop.get("pendingProposal"), ag_prop
                 lut_res = k.editor_export_lut(st["revision"], "live_look.cube", size=33, color_space="displayP3")
                 assert lut_res["ok"] and (out / "live_look.cube").exists()
                 sz, _, trips = parse_cube_lut(out / "live_look.cube")

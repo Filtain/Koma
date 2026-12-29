@@ -8,6 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Koma%20Community%201.0-blue.svg" alt="Koma Community License 1.0" /></a>
   <a href="SPEKTRAFILM_LICENSE.txt"><img src="https://img.shields.io/badge/spektrafilm%20derivatives-CC%20BY--SA%204.0-lightgrey.svg" alt="spektrafilm derivatives: CC BY-SA 4.0" /></a>
   <a href="#快速开始"><img src="https://img.shields.io/badge/macOS-Apple%20Metal-black.svg" alt="macOS: Apple Metal" /></a>
+  <a href="#快速开始"><img src="https://img.shields.io/badge/Windows-x64%20OpenCL-blue.svg" alt="Windows x64 with OpenCL" /></a>
   <a href="docs/Agent.md"><img src="https://img.shields.io/badge/AI%20Agent-MCP%20%C2%B7%20CLI%20%C2%B7%20Python%20%C2%B7%20Skill-emerald.svg" alt="AI Ready: MCP · CLI · Python" /></a>
 </p>
 
@@ -23,10 +24,10 @@
 
 ## 简体中文
 
-> **Koma 是一款免费使用、源码公开的专业调色软件。**
-> **Koma** 运行在 macOS（Apple Metal）上：它通过**严格模拟物理光学胶片暗房**来重构照片色彩；把日常胶片后期所需的修图、蒙版、装裱与图库功能完整集成在一个原生应用里；并且**原生面向主流 AI Agent 开放标准化调色工具接口**——让 AI 沿着专业调色流程操作真实暗房工具，而不是涂抹重绘像素，从根源杜绝像素破坏与画面幻觉。
+> **Koma 是一款运行在 macOS 和 Windows 上的免费胶片暗房。**
+> 两端共用显影算法、配方和图库格式，分别通过 Metal 和 OpenCL 运行。你可以调色、绘制蒙版、管理虚拟副本并导出成片。macOS 版还向 AI Agent 提供标准化的暗房工具接口。
 
-**许可变更从 1.3.2 起适用。** 1.3.1 及此前按 Apache 2.0 发布的代码仍适用原许可。[查看使用范围](#使用许可与致谢)
+**官方版可免费用于商业修图。** 源码可供个人修改和非商业自用。发布修改版或把软件做成商业产品须另获授权。[查看使用范围](#使用许可与致谢)
 
 ### 为什么做 Koma？—— 物理光学暗房，也是属于 AI 的专业调色台
 
@@ -34,7 +35,7 @@
 
 与此同时，越来越多人开始尝试直接让 AI 帮忙仿色修图。但生成式 AI 在直接改图时，往往会造成**像素破坏、纹理失真与图案混乱**，在色彩精准度和动态宽容度上也远难令人满意。AI 修图缺的不是再画一遍像素，而是一套**规范的调色流程**和一款**真正专业、可供操控的调色工具**。
 
-Koma 在 Apple Metal GPU 上完整重走一遍**光线穿过胶片乳剂与暗房光学印相的真实物理过程**，并把这套非破坏专业工具台同时交到你和你的 AI Agent 手中：
+Koma 在 Mac 上使用 Metal，在 Windows 上使用 OpenCL，模拟光线穿过胶片乳剂、底片扫描和暗房印相的过程。两端共用同一套显影公式。
 
 ```mermaid
 flowchart LR
@@ -74,7 +75,7 @@ flowchart LR
 - **物理暗房与多核 RAW 管线**：多核并发 LibRaw 解码、显影前线性色温/色调（Kelvin/Tint）与 4 档高光重建、内置光学镜头库与线性暗角校正、底片曝光、推拉迫冲、18/36/56/120mm 画幅颗粒尺度、**独立颗粒强度（0–200%）与光学光晕（0–200%）滑杆**、放大机暖度与印相曝光、RAW 18% 灰卡白平衡，以及光学相纸 / 扫描仪输出切换。
 - **XDR 显示、专业修图与暗房创作**：画布 100%–400% 缩放平移（`≥ 1.5×` 按需解码 **HD 3200px**，裁图后保持原生 16-bit Display P3 Metal 视口）、**Apple XDR / EDR 高动态高光预览**、**2-Up / 4-Up 多图同步缩放选片对比**、桌面端一键 **AI 闭环定调**与 **Apple Vision 连拍聚类**、非破坏**虚拟副本与实时 A/B 分屏对比**、**35 款全胶片 GPU 闭环迭代仿色**、**半格双联拼图**、**物理毫米比例灯箱看片台与接触印相表导出**，以及 **Lightroom Classic / Capture One 只读挂载与 Adobe XMP Sidecar 读写**。
 - **现代非破坏调色与 7 类局部蒙版（含本机离线 AI）**：曝光/曲线/8 色 OkLCH HSL/点颜色/四分区色轮/黑柔与直闪，以及画笔、线性、径向、亮度、颜色与离线 **Vision 智能主体 / CoreML 天空分割**。
-- **中英双语、EXIF 索引与全链路交付**：顶部一键切换 `EN / 中文`（同步原生菜单与导出面板）；SQLite 非破坏图库完整索引机身/镜头/焦段/光圈/ISO 并支持即时筛选；支持持久化**导出配方预设**、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、完整 EXIF 保留、Display P3 软打样、**JPG / PNG / 10-bit HEIC / 16-bit TIFF** 以及**真场景线性 HDR Gain Map** 导出。
+- **中英双语、EXIF 索引与全链路交付**：顶部一键切换 `EN / 中文`（同步原生菜单与导出面板）；SQLite 非破坏图库完整索引机身/镜头/焦段/光圈/ISO 并支持即时筛选；支持持久化**导出配方预设**、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、完整 EXIF 保留、预览色域切换、**JPG / PNG / 10-bit HEIC / 16-bit TIFF** 以及**真场景线性 HDR Gain Map** 导出。
 
 <p align="center">
   <img src="docs/assets/koma-gallery.png" alt="Koma 经典胶片画册样片（Gold 200 / PRO 400H / 800T）" width="78%" /><br />
@@ -83,7 +84,7 @@ flowchart LR
 
 ---
 
-### 原生面向 AI Agent 与 CLI 的专业调色接口 —— 工具驱动，零像素破坏、零幻觉
+### macOS 版的 AI Agent 与 CLI 调色接口
 
 Koma 原生面向主流桌面与命令行 AI 生态（**Claude Desktop & Code CLI、Codex Desktop & CLI、Cursor、腾讯 WorkBuddy / CodeBuddy、DeepSeek Harness 桌面 & CLI、豆包工作台、Gemini CLI、OpenCode、Antigravity** 等）开放标准化工具接口（**MCP — `stdio` 与本地 `Streamable HTTP`**、独立 **`koma` CLI** 与零依赖 Python SDK），**软件本身无需任何模型密钥**，并同时兼容多模态视觉模型（GPT / Gemini / Claude / DeepSeek 视觉 / 豆包）与纯文本推理模型（DeepSeek-V3 / R1 定量数据模式）。
 
@@ -115,27 +116,37 @@ Koma 原生面向主流桌面与命令行 AI 生态（**Claude Desktop & Code CL
 
 ### 快速开始
 
-#### 方式一：直接下载 macOS 应用
-前往 **GitHub Releases** 下载最新签名包 `Koma-*-macOS-arm64.zip`，解压后打开 `Koma.app` 即可使用（需要 macOS 14.0+ / Apple Silicon）。
+#### 下载桌面版
 
-#### 方式二：从源码编译
-需要 **macOS 14.0+**、**Xcode Command Line Tools** 与 **Python 3.10+**。
+在 [GitHub Releases](https://github.com/Filtain/Koma/releases) 按系统选包。升级前请退出旧版，分别备份图库和原片。
+
+- **Windows x64** · 完整解压 `Koma-1.3.2-Windows-x64.zip` 到新文件夹，双击 `Koma.exe`。请保留同目录下的 DLL 和资源文件。需要 WebView2、x64 Visual C++ 运行库及支持 OpenCL 1.2 图像和运行时编译的显卡驱动。预览使用 SDR sRGB。[Windows 使用与构建指南](apps/windows/README.md)
+- **Mac（Apple 芯片）** · 在 macOS 14 或更高版本上解压 `Koma-1.3.2-macOS-arm64.zip`，打开 `Koma.app`。支持 M 系列芯片、P3/XDR 画布和本机 Agent。Intel Mac 暂无预编译包。
+
+Windows 版未做 Authenticode 签名，Mac 版采用本地签名，未经 Apple 公证。可在发布页下载 `SHA256SUMS` 核对文件。[使用与升级](docs/Release.md) · [图库备份、恢复与换机](docs/Catalog-Recovery.md)
+
+#### 从源码编译 macOS 版
+
+需要 **macOS 14.0+**、**Xcode Command Line Tools** 与 **Python 3.10+**。在虚拟环境中安装 NumPy 和 Pillow。日常开发可用 `make -j4 macos-dev` 增量编译，打包时请选择尚不存在的应用路径。详见[构建与跨平台色彩验证](docs/Rendering-and-Builds.md)。
 
 ```bash
 git clone https://github.com/Filtain/Koma.git
 cd Koma
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install numpy pillow
 
 # 校验（或在缺失时自动下载）LibRaw 与 CoreML 天空分割模型
 bash scripts/fetch_assets.sh
 
-# 编译并签名正式版 Koma.app
+# 编译并在本地签名 Koma.app
 bash apps/macos/scripts/build.sh build/release/Koma.app
 
 # 可选：运行离线自检（签名、Metal 渲染、图库备份与重开）
 bash tests/macos/Check-Koma.command build/release/Koma.app
 ```
 
-#### 接入你的 AI Agent 或直接使用 `koma` CLI（全面适配 8 大桌面与命令行生态）
+#### 在 macOS 上接入 AI Agent 或使用 `koma` CLI
 
 > **模型能力分级说明**：Koma 的 Agent 接入分为两种模式——**具备视觉能力的多模态模型**（开启 `--include-images`，如 GPT / Gemini / Claude / `deepseek-flash` / 豆包视觉）既能分析直方图与曲线数据，又能亲自「看图」核验成片、对比图与局部细节，**整体效果最好**；**无视觉能力的纯文本模型**（加 `--no-images`）只能依靠曲线与色偏等数值指标做定量判断，无法直接查看画面内容，**可能达不到很理想的主观调色效果**。
 
@@ -212,11 +223,11 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `engine/` | 81 波段物理暗房与调色 GPU 引擎（`backends/metal/`、`shaders/{metal,wgsl}/`、`recipes/`、`cli/`） |
 | `platform/` | 四平台系统级显示色彩管理与原生渲染画布适配器（macOS / Windows / iOS / Android） |
 | `ui/studio-web/` | 桌面端共享暗房前端（通过 `bridge_transport.js` 兼容 macOS `WKWebView` 与 Windows `WebView2`） |
-| `apps/` | 四平台宿主外壳（`macos/` 已发布；`windows/`、`ios/`、`android/` 骨架就绪） |
+| `apps/` | [Mac 桌面端](apps/macos/) · [Windows 桌面端](apps/windows/) · iOS 与 Android 项目骨架 |
 | `assets/recipes/v1/` | 全部 35 款物理胶片配方（桌面端、引擎与 AI Agent 全面开放）及预烘焙 33³ 光谱 LUT |
 | `sdk/` | AI Agent 零依赖 Python SDK（`sdk/python/koma_agent.py`）与标准暗房技能（`sdk/skills/koma-darkroom/SKILL.md`） |
 | `scripts/` | 零依赖 `koma` CLI（`koma_cli.py`）、8 生态一键安装器（`install_agent_integration.py` / `Install-Koma-Agents.command`）与依赖拉取脚本 |
-| `tests/` | 跨平台 CMake CTest 核心测试（`tests/core/`）与 macOS 端到端测试套件（`tests/macos/`） |
+| `tests/` | [跨平台核心测试](tests/core/) · [Mac 端到端测试](tests/macos/) · [Windows 桌面与图像读写测试](tests/windows/) |
 | `docs/` | 详细文档：[四平台架构](docs/Architecture-MultiPlatform.md) · [使用与升级指南](docs/Release.md) · [Agent / MCP 接入指南](docs/Agent.md) · [色彩架构](docs/ColorGamut-4Platform.md) |
 
 ### 使用许可与致谢
@@ -235,18 +246,18 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 
 **历史授权与第三方数据**独立适用。已按 [Apache 2.0](LICENSE-APACHE-2.0.txt) 授权的代码仍可按原协议修改、商用和再分发。新协议仅覆盖权利人有权按其授权的部分。
 
-- **Koma Spectra 0.4（自 1.3.2 起）** 的 Gold 200、Portra 400、Ektar 100 和 PRO 400H（M1、M2）共五份配置中，独立创作的模型、调色和 LUT 内容适用社区许可。共用数据按各自来源授权。
+- **Koma Spectra 0.4** 的 Gold 200、Portra 400、Ektar 100 和 PRO 400H（M1、M2）共五份配置中，独立创作的模型、调色和 LUT 内容适用社区许可。共用数据按各自来源授权。
 - 源自 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) 的配方与 LUT 及其衍生内容继续适用 [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt)，可依原协议商用。详见[配方变更记录](assets/recipes/v1/CHANGELOG.txt)。
-- [LibRaw](vendor/LICENSE.LGPL) 采用 LGPL-2.1，[天空分割模型](vendor/skyseg/LICENSE) 采用 MIT。完整清单见[版权与第三方许可声明](NOTICE.md)。
+- [LibRaw](vendor/LICENSE.LGPL) 采用 LGPL-2.1，[天空分割模型](vendor/skyseg/LICENSE) 采用 MIT，[Lensfun 镜头数据库](assets/lensdb/SOURCE.md) 采用 CC BY-SA 3.0。完整清单见[版权与第三方许可声明](NOTICE.md)。
 
 ---
 
 ## English
 
-> **Koma is a free-to-use, source-available film darkroom for macOS.**
-> Koma reconstructs your digital photograph from the ground up inside a **physical optical film darkroom** on macOS (Apple Metal), integrates a complete modern grading workflow, and opens a **native professional tool interface for AI Agents** — so AI grades your photos through real darkroom controls with zero pixel damage and zero hallucinations.
+> **Koma is a free-to-use, source-available film darkroom for macOS and Windows.**
+> Both desktops share the film pipeline, recipes and catalog format. Metal powers the macOS renderer and OpenCL powers the Windows renderer. Edit color, refine masks, compare virtual copies and export finished photos. The macOS host also exposes its editing tools to AI agents.
 
-**The license change starts with 1.3.2.** Code released under Apache 2.0 in 1.3.1 and earlier retains those terms. [See licensing details](#licensing--attribution).
+**Official releases are free for paid photo work.** You may modify the source for personal, noncommercial use. Publishing a modified release or commercializing the software requires separate permission. [See licensing details](#licensing--attribution).
 
 ### Why Koma? — Real Optical Physics, and Real Tools for AI
 
@@ -254,7 +265,7 @@ Most "film look" apps paste a static 3D LUT or color filter over an already-clip
 
 At the same time, more and more photographers are turning to AI for reference matching and photo retouching — yet **generative AI models redraw pixels directly**, frequently causing **pixel destruction, warped textures, and hallucinations**, while falling short on color precision and dynamic latitude. AI shouldn't repaint your photograph from scratch; it needs a **disciplined grading workflow** and a **real professional color-grading tool** it can operate.
 
-Koma solves both by rebuilding the true physical journey of light through film and darkroom chemistry on Apple Metal — and letting both you and your AI Agent drive the exact same non-destructive controls:
+Koma models how light passes through film and how the negative is scanned or printed. The same rendering formulas run on Metal for Mac and OpenCL for Windows.
 
 ```mermaid
 flowchart LR
@@ -294,7 +305,7 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 - **Physical Darkroom & Multi-Core RAW Pipeline**: Concurrent LibRaw decoding, linear pre-development RAW Kelvin/Tint & 4-mode highlight reconstruction, built-in optical LensDB & linear vignette correction, exposure, push/pull, 18/36/56/120mm grain scale, **independent Grain Strength (0–200%) & Optical Halation (0–200%) sliders**, dichroic enlarger warmth, and scanner / Endura RA-4 paper printing.
 - **XDR Display, Pro Editing & Analog Studio Workflows**: 100%–400% canvas zoom & pan (`≥ 1.5×` on-demand **HD 3200px** decode, preserving native 16-bit Display P3 `KomaMetalCanvas` even after cropping), **Apple XDR / EDR highlight preview**, **2-Up / 4-Up synchronized multi-photo burst compare**, desktop one-click **AI Auto-Grade** & **Apple Vision Burst Clustering**, non-destructive **Virtual Copies with live A/B split compare**, **closed-loop 35-stock GPU reference matching**, **Half-Frame Diptych studio**, **physical mm-scale Light Table & contact sheets**, and **read-only Lightroom Classic / Capture One catalog mounting + Adobe XMP Sidecar read/write**.
 - **Modern Grading & 7 Local Mask Types (On-Device AI)**: Curves, 8-color OkLCH HSL, Point Color, 3-zone color wheels, Black Mist & Direct Flash, plus Brush/Linear/Radial/Luma/Color and offline **Apple Vision Subject** & **CoreML Sky Segmentation**.
-- **Bilingual zh/EN UI, EXIF Facets & Full Delivery**: Live `EN / 中文` switcher; structured SQLite Camera/Lens/Focal/Aperture/ISO indexing & instant filtering; persistent **Export Presets**, **33³/65³ Adobe `.cube` 3D LUT baking** (for DaVinci Resolve & real-time camera LUTs), full EXIF preservation, Display P3 soft-proofing, and **JPG / PNG / 10-bit HEIC / 16-bit TIFF** plus **true scene-referred linear HDR Gain Map** export.
+- **Bilingual zh/EN UI, EXIF Facets & Full Delivery**: Live `EN / 中文` switcher; structured SQLite Camera/Lens/Focal/Aperture/ISO indexing & instant filtering; persistent **Export Presets**, **33³/65³ Adobe `.cube` 3D LUT baking** (for DaVinci Resolve & real-time camera LUTs), full EXIF preservation, preview gamut selection, and **JPG / PNG / 10-bit HEIC / 16-bit TIFF** plus **true scene-referred linear HDR Gain Map** export.
 
 <p align="center">
   <img src="docs/assets/koma-gallery.png" alt="Koma analog film gallery plates (Gold 200 / PRO 400H / 800T)" width="78%" /><br />
@@ -303,7 +314,7 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 
 ---
 
-### Native AI-Steered Color Grading & CLI — Real Tools, Zero Pixel Destruction
+### AI Agent and CLI Tools for macOS
 
 Koma is built from day one to expose a **standardized professional tool interface** (**MCP over `stdio` & local `Streamable HTTP`**, standalone **`koma` CLI**, and zero-dependency Python SDK) directly to mainstream Desktop & CLI AI Agents (**Claude Desktop & Code CLI, Codex Desktop & CLI, Cursor, Tencent WorkBuddy / CodeBuddy, DeepSeek Harness Desktop & CLI, Doubao Workbench, Gemini CLI, OpenCode, Antigravity**, etc.) — with **zero API keys required inside Koma**, supporting both multimodal vision models and text-only reasoning models (via Track A quantitative telemetry).
 
@@ -335,15 +346,25 @@ Unlike generative image-editing models that overwrite and distort your image, yo
 
 ### Quick Start
 
-#### Option 1 — Download Prebuilt macOS App
-Download the latest signed `Koma-*-macOS-arm64.zip` from **GitHub Releases**, unzip, and open `Koma.app` (macOS 14.0+ on Apple Silicon).
+#### Download the desktop app
 
-#### Option 2 — Build from Source
-Requires **macOS 14.0+**, **Xcode Command Line Tools**, and **Python 3.10+**.
+Choose your system on [GitHub Releases](https://github.com/Filtain/Koma/releases). Before upgrading, close the old app and back up your catalog and original images separately.
+
+- **Windows x64** · Extract all of `Koma-1.3.2-Windows-x64.zip` into a new folder and open `Koma.exe`. Keep the DLLs and resources together. The app requires WebView2, the x64 Visual C++ runtime and a GPU driver with OpenCL 1.2 image support and runtime compilation. Previews use SDR sRGB. [Windows guide and build instructions](apps/windows/README.md)
+- **Mac with Apple silicon** · On macOS 14 or later, unzip `Koma-1.3.2-macOS-arm64.zip` and open `Koma.app`. The M-series build supports P3/XDR and the local agent service. An Intel Mac build is currently unavailable.
+
+The Windows build is unsigned. The Mac build is ad-hoc signed and has no Apple notarization. Verify your ZIP against `SHA256SUMS` on the release page. [Upgrade guide](docs/Release.md) · [Catalog backup and migration](docs/Catalog-Recovery.md)
+
+#### Build the macOS app from source
+
+Requires **macOS 14.0+**, **Xcode Command Line Tools**, and **Python 3.10+** with NumPy and Pillow. Use `make -j4 macos-dev` for incremental builds and choose a fresh bundle path for packaging. See [building and verifying the renderer](docs/Rendering-and-Builds.md).
 
 ```bash
 git clone https://github.com/Filtain/Koma.git
 cd Koma
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install numpy pillow
 
 # Verify or download pinned LibRaw & CoreML SkySegmentation assets (SHA-256 checked)
 bash scripts/fetch_assets.sh
@@ -355,7 +376,7 @@ bash apps/macos/scripts/build.sh build/release/Koma.app
 bash tests/macos/Check-Koma.command build/release/Koma.app
 ```
 
-#### Connect Your AI Agent or Use the `koma` CLI (8 Desktop & CLI Ecosystems)
+#### Connect an AI Agent or Use the `koma` CLI on macOS
 
 > **Two Model Modes**: **Vision-capable multimodal models** (default `--include-images`, e.g. GPT / Gemini / Claude / `deepseek-flash` / Doubao Vision) inspect BOTH numerical telemetry and live rendered visuals for the **best grading quality**. **Text-only models without vision** (`--no-images`) can only analyze curves, histograms, and color metrics without seeing the image itself, so subjective visual results are more limited.
 
@@ -429,11 +450,11 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 | `engine/` | 81-band optical darkroom & grading GPU engine (`backends/metal/`, `shaders/{metal,wgsl}/`, `recipes/`, `cli/`) |
 | `platform/` | Thin OS-specific wide-gamut display CMS & native viewport adapters (macOS / Windows / iOS / Android) |
 | `ui/studio-web/` | Shared Desktop Studio Web UI (`bridge_transport.js` abstracts macOS `WKWebView` & Windows `WebView2`) |
-| `apps/` | 4-platform application shells (`macos/` shipped; `windows/`, `ios/`, `android/` starter skeletons) |
+| `apps/` | [Mac desktop](apps/macos/) · [Windows desktop](apps/windows/) · iOS and Android starter projects |
 | `assets/recipes/v1/` | Full 35 physical film stocks (available across Desktop UI, engine & AI Agent) and pre-baked 33³ LUTs |
 | `sdk/` | Zero-dependency Python Agent SDK (`sdk/python/koma_agent.py`) & Agent Skill (`sdk/skills/koma-darkroom/SKILL.md`) |
 | `scripts/` | Zero-dependency `koma` CLI (`koma_cli.py`), 8-ecosystem installer (`install_agent_integration.py` / `Install-Koma-Agents.command`) & asset fetcher |
-| `tests/` | Cross-platform CMake CTest core suite (`tests/core/`) & macOS end-to-end verification suite (`tests/macos/`) |
+| `tests/` | [Core tests](tests/core/) · [macOS end-to-end tests](tests/macos/) · [Windows desktop and image I/O tests](tests/windows/) |
 | `docs/` | Full guides: [4-Platform Architecture](docs/Architecture-MultiPlatform.md) · [User & Upgrade Guide](docs/Release.md) · [Agent & MCP Guide](docs/Agent.md) · [Color Architecture](docs/ColorGamut-4Platform.md) |
 
 ---
@@ -454,6 +475,6 @@ For commercial integration or distribution, contact the [Koma maintainers](https
 
 **Earlier grants and third-party terms remain in effect.** You can still modify, use commercially and redistribute code previously licensed under [Apache 2.0](LICENSE-APACHE-2.0.txt) under those terms. The community license applies only where rights holders can and do grant it.
 
-- **Koma Spectra 0.4 in 1.3.2** includes five profiles for Gold 200, Portra 400, Ektar 100 and PRO 400H (M1 and M2). The community license covers independently authored models, grading and LUT content. Shared data keeps its respective licenses.
+- **Koma Spectra 0.4** includes five profiles for Gold 200, Portra 400, Ektar 100 and PRO 400H (M1 and M2). The community license covers independently authored models, grading and LUT content. Shared data keeps its respective licenses.
 - Profiles and LUTs derived from Andrea Volpato's [spektrafilm](https://github.com/andreavolpato/spektrafilm) remain under [CC BY-SA 4.0](SPEKTRAFILM_LICENSE.txt), which permits commercial use under its conditions. See the [recipe change log](assets/recipes/v1/CHANGELOG.txt).
-- [LibRaw](vendor/LICENSE.LGPL) uses LGPL-2.1 and [sky segmentation weights](vendor/skyseg/LICENSE) use MIT. See [NOTICE.md](NOTICE.md) for full attribution.
+- [LibRaw](vendor/LICENSE.LGPL) uses LGPL-2.1, [sky segmentation weights](vendor/skyseg/LICENSE) use MIT and the [Lensfun database](assets/lensdb/SOURCE.md) uses CC BY-SA 3.0. See [NOTICE.md](NOTICE.md) for full attribution.

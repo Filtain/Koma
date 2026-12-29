@@ -13,6 +13,7 @@
   <canvas id="liquid-glass-gl"></canvas>
 
   <div class="stage-root">
+    <button type="button" id="save-status" aria-live="polite" hidden disabled></button>
     <!-- Top Floating Liquid Glass Toolbar -->
     <header class="titlebar-drag">
       <div class="titlebar-group titlebar-left">
@@ -59,13 +60,14 @@
       </div>
 
       <div class="titlebar-group titlebar-right">
-        <div class="glass-select-pill" id="soft-proof-wrap" data-glass-host data-glass-gl="true" hidden title="广色域软打样预览 (仅影响预览，不改变保存参数)">
+        <div class="glass-select-pill" id="soft-proof-wrap" data-glass-host data-glass-gl="true" hidden title="预览色域">
           <span class="soft-proof-dot" aria-hidden="true"></span>
-          <select id="soft-proof-select" class="soft-proof-select" aria-label="色彩软打样">
-            <option value="none">P3 原色</option>
-            <option value="sRGB">sRGB 软打样</option>
-            <option value="adobeRGB">Adobe RGB 软打样</option>
-            <option value="proPhotoRGB">ProPhoto 软打样</option>
+          <select id="soft-proof-select" class="soft-proof-select" aria-label="预览色域">
+            <option value="none">Display P3</option>
+            <option value="sRGB">sRGB</option>
+            <option value="adobeRGB">Adobe RGB</option>
+            <option value="proPhotoRGB">ProPhoto RGB</option>
+            <option value="rec2020">Rec. 2020</option>
           </select>
         </div>
 
@@ -222,6 +224,7 @@
         </div>
       </div>
 
+      <div id="switch-preview" hidden aria-hidden="true"></div>
       <!-- Live Photo Canvas + Optional Archival Museum Mat -->
       <div class="photo-stage" id="photo-stage">
         <div class="gallery-mat-shell" id="mat-shell">
@@ -240,6 +243,22 @@
             <span class="mat-film-code" id="mat-film-code">KODAK PORTRA 400</span>
             <span class="mat-caption-right" id="mat-caption-right">人文纪实感 · 35MM</span>
           </div>
+        </div>
+      </div>
+
+      <!-- Native AI Proposal Review Bar (User-First Approval Loop: Accept / Save as Copy / Reject) -->
+      <div class="ai-proposal-bar" id="ai-proposal-bar" data-glass-host role="region" aria-label="AI 调色提案审阅" hidden>
+        <div class="ai-proposal-head">
+          <span class="ai-proposal-badge"><span class="ai-proposal-dot" aria-hidden="true"></span><span>AI 提案</span></span>
+          <span class="ai-proposal-title" id="ai-proposal-title">AI 调色建议</span>
+          <span class="ai-proposal-meta" id="ai-proposal-meta"></span>
+        </div>
+        <div class="ai-proposal-summary" id="ai-proposal-summary" hidden></div>
+        <div class="ai-proposal-actions">
+          <button type="button" class="ai-proposal-btn subtle active" id="btn-proposal-compare" title="切换修改前与提案的实时分屏对比">分屏对比</button>
+          <button type="button" class="ai-proposal-btn primary" id="btn-proposal-accept" title="采纳此 AI 方案并保存（支持 ⌘Z 一步撤销）">采纳应用</button>
+          <button type="button" class="ai-proposal-btn" id="btn-proposal-variant" title="保留当前原编辑为主方案，并将此提案另存为新虚拟副本">存为新副本</button>
+          <button type="button" class="ai-proposal-btn subtle" id="btn-proposal-reject" title="放弃此提案并恢复原编辑（Esc）">放弃</button>
         </div>
       </div>
 
@@ -620,53 +639,15 @@
       <nav class="film-dock" id="film-dock" data-glass-host data-glass-gl="true">
         <div class="dock-lens" id="dock-lens"></div>
 
-        <button class="film-card-btn" data-recipe="gold200_vintage" data-code="KODAK GOLD 200" data-mood="复古暖阳" data-accent="#f0b24a">
-          <span class="film-swatch gold200"></span>
-          <span class="film-meta">
-            <span class="film-name">柯达 Gold 200</span>
-            <span class="film-mood">复古暖阳</span>
-          </span>
-        </button>
-
-        <button class="film-card-btn active" data-recipe="portra400_documentary" data-code="KODAK PORTRA 400" data-mood="人文肤色" data-accent="#e28670">
-          <span class="film-swatch portra400"></span>
-          <span class="film-meta">
-            <span class="film-name">柯达 Portra 400</span>
-            <span class="film-mood">人文肤色</span>
-          </span>
-        </button>
-
-        <button class="film-card-btn" data-recipe="pro400h_airy" data-code="FUJI PRO 400H" data-mood="日系空气" data-accent="#63d2c6">
-          <span class="film-swatch pro400h"></span>
-          <span class="film-meta">
-            <span class="film-name">富士 PRO 400H</span>
-            <span class="film-mood">日系空气</span>
-          </span>
-        </button>
-
-        <button class="film-card-btn" data-recipe="cinestill800t_cinema" data-code="CINESTILL 800T" data-mood="电影夜景" data-accent="#679bf5">
-          <span class="film-swatch cine800t"></span>
-          <span class="film-meta">
-            <span class="film-name">CineStill 800T</span>
-            <span class="film-mood">电影夜景</span>
-          </span>
-        </button>
-
-        <button class="film-card-btn" data-recipe="velvia50_slide" data-code="FUJI VELVIA 50" data-mood="浓郁反转" data-accent="#d95d8f">
-          <span class="film-swatch velvia50"></span>
-          <span class="film-meta">
-            <span class="film-name">富士 Velvia 50</span>
-            <span class="film-mood">浓郁反转</span>
-          </span>
-        </button>
-
-        <button class="film-card-btn" data-recipe="trix400_bw" data-code="KODAK TRI-X 400" data-mood="经典黑白" data-accent="#c8ccd4">
-          <span class="film-swatch trix400"></span>
-          <span class="film-meta">
-            <span class="film-name">柯达 Tri-X 400</span>
-            <span class="film-mood">经典黑白</span>
-          </span>
-        </button>
+        <template id="film-card-template">
+          <button type="button" class="film-card-btn">
+            <span class="film-swatch"></span>
+            <span class="film-meta">
+              <span class="film-name"></span>
+              <span class="film-mood"></span>
+            </span>
+          </button>
+        </template>
 
         <div class="dock-divider" id="dock-legacy-divider" aria-hidden="true"></div>
 
@@ -810,6 +791,7 @@
   </div>
 
   <script src="bridge_transport.js"></script>
+  <script src="save_queue.js"></script>
   <script src="i18n.js"></script>
   <script src="liquid_glass.js"></script>
   <script src="geometry.js"></script>
@@ -817,6 +799,7 @@
   <script src="local.js"></script>
   <script src="grading.js"></script>
   <script src="scopes_curve.js"></script>
+  <script src="film_data.gen.js"></script>
   <script src="film_catalog.js"></script>
   <script src="library_ui.js"></script>
   <script src="viewport_zoom.js"></script>

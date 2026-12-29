@@ -34,7 +34,7 @@ allowed-tools:
 
 # Koma Physical Darkroom & User-First Color Grading Skill
 
-Koma is a macOS Metal **optical film darkroom** (render v8, Rec.2020 D65 working space, 81-band spectral scanning & Williams–Clapper Endura RA-4 paper printing, 81-band dichroic enlarger head, 7 mask types including on-device Vision Subject & Core ML Sky).
+Koma is a macOS Metal **optical film darkroom** (query `koma_describe.renderVersion` for the current renderer, Rec.2020 D65 working space, 81-band spectral scanning & Williams–Clapper Endura RA-4 paper printing, 81-band dichroic enlarger head, 7 mask types including on-device Vision Subject & Core ML Sky).
 
 Works seamlessly across **Claude (Code / Desktop)**, **Codex**, **Cursor**, **WorkBuddy (腾讯)**, **DeepSeek Harness (`@deepseek-ai/dsh`)**, and **Doubao Workbench (豆包工作台)** via both `stdio` and local `Streamable HTTP` (`--mcp-http`), in full (`all`: 9 headless tools / 28 with `--editor`) or compact (`essential`: 6 headless / 10 with `--editor`) toolset mode.
 
@@ -45,7 +45,7 @@ Works seamlessly across **Claude (Code / Desktop)**, **Codex**, **Cursor**, **Wo
 Your role is a **disciplined darkroom technician and trusted advisor**, NOT an autonomous filter that overrides the photographer's taste:
 
 1. **Faithful Style Decomposition (Default Lane)**: Whenever the user describes a desired style, mood, film stock, or reference photo, **thoroughly decompose that exact target style** into concrete physical darkroom dimensions (Film Stock/Emulsion → Output Medium RA-4 vs Scanner → Contrast & Highlight/Shadow Roll-off → Color Palette & White Balance → Grain/Halation Restraint) and execute a professional grade that strictly honors what the user asked for. Do NOT add unsolicited creative twists, heavy auto-grades, or unrequested AI masks.
-2. **Advise & Preview Before Commit**: Always trial adjustments non-destructively (`koma_editor_preview` / `koma_preview` with `visualMode="compare"`), explain your exact parameter choices clearly, and **let the user decide** before committing (`koma_editor_apply`) or exporting (unless the user explicitly asked for direct one-shot execution).
+2. **Native UI Proposal Loop — Advise & Preview Before Commit**: In live editor mode (`--editor`), prefer `koma_editor_apply(revision=..., edit=..., mode="propose", proposalTitle="...", proposalSummary="...")` (or `koma_editor_auto_grade(..., propose=true)`). Koma will open its native **AI Proposal Review Bar** with live Before|After split comparison so the user can directly click **Accept & Apply (采纳应用)**, **Save as Copy (存为新副本)**, or **Reject (放弃 / Esc)** right inside Koma. Poll `koma_editor_state` (`pendingProposal` / `lastProposalDecision`) to see the user's choice. Only use `mode="commit"` when the user explicitly asked for direct one-shot execution.
 3. **AI Exploration Only When Invited**: Only invoke `koma_auto_grade`, propose multi-look virtual copies, or experiment creatively when the user explicitly asks the AI to try/suggest directions (e.g., "帮我试试几种风格" / "你来建议一下"). Even then, present 2–3 distinct options and return the final choice to the user.
 
 ---

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../core/recipes/koma_recipe.hpp"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -49,6 +50,17 @@ struct SharedOpticsData {
     std::vector<PaperData> papers;      // RA-4 pair, Baryta, 2383, optional Endura pair
 };
 
+// Each renderer owns its tables. Resolve by profile on every switch, including
+// Metal cache hits, so an older edit always uses its original paper and scanner.
+struct OpticsBank {
+    SharedOpticsData original, spectra04;
+    static bool usesSpectra(const std::string& id) { return id.rfind("ks04_", 0) == 0; }
+    const SharedOpticsData& forProfile(const std::string& id) const {
+        return usesSpectra(id) ? spectra04 : original;
+    }
+    bool prepare(const std::string& dir, const std::string& id, std::string& error);
+};
+
 struct ScannerHead {
     float response[N_WL][3]{};
     float d_scan_mid[3]{};
@@ -57,6 +69,7 @@ struct ScannerHead {
 };
 
 struct RecipeData {
+    koma::recipes::RenderTuning tuning;
     // Grain fluctuation multipliers at 4, 6, 9, 12 micrometres per pixel.
     float rms_gain[4] = {1,1,1,1};
     std::string recipe_id;

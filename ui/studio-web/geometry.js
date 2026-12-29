@@ -3,7 +3,7 @@
 window.KomaGeometry = (() => {
   const clamp = (v,lo=0,hi=1) => Math.max(lo,Math.min(hi,v));
   const defaults = () => ({turns:0,angle:0,horizontal:0,vertical:0,distortion:0,lensVignette:0,
-    caRed:0,caBlue:0,crop:[0,0,1,1],aspect:0,spots:[]});
+    caRed:0,caBlue:0,opticalProfile:null,crop:[0,0,1,1],aspect:0,spots:[]});
   const normalize = raw => ({...defaults(),...JSON.parse(JSON.stringify(raw || {}))});
   const serialized = c => {
     const plain={}, base=defaults();
@@ -17,22 +17,95 @@ window.KomaGeometry = (() => {
     return [x+(w-a)/2,y+(h-b)/2,a,b];
   }
 
+  function evalLut(lut, r) {
+    if (!lut || !lut.length) return 1;
+    if (lut.length === 1) return lut[0];
+    const x = clamp(r, 0, 1) * (lut.length - 1);
+    const i = Math.floor(x);
+    if (i >= lut.length - 1) return lut[lut.length - 1];
+    const t = x - i;
+    return lut[i] + (lut[i + 1] - lut[i]) * t;
+  }
+
+  function hasOptDistortion(op) {
+    return !!(op && op.enableDistortion !== false && op.distModel && op.distModel !== "none" &&
+      Array.isArray(op.distParams) && op.distParams.length > 0 && (op.strength ?? 1) > 0);
+  }
+
+  function evalOptDistortion(op, u, v, w, h) {
+    const s = clamp(op.strength ?? 1, 0, 1.5);
+    const halfW = w * 0.5, halfH = h * 0.5, halfShort = Math.min(halfW, halfH);
+    const crop = clamp(op.cropScale ?? 1, 0.1, 10);
+    const p = op.distParams;
+    let du = u, dv = v;
+    if (op.distModel === "ptlens" || op.distModel === "poly3" || op.distModel === "poly5") {
+      const r = Math.hypot((u * halfW / halfShort) * crop, (v * halfH / halfShort) * crop);
+      if (r < 1e-12) return [u, v];
+      let scale = 1;
+      if (op.distModel === "ptlens" && p.length >= 3) {
+        const [a, b, c] = p, d = 1 - a - b - c, r2 = r * r;
+        scale = a * r2 * r + b * r2 + c * r + d;
+      } else if (op.distModel === "poly3" && p.length >= 1) {
+        scale = p[0] * r * r + (1 - p[0]);
+      } else if (op.distModel === "poly5" && p.length >= 2) {
+        const r2 = r * r;
+        scale = 1 + p[0] * r2 + p[1] * r2 * r2;
+      }
+      scale = clamp(scale, 0.5, 1.8);
+      du = u * scale; dv = v * scale;
+    } else if (op.distModel === "lut") {
+      const halfDiag = Math.max(1, Math.hypot(halfW, halfH));
+      const r = Math.hypot(u * halfW, v * halfH) / halfDiag;
+      const scale = clamp(evalLut(p, r), 0.5, 1.8);
+      du = u * scale; dv = v * scale;
+    } else if (op.distModel === "dng_warp" && p.length >= 6) {
+      const [kr0, kr1, kr2, kr3, kt0, kt1] = p;
+      const cx = p.length >= 8 ? p[6] : 0.5, cy = p.length >= 8 ? p[7] : 0.5;
+      const normMode = p.length >= 9 ? p[8] : 0;
+      const x = (u + 1) * 0.5 * w, y = (v + 1) * 0.5 * h;
+      const ocx = cx * w, ocy = cy * h;
+      let mx = 1, my = 1;
+      if (normMode > 0.5 && p.length >= 11) {
+        const dim = Math.max(w, h);
+        mx = Math.max(1e-4, p[9]) * dim; my = Math.max(1e-4, p[10]) * dim;
+      } else {
+        mx = my = Math.max(1, Math.hypot(Math.max(ocx, w - ocx), Math.max(ocy, h - ocy)));
+      }
+      const dx = (x - ocx) / mx, dy = (y - ocy) / my;
+      const r2 = dx * dx + dy * dy, r4 = r2 * r2, r6 = r4 * r2;
+      const f = kr0 + kr1 * r2 + kr2 * r4 + kr3 * r6;
+      const dxOut = f * dx + kt0 * (2 * dx * dy) + kt1 * (r2 + 2 * dx * dx);
+      const dyOut = f * dy + kt1 * (2 * dx * dy) + kt0 * (r2 + 2 * dy * dy);
+      du = ((ocx + dxOut * mx) / w) * 2 - 1;
+      dv = ((ocy + dyOut * my) / h) * 2 - 1;
+    }
+    return [u + (du - u) * s, v + (dv - v) * s];
+  }
+
   function plane(w,h,c,full=false) {
     const turns=c.turns, rw=turns%2?h:w,rh=turns%2?w:h;
     const A=rw/rh,wx=w*w/(w*w+h*h),rad=c.angle*Math.PI/180,co=Math.cos(rad),si=Math.sin(rad);
     const kx=c.horizontal*.003,ky=c.vertical*.003,lens=c.distortion*.0025;
+    const op=c.opticalProfile, optDist=hasOptDistortion(op);
     const crop=full?[0,0,1,1]:fit(c.crop,c.aspect,A);
     const [left,top,wide,high]=crop;
     const width=Math.max(1,Math.round(rw*wide)),height=Math.max(1,Math.round(rh*high));
-    const warp=!!(rad||kx||ky||lens);
+    const warp=!!(rad||kx||ky||lens||optDist);
     let zoom=1;
+    function distortStep(a,b) {
+      if (lens) {
+        const rr=wx*a*a+(1-wx)*b*b, k=1+lens*rr/(1+.5*rr);
+        a*=k; b*=k;
+      }
+      if (optDist) [a,b]=evalOptDistortion(op, a, b, w, h);
+      return [a,b];
+    }
     function source(x,y) {
       const d=1/(1+kx*x+ky*y);
       let a=(co*x+si*y/A)*d,b=(co*y-si*x*A)*d;
       if(turns&1) [a,b]=[b,-a];
       if(turns&2) [a,b]=[-a,-b];
-      const rr=wx*a*a+(1-wx)*b*b,k=1+lens*rr/(1+.5*rr);
-      return [a*k,b*k];
+      return distortStep(a,b);
     }
     if(warp) {
       const inside=(x,y)=>{const [a,b]=source(x,y);return Math.abs(a)<=1&&Math.abs(b)<=1};
@@ -54,14 +127,15 @@ window.KomaGeometry = (() => {
     }
     function toView([u,v]) {
       let x=2*u-1,y=2*v-1;
-      if(lens) {
-        const r=Math.sqrt(wx*x*x+(1-wx)*y*y);
-        let z=r;
-        for(let i=0;i<7;i++){
-          const t=z*z,den=1+.5*t,f=1+lens*t/den;
-          z-=(z*f-r)/(f+2*lens*t/(den*den));
+      if(lens||optDist) {
+        // Fixed-point inversion of distortStep(a, b) = (x, y)
+        let ax=x, ay=y;
+        for(let i=0;i<10;i++){
+          const [fx,fy]=distortStep(ax,ay);
+          ax += (x - fx) * 0.85;
+          ay += (y - fy) * 0.85;
         }
-        if(r){x*=z/r;y*=z/r}
+        x=ax; y=ay;
       }
       if(turns&2) [x,y]=[-x,-y];
       if(turns&1) [x,y]=[-y,x];
@@ -75,7 +149,8 @@ window.KomaGeometry = (() => {
   const cache=new WeakMap();
   function current(state,full=false) {
     const c=state.corrections,w=state.photoWidth||1,h=state.photoHeight||1;
-    const key=[w,h,full,c.turns,c.angle,c.horizontal,c.vertical,c.distortion,c.aspect,...c.crop].join("/");
+    const key=[w,h,full,c.turns,c.angle,c.horizontal,c.vertical,c.distortion,c.aspect,...c.crop,
+      c.opticalProfile ? JSON.stringify(c.opticalProfile) : ""].join("/");
     let stored=cache.get(state);
     if(stored?.key!==key){stored={key,plane:plane(w,h,c,full)};cache.set(state,stored)}
     return stored.plane;

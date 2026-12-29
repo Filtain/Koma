@@ -194,7 +194,10 @@ def verify_i18n_and_editor_tools(app: Path):
         Image.new("RGB", (2400, 1600), (140, 118, 96)).save(p_hires, format="JPEG", quality=90)
         snap_en = root / "en_ui.png"
         cmd_en = r"""
-        (() => {
+        (function exerciseZoom() {
+          if (!window.__chromaHistReady || !document.getElementById('film-photo')?.naturalWidth) {
+            return setTimeout(exerciseZoom, 50);
+          }
           window.ChromaUI.openCatalog();
           const firstTagline = document.querySelector('#catalog-grid .vault-tagline')?.textContent || '';
           window.ChromaUI.closeCatalog();
@@ -210,8 +213,24 @@ def verify_i18n_and_editor_tools(app: Path):
           const uv1 = window.KomaGeometry.clientToImageUV(r1.left + r1.width * 0.5, r1.top + r1.height * 0.5, {});
           const uvOut = window.KomaGeometry.clientToImageUV(r1.left - 20, r1.top - 20, {});
           // Trigger zoom >= 1.5x to kick off on-demand HD 3200px decode on 2400x1600 photo
-          document.getElementById('btn-zoom-fit')?.click();
-          setTimeout(() => {
+          let decoded = null;
+          const receiveHD = window.ChromaNative.onPreviewHDReady;
+          window.ChromaNative.onPreviewHDReady = info => {
+            receiveHD(info);
+            decoded = info;
+          };
+          const fit = document.getElementById('btn-zoom-fit');
+          fit.click();
+          const deadline = performance.now() + 5000;
+          function checkHD() {
+            if (!decoded?.ready && performance.now() < deadline) {
+              if (decoded?.ready === false) {
+                decoded = null;
+                fit.click();
+                fit.click();
+              }
+              return setTimeout(checkHD, 100);
+            }
             const stAfter = window.KomaI18n.stats();
             const r2 = img.getBoundingClientRect();
             const uv2 = window.KomaGeometry.clientToImageUV(r2.left + r2.width * 0.5, r2.top + r2.height * 0.5, {});
@@ -225,21 +244,23 @@ def verify_i18n_and_editor_tools(app: Path):
               fullScanDelta: stAfter.fullScans - stBefore.fullScans,
               skippedNumeric: stAfter.skippedNumeric - stBefore.skippedNumeric,
               uv1, uv2, uvOut,
-              hdBadgeVisible: !document.getElementById('zoom-hd-badge')?.hidden,
+              hdBadgeVisible: document.getElementById('zoom-hd-badge')?.hidden === false,
+              hdWidth: decoded?.width, hdHeight: decoded?.height,
             };
             window.ChromaUI.setLanguage('zh');
             out.backZh = document.getElementById('export-label')?.textContent || '';
             window.ChromaUI.setLanguage('en');
             out.backEn = document.getElementById('export-label')?.textContent || '';
-            window.webkit?.messageHandlers?.chromafilm?.postMessage({action:'debugLog', level:'I18N', msg: JSON.stringify(out)});
-          }, 1800);
+            window.KomaBridge.post('debugLog', {level:'I18N', msg:JSON.stringify(out)});
+          }
+          setTimeout(checkHD, 100);
         })();
         """
         env_en = dict(
             os.environ,
             CHROMAFILM_LIBRARY_DIR=str(store),
             CHROMAFILM_SNAPSHOT_OUT=str(snap_en),
-            CHROMAFILM_WAIT_MS="6500",
+            CHROMAFILM_WAIT_MS="9000",
             CHROMAFILM_UI_CMD=cmd_en,
             KOMA_LANG="en",
         )
@@ -267,6 +288,9 @@ def verify_i18n_and_editor_tools(app: Path):
         assert ires["uv2"]["inside"] and abs(ires["uv2"]["x"] - 0.5) < 0.02 and abs(ires["uv2"]["y"] - 0.5) < 0.02, ires
         assert ires["uvOut"]["inside"] is False, ires
         assert ires["hdBadgeVisible"] is True, f"Expected HD 3200px zoom preview badge visible, got {ires}"
+        assert (ires["hdWidth"], ires["hdHeight"]) == (2400, 1600), ires
+        with sqlite3.connect(store / "library.sqlite") as db:
+            assert db.execute("SELECT edited FROM photos").fetchall() == [(0,)], "Zoom must leave the photo unedited"
         print("PASS Bilingual i18n (incremental MutationObserver 0 full scans, 35-stock English taglines), unified clientToImageUV under zoom, and on-demand HD 3200px zoom preview")
 
         # 2. Launch live editor with --editor to verify all 5 new editor MCP tools

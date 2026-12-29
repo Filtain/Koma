@@ -7,12 +7,15 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(uint32_t, KomaCanvasInputColorSpace) {
-    KomaCanvasInputSRGB             = 0,
-    KomaCanvasInputDisplayP3        = 1,
-    KomaCanvasInputAdobeRGB         = 2,
-    KomaCanvasInputProPhotoRGB      = 3,
-    KomaCanvasInputRec2020          = 4,
+// BEGIN GENERATED INPUT SPACES
+// Generated from core/color/color_spec.json by scripts/gen_color_constants.py. Do not edit.
+    KomaCanvasInputSRGB = 0,
+    KomaCanvasInputDisplayP3 = 1,
+    KomaCanvasInputAdobeRGB = 2,
+    KomaCanvasInputProPhotoRGB = 3,
+    KomaCanvasInputRec2020 = 4,
     KomaCanvasInputExtendedLinearP3 = 5,
+// END GENERATED INPUT SPACES
 };
 
 /// Production macOS Wide-Gamut Metal Viewport backed by CAMetalLayer.
@@ -64,6 +67,10 @@ typedef NS_ENUM(uint32_t, KomaCanvasInputColorSpace) {
 /// Initialize with an optional shared Metal device (creates system default device if nil).
 - (instancetype)initWithFrame:(NSRect)frameRect device:(nullable id<MTLDevice>)device NS_DESIGNATED_INITIALIZER;
 - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
+
+/// Creates an immutable upload without touching an NSView, safe on the render queue.
++ (nullable id<MTLTexture>)textureWithDevice:(id<MTLDevice>)device rgba:(const float*)rgba
+                                       width:(uint32_t)width height:(uint32_t)height;
 
 /// Upload a CPU float32 RGBA image buffer into an internal GPU texture (`RGBA32Float` if
 /// float32 filtering is supported by the GPU, otherwise `RGBA16Float`).

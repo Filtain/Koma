@@ -1,3 +1,4 @@
+#import "KomaMetalCanvasShader.hpp"
 #import "KomaMetalCanvas.h"
 
 #include <cmath>
@@ -45,154 +46,6 @@ static inline uint16_t float32_to_fp16(float value) {
     return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | ((mant + 0x00001000u) >> 13));
 }
 
-static NSString *const kKomaMetalCanvasShaderSource = @R"(
-#include <metal_stdlib>
-using namespace metal;
-
-struct ViewportUniforms {
-    uint inputColorSpace;
-    uint inputIsLinear;
-    uint compareEnabled;
-    float splitRatio;
-    float zoomScale;
-    float aspectRatio;
-    float panX;
-    float panY;
-    float viewWidth;
-    float viewHeight;
-    float edrHeadroom;
-    float _pad1;
-};
-
-struct VSOut {
-    float4 position [[position]];
-    float2 uv;
-};
-
-vertex VSOut koma_canvas_vs(uint vid [[vertex_id]]) {
-    constexpr float2 pos[3] = {
-        float2(-1.0f, -1.0f),
-        float2( 3.0f, -1.0f),
-        float2(-1.0f,  3.0f),
-    };
-    VSOut out;
-    out.position = float4(pos[vid], 0.0f, 1.0f);
-    out.uv = float2(pos[vid].x * 0.5f + 0.5f, 0.5f - pos[vid].y * 0.5f);
-    return out;
-}
-
-static inline float eotf_1(uint cs, float y) {
-    if (cs == 5u) return y; // ExtendedLinearP3
-    float v = clamp(y, 0.0f, 1.0f);
-    if (cs == 2u) return pow(v, 563.0f / 256.0f); // AdobeRGB
-    if (cs == 3u) return (v < (1.0f / 32.0f)) ? (v / 16.0f) : pow(v, 1.8f); // ProPhoto
-    if (cs == 4u) { // Rec.2020
-        constexpr float alpha = 1.09929682680944f;
-        constexpr float beta  = 0.018053968510807f;
-        return (v < 4.5f * beta) ? (v / 4.5f) : pow((v + (alpha - 1.0f)) / alpha, 1.0f / 0.45f);
-    }
-    // sRGB / Display P3
-    return (v <= 0.04045f) ? (v / 12.92f) : pow((v + 0.055f) / 1.055f, 2.4f);
-}
-
-static inline float3 to_xyz_d65(uint cs, float3 c) {
-    if (cs == 1u || cs == 5u) { // Display P3 / ExtendedLinearP3
-        return float3(
-            dot(c, float3(+0.4865709486f, +0.2656676932f, +0.1982172852f)),
-            dot(c, float3(+0.2289745641f, +0.6917385218f, +0.0792869141f)),
-            dot(c, float3(+0.0000000000f, +0.0451133819f, +1.0439443689f))
-        );
-    }
-    if (cs == 2u) { // Adobe RGB
-        return float3(
-            dot(c, float3(+0.5766690429f, +0.1855582379f, +0.1882286462f)),
-            dot(c, float3(+0.2973449753f, +0.6273635663f, +0.0752914585f)),
-            dot(c, float3(+0.0270313614f, +0.0706888525f, +0.9913375368f))
-        );
-    }
-    if (cs == 3u) { // ProPhoto (Bradford adapted D50 -> D65)
-        return float3(
-            dot(c, float3(+0.7555849466f, +0.1127239959f, +0.0821469845f)),
-            dot(c, float3(+0.2683182806f, +0.7151231912f, +0.0165585281f)),
-            dot(c, float3(+0.0039159729f, -0.0129335507f, +1.0980753286f))
-        );
-    }
-    if (cs == 4u) { // Rec.2020
-        return float3(
-            dot(c, float3(+0.6369580483f, +0.1446169036f, +0.1688809752f)),
-            dot(c, float3(+0.2627002120f, +0.6779980715f, +0.0593017165f)),
-            dot(c, float3(+0.0000000000f, +0.0280726930f, +1.0609850577f))
-        );
-    }
-    // sRGB
-    return float3(
-        dot(c, float3(+0.4123907993f, +0.3575843394f, +0.1804807884f)),
-        dot(c, float3(+0.2126390059f, +0.7151686788f, +0.0721923154f)),
-        dot(c, float3(+0.0193308187f, +0.1191947798f, +0.9505321522f))
-    );
-}
-
-static inline float3 xyz_d65_to_lin_p3(float3 xyz) {
-    return float3(
-        dot(xyz, float3(+2.4934969119f, -0.9313836179f, -0.4027107845f)),
-        dot(xyz, float3(-0.8294889696f, +1.7626640603f, +0.0236246858f)),
-        dot(xyz, float3(+0.0358458302f, -0.0761723893f, +0.9568845240f))
-    );
-}
-
-fragment float4 koma_canvas_fs(
-    VSOut in [[stage_in]],
-    constant ViewportUniforms& U [[buffer(0)]],
-    texture2d<float, access::sample> primaryTex [[texture(0)]],
-    texture2d<float, access::sample> compareTex [[texture(1)]],
-    sampler samp [[sampler(0)]]
-) {
-    float2 centered = in.uv - float2(0.5f, 0.5f);
-    if (U.aspectRatio > 1.0f) {
-        centered.y *= U.aspectRatio;
-    } else if (U.aspectRatio > 0.0f) {
-        centered.x /= U.aspectRatio;
-    }
-    float zoom = max(U.zoomScale, 0.05f);
-    float2 imgUV = centered / zoom + float2(0.5f, 0.5f) - float2(U.panX, U.panY);
-
-    if (any(imgUV < float2(0.0f)) || any(imgUV > float2(1.0f))) {
-        discard_fragment();
-    }
-
-    bool useCompare = (U.compareEnabled != 0u) && (in.uv.x < U.splitRatio);
-    float4 rgba = useCompare ? compareTex.sample(samp, imgUV) : primaryTex.sample(samp, imgUV);
-
-    float3 lin = (U.inputIsLinear != 0u || U.inputColorSpace == 5u)
-        ? rgba.rgb
-        : float3(eotf_1(U.inputColorSpace, rgba.r),
-                 eotf_1(U.inputColorSpace, rgba.g),
-                 eotf_1(U.inputColorSpace, rgba.b));
-
-    float3 linP3 = (U.inputColorSpace == 1u || U.inputColorSpace == 5u)
-        ? lin
-        : xyz_d65_to_lin_p3(to_xyz_d65(U.inputColorSpace, lin));
-
-    if (U.edrHeadroom > 1.01f) {
-        // Optical projector / slide lightbox XDR highlight expansion:
-        // keep skin and midtones anchored strictly at SDR paper-white (Y <= 0.70),
-        // smoothly expanding specular highlights and optical halation into XDR headroom.
-        float lum = dot(max(linP3, float3(0.0f)), float3(0.2289745641f, 0.6917385218f, 0.0792869141f));
-        float t = clamp((lum - 0.70f) / 0.30f, 0.0f, 1.0f);
-        float knee = t * t * (3.0f - 2.0f * t);
-        float boost = 1.0f + (U.edrHeadroom - 1.0f) * 0.80f * pow(knee, 1.4f);
-        linP3 *= boost;
-    }
-
-    if (U.compareEnabled != 0u) {
-        float pxDist = fabs(in.uv.x - U.splitRatio) * max(U.viewWidth, 1.0f);
-        if (pxDist < 1.0f) {
-            linP3 = mix(linP3, float3(0.75f), 0.8f);
-        }
-    }
-    return float4(linP3, rgba.a);
-}
-)";
 
 } // namespace
 
@@ -295,7 +148,7 @@ fragment float4 koma_canvas_fs(
             _pipelineState = cachedPSO;
         } else {
             NSError *err = nil;
-            id<MTLLibrary> lib = [_metalDevice newLibraryWithSource:kKomaMetalCanvasShaderSource
+            id<MTLLibrary> lib = [_metalDevice newLibraryWithSource:[@(kCanvasColorMSL) stringByAppendingString:kKomaMetalCanvasShaderSource]
                                                             options:nil
                                                               error:&err];
             if (!lib) {
@@ -402,13 +255,11 @@ fragment float4 koma_canvas_fs(
     }
 }
 
-- (BOOL)uploadRGBAFloat32Buffer:(const float *)rgba
-                          width:(uint32_t)width
-                         height:(uint32_t)height
-                      isCompare:(BOOL)isCompare {
-    if (!_metalDevice || !rgba || width == 0 || height == 0) return NO;
++ (id<MTLTexture>)textureWithDevice:(id<MTLDevice>)device rgba:(const float*)rgba
+                              width:(uint32_t)width height:(uint32_t)height {
+    if (!device || !rgba || width == 0 || height == 0) return nil;
 
-    const BOOL canFilterFP32 = [_metalDevice supports32BitFloatFiltering];
+    const BOOL canFilterFP32 = [device supports32BitFloatFiltering];
     const MTLPixelFormat fmt = canFilterFP32 ? MTLPixelFormatRGBA32Float : MTLPixelFormatRGBA16Float;
 
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
@@ -422,8 +273,8 @@ fragment float4 koma_canvas_fs(
     td.storageMode = MTLStorageModeShared;
 #endif
 
-    id<MTLTexture> tex = [_metalDevice newTextureWithDescriptor:td];
-    if (!tex) return NO;
+    id<MTLTexture> tex = [device newTextureWithDescriptor:td];
+    if (!tex) return nil;
 
     if (canFilterFP32) {
         [tex replaceRegion:MTLRegionMake2D(0, 0, width, height)
@@ -442,6 +293,15 @@ fragment float4 koma_canvas_fs(
                bytesPerRow:static_cast<NSUInteger>(width) * 4u * sizeof(uint16_t)];
     }
 
+    return tex;
+}
+
+- (BOOL)uploadRGBAFloat32Buffer:(const float *)rgba
+                          width:(uint32_t)width
+                         height:(uint32_t)height
+                      isCompare:(BOOL)isCompare {
+    id<MTLTexture> tex = [KomaMetalCanvasView textureWithDevice:_metalDevice rgba:rgba width:width height:height];
+    if (!tex) return NO;
     if (isCompare) {
         _compareTexture = tex;
     } else {

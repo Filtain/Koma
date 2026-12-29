@@ -1,4 +1,8 @@
-# Koma Engine — WebGPU Backend (Windows & Android)
+# Koma Engine — Experimental WebGPU Backend
+
+The [Windows desktop](../../../apps/windows/README.md) currently builds
+[OpenCL](../opencl/) for film rendering. This directory tracks a separate
+WebGPU backend and its planned surface integration.
 
 `engine/backends/wgpu/` will implement the exact C ABI declared in [`engine/include/koma_engine.h`](../../include/koma_engine.h) (`chromafilm_metal.h`) on top of **WebGPU** (`wgpu-native` or Dawn):
 
@@ -7,5 +11,5 @@
 
 ## Shared Shader Parity
 
-- Stage E output transform & soft-proofing WGSL shader is already implemented and bit-parity verified against `core/color/koma_color_space.cpp` and Metal v8: [`engine/shaders/wgsl/koma_output_transform.wgsl`](../../shaders/wgsl/koma_output_transform.wgsl).
+- Stage E output transform & soft-proofing WGSL shader is implemented and tested against `core/color/koma_color_space.cpp` and Metal v8: [`engine/shaders/wgsl/koma_output_transform.wgsl`](../../shaders/wgsl/koma_output_transform.wgsl).
 - Stages A–D (`chromafilm_kernels.metal`) will be ported to WGSL compute pipelines sharing the identical uniform buffer structs and 81-band spectral LUTs from `assets/recipes/v1/`.

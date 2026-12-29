@@ -1,19 +1,114 @@
 cmake_minimum_required(VERSION 3.20)
-project(KomaWindowsApp VERSION 1.3.1 LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-# Reuse Koma root core + 4-platform CMS targets when configured standalone.
-if(NOT TARGET koma_platform_cms)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../.. ${CMAKE_CURRENT_BINARY_DIR}/koma_root EXCLUDE_FROM_ALL)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    project(KomaWindowsApp VERSION 1.3.2 LANGUAGES CXX)
+    set(KOMA_WINDOWS_STANDALONE ON)
+    set(KOMA_BUILD_WINDOWS ON)
+    add_subdirectory(../.. koma_root)
+endif()
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "The Windows desktop target requires a 64-bit Windows toolchain")
+endif()
+foreach(component koma_studio koma_core_catalog koma_opencl koma-raw raw-koma)
+    if(NOT TARGET ${component})
+        message(FATAL_ERROR "Windows requires ${component}. Configure a fresh build with KOMA_BUILD_WINDOWS=ON.")
+    endif()
+endforeach()
+get_filename_component(koma_root "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(KOMA_WEBVIEW2_DIR "" CACHE PATH "Extracted Microsoft.Web.WebView2 NuGet package")
+if(NOT KOMA_WEBVIEW2_DIR)
+    include(FetchContent)
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
+    FetchContent_Declare(koma_webview2
+        URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg
+        URL_HASH SHA256=a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b
+        DOWNLOAD_NAME webview2.zip
+        SOURCE_SUBDIR no_cmake)
+    FetchContent_MakeAvailable(koma_webview2)
+    set(KOMA_WEBVIEW2_DIR "${koma_webview2_SOURCE_DIR}")
 endif()
 
-# Placeholder interface target documenting the Windows Desktop host dependencies.
-# Replace with add_executable(KomaWin WIN32 src/WinMain.cpp ...) when WebView2 + WebGPU host lands.
-add_library(koma_windows_host_deps INTERFACE)
-target_link_libraries(koma_windows_host_deps INTERFACE koma_platform_cms)
-if(WIN32)
-    target_link_libraries(koma_windows_host_deps INTERFACE d3d12 dxgi mscms user32 gdi32 ole32)
+set(webview_include "${KOMA_WEBVIEW2_DIR}/build/native/include")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$" OR CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+    set(webview_arch arm64)
+else()
+    set(webview_arch x64)
+endif()
+set(webview_loader "${KOMA_WEBVIEW2_DIR}/runtimes/win-${webview_arch}/native/WebView2Loader.dll")
+if(NOT EXISTS "${webview_loader}" OR NOT EXISTS "${webview_include}/WebView2.h")
+    message(FATAL_ERROR "Missing WebView2 header or WebView2Loader.dll")
+endif()
+
+enable_language(RC)
+if(NOT MSVC)
+    set(KOMA_EMBED_MANIFEST ON)
+endif()
+configure_file(Koma.rc.in Koma.rc @ONLY)
+add_executable(Koma WIN32 Koma.rc src/WinMain.cpp src/WindowsIO.cpp src/WindowsSession.cpp src/WindowsCatalog.cpp
+    src/WindowsRender.cpp src/WindowsComposition.cpp src/WindowsAnalysis.cpp src/WindowsSelection.cpp)
+option(KOMA_WINDOWS_SMOKE "Enable the isolated desktop workflow harness" OFF)
+if(KOMA_WINDOWS_SMOKE)
+    target_sources(Koma PRIVATE "${koma_root}/tests/windows/WindowsSmoke.cpp")
+    target_compile_definitions(Koma PRIVATE KOMA_WINDOWS_SMOKE)
+    target_include_directories(Koma PRIVATE src)
+endif()
+target_compile_features(Koma PRIVATE cxx_std_17)
+target_compile_definitions(Koma PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+    _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000004)
+target_include_directories(Koma PRIVATE "${koma_root}/vendor")
+target_include_directories(Koma SYSTEM PRIVATE "${webview_include}")
+target_link_libraries(Koma PRIVATE koma_studio koma_opencl koma_core_catalog koma_core_grading koma_core_edit
+    koma_core_tasks koma_core_optics koma_platform_cms ole32 oleaut32 windowscodecs shell32
+    shlwapi user32 gdi32 uuid comdlg32 comctl32 crypt32 propsys)
+if(MSVC)
+    target_sources(Koma PRIVATE Koma.manifest)
+    target_compile_options(Koma PRIVATE /utf-8 /W4 /permissive- /bigobj)
+elseif(MINGW)
+    target_link_options(Koma PRIVATE -municode -static -static-libstdc++ -static-libgcc)
+    target_compile_options(Koma PRIVATE -Wa,-mbig-obj -Wall -Wextra -Wno-cast-function-type)
+    if(CMAKE_HOST_UNIX)
+        # The SDK imports EventToken.h, MinGW distributes eventtoken.h.
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/EventToken.h" "#include_next <eventtoken.h>\n")
+        target_include_directories(Koma SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+endif()
+add_dependencies(Koma koma-raw koma_opencl_shader)
+option(KOMA_WINDOWS_SELECTION "Bundle the local CPU subject and sky models" ON)
+if(KOMA_WINDOWS_SELECTION)
+    include(Selection.cmake)
+endif()
+
+# A complete runnable folder is staged by cmake --install. No registry entries,
+# background services, shell handlers or system-wide DLLs are installed.
+install(TARGETS Koma koma-raw raw-koma RUNTIME DESTINATION . LIBRARY DESTINATION .)
+install(FILES "${webview_loader}" "${CMAKE_BINARY_DIR}/koma.cl" DESTINATION .)
+install(DIRECTORY "${koma_root}/ui/studio-web/" DESTINATION web
+    FILES_MATCHING PATTERN "*.js" PATTERN "*.css" PATTERN "*.html" PATTERN ".*" EXCLUDE)
+install(DIRECTORY "${koma_root}/assets/recipes/v1/" DESTINATION recipes/v1
+    FILES_MATCHING PATTERN "*.json" PATTERN "*.lut3d" PATTERN "CHANGELOG.txt" PATTERN ".*" EXCLUDE)
+install(DIRECTORY "${koma_root}/assets/lensdb/" DESTINATION lensdb
+    FILES_MATCHING PATTERN "*.xml" PATTERN "LICENSE.CC-BY-SA-3.0.txt" PATTERN "SOURCE.md" PATTERN ".*" EXCLUDE)
+install(FILES "${koma_root}/LICENSE" "${koma_root}/LICENSE-APACHE-2.0.txt"
+    "${koma_root}/NOTICE.md" "${koma_root}/SPEKTRAFILM_LICENSE.txt"
+    "${koma_root}/vendor/LICENSE.LGPL" "${koma_root}/vendor/COPYRIGHT" "${koma_root}/vendor/SOURCE.md"
+    "${koma_root}/vendor/nlohmann/LICENSE.MIT" DESTINATION Licenses)
+install(FILES "${koma_root}/vendor/pugixml/LICENSE.md" DESTINATION Licenses RENAME pugixml-LICENSE.md)
+install(FILES "${KOMA_WEBVIEW2_DIR}/LICENSE.txt" DESTINATION Licenses RENAME WebView2-LICENSE.txt)
+get_target_property(KOMA_CL_LICENSE koma_opencl KOMA_LICENSE)
+get_target_property(KOMA_ZLIB_LICENSE koma_zlib KOMA_LICENSE)
+install(FILES "${KOMA_ZLIB_LICENSE}" DESTINATION Licenses RENAME zlib-LICENSE.txt)
+install(FILES "${KOMA_CL_LICENSE}" DESTINATION Licenses RENAME OpenCL-Headers-LICENSE.txt)
+
+if(KOMA_BUILD_TESTS)
+    add_executable(test_windows_io "${koma_root}/tests/windows/test_io.cpp" src/WindowsIO.cpp)
+    target_compile_features(test_windows_io PRIVATE cxx_std_17)
+    target_compile_definitions(test_windows_io PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    target_include_directories(test_windows_io PRIVATE src)
+    target_link_libraries(test_windows_io PRIVATE koma_core_catalog koma_opencl windowscodecs shell32 ole32 oleaut32 shlwapi uuid propsys)
+    if(MINGW)
+        target_link_options(test_windows_io PRIVATE -municode -static -static-libstdc++ -static-libgcc)
+    elseif(MSVC)
+        target_compile_options(test_windows_io PRIVATE /utf-8)
+    endif()
 endif()

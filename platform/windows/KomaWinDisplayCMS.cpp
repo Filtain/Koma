@@ -7,13 +7,24 @@
 #ifdef _WIN32
 #include <icm.h>
 #include <wingdi.h>
+#ifdef _MSC_VER
 #pragma comment(lib, "mscms.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #endif
+#endif
 
 namespace koma {
+
+#ifdef _WIN32
+// Keep the portable strategy's numeric values safe for direct DXGI interop.
+static_assert(uint32_t(WinDxgiColorSpace::RGB_FULL_G10_NONE_P709) == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709);
+static_assert(uint32_t(WinDxgiColorSpace::RGB_FULL_G22_NONE_P709) == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+static_assert(uint32_t(WinDxgiFormat::R16G16B16A16_FLOAT) == DXGI_FORMAT_R16G16B16A16_FLOAT);
+static_assert(uint32_t(WinDxgiFormat::R10G10B10A2_UNORM) == DXGI_FORMAT_R10G10B10A2_UNORM);
+static_assert(uint32_t(WinDxgiFormat::R8G8B8A8_UNORM) == DXGI_FORMAT_R8G8B8A8_UNORM);
+#endif
 
 WindowsDisplayStrategy resolve_windows_display_strategy(const WinMonitorState& state) {
     WindowsDisplayStrategy out{};
@@ -74,6 +85,19 @@ void WinDisplayCmsController::on_display_change() {
     ++generation_;
 }
 
+bool WinDisplayCmsController::CachedMonitorEntry::matches(
+    const WinMonitorState& current, ColorSpace workingSpace, bool workingIsLinear
+) const {
+    return state.advancedColorEnabled == current.advancedColorEnabled &&
+           state.hasMonitorIccProfile == current.hasMonitorIccProfile &&
+           state.iccProfilePath == current.iccProfilePath &&
+           state.prefer10BitSdr == current.prefer10BitSdr &&
+           state.sdrWhiteLevelNits == current.sdrWhiteLevelNits &&
+           (!strategy.enableAppMonitorIccLut ||
+            (displayLut.valid && displayLut.inputSpace == workingSpace &&
+             displayLut.inputIsLinear == workingIsLinear));
+}
+
 const WinDisplayCmsController::CachedMonitorEntry& WinDisplayCmsController::configure_monitor(
     const std::string& monitorKey,
     WinMonitorState state,
@@ -82,11 +106,13 @@ const WinDisplayCmsController::CachedMonitorEntry& WinDisplayCmsController::conf
     ColorSpace workingSpace,
     bool workingIsLinear
 ) {
-    CachedMonitorEntry entry{};
+    // Each 33^3 table occupies about 421 KiB. Construct it in the map to avoid
+    // stacking it with the ICC parser on a Windows UI thread.
+    auto& entry = cache_[monitorKey];
     entry.generation = generation_;
-
-    // Parse ICC bytes if provided (only needed for baking when !advancedColorEnabled,
-    // though parsing validates iccProfileIsValid accurately).
+    entry.iccProfile = {};
+    entry.displayLut.valid = false;
+    state.iccProfileIsValid = false;
     if (iccBytes && iccSize > 0) {
         state.hasMonitorIccProfile = true;
         state.iccProfileIsValid = parse_icc_matrix_trc(iccBytes, iccSize, entry.iccProfile);
@@ -96,6 +122,7 @@ const WinDisplayCmsController::CachedMonitorEntry& WinDisplayCmsController::conf
     entry.strategy = resolve_windows_display_strategy(entry.state);
 
     if (entry.strategy.enableAppMonitorIccLut && entry.iccProfile.valid) {
+        entry.strategy.engineTargetSpace = workingSpace;
         if (!bake_display_lut_33(entry.iccProfile, workingSpace, entry.displayLut, workingIsLinear)) {
             // If baking fails (e.g. unsupported LUT-based ICC without LCMS2), safely degrade to sRGB fallback
             entry.state.iccProfileIsValid = false;
@@ -103,9 +130,7 @@ const WinDisplayCmsController::CachedMonitorEntry& WinDisplayCmsController::conf
         }
     }
 
-    auto [it, inserted] = cache_.insert_or_assign(monitorKey, std::move(entry));
-    (void)inserted;
-    return it->second;
+    return entry;
 }
 
 const WinDisplayCmsController::CachedMonitorEntry* WinDisplayCmsController::find_cached(
@@ -138,17 +163,19 @@ std::wstring utf8_to_wide(const std::string& s) {
 }
 
 std::wstring query_monitor_icc_path_w(const MONITORINFOEXW& mi) {
-    // 1. Prefer WCS per-user / system default RGB profile for this display device
+    // A device ICC uses CPST_NONE. CPST_RGB_WORKING_SPACE selects a global
+    // editing space, which cannot describe the monitor's calibration.
     WCHAR profileName[MAX_PATH] = {};
     DWORD cbProfile = sizeof(profileName);
     if (WcsGetDefaultColorProfile(
             WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER,
             mi.szDevice,
             CPT_ICC,
-            CPST_RGB_WORKING_SPACE,
+            CPST_NONE,
             0,
             cbProfile,
             profileName) && profileName[0] != L'\0') {
+        if (std::filesystem::path(profileName).is_absolute()) return profileName;
         WCHAR colorDir[MAX_PATH] = {};
         DWORD cbDir = sizeof(colorDir);
         if (GetColorDirectoryW(nullptr, colorDir, &cbDir)) {
@@ -158,7 +185,7 @@ std::wstring query_monitor_icc_path_w(const MONITORINFOEXW& mi) {
         return std::wstring(profileName);
     }
 
-    // 2. Fallback to GDI GetICMProfileW on the monitor's display DC
+    // Fall back to GDI GetICMProfileW on the monitor's display DC
     HDC hdc = CreateDCW(L"DISPLAY", mi.szDevice, nullptr, nullptr);
     if (hdc) {
         WCHAR icmPath[MAX_PATH] = {};
@@ -243,16 +270,12 @@ const WinDisplayCmsController::CachedMonitorEntry& WinDisplayCmsController::upda
     WinMonitorState state = query_monitor_state(hwnd);
     const std::string key = state.monitorDeviceName.empty() ? "PRIMARY" : state.monitorDeviceName;
 
-    // Return cached entry if monitor & ACM state haven't changed since last WM_DISPLAYCHANGE
-    if (const CachedMonitorEntry* existing = find_cached(key)) {
-        if (existing->state.advancedColorEnabled == state.advancedColorEnabled &&
-            existing->state.iccProfilePath == state.iccProfilePath) {
-            return *existing;
-        }
+    if (const auto* existing = find_cached(key)) {
+        if (existing->matches(state, workingSpace, workingIsLinear)) return *existing;
     }
 
     std::vector<uint8_t> iccBytes;
-    if (state.hasMonitorIccProfile && !state.iccProfilePath.empty()) {
+    if (!state.advancedColorEnabled && state.hasMonitorIccProfile && !state.iccProfilePath.empty()) {
         // Convert UTF-8 path back to UTF-16 so non-ASCII Windows paths open reliably under MSVC.
         std::filesystem::path iccFsPath(utf8_to_wide(state.iccProfilePath));
         std::ifstream ifs(iccFsPath, std::ios::binary | std::ios::ate);

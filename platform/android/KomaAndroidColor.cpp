@@ -2,12 +2,25 @@
 
 #include <algorithm>
 #include <cctype>
+#if __has_include(<vulkan/vulkan_core.h>)
+#include <vulkan/vulkan_core.h>
+#endif
 
 #ifdef __ANDROID__
 #include <jni.h>
 #endif
 
 namespace koma {
+
+#ifdef VK_EXT_swapchain_colorspace
+// Validate the portable identifiers whenever the target SDK is present.
+static_assert(uint32_t(AndroidVkColorSpace::SRGB_NONLINEAR_KHR) == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+static_assert(uint32_t(AndroidVkColorSpace::DISPLAY_P3_NONLINEAR_EXT) == VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT);
+static_assert(uint32_t(AndroidVkColorSpace::EXTENDED_SRGB_LINEAR_EXT) == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT);
+static_assert(uint32_t(AndroidVkFormat::R8G8B8A8_UNORM) == VK_FORMAT_R8G8B8A8_UNORM);
+static_assert(uint32_t(AndroidVkFormat::A2B10G10R10_UNORM_PACK32) == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
+static_assert(uint32_t(AndroidVkFormat::R16G16B16A16_SFLOAT) == VK_FORMAT_R16G16B16A16_SFLOAT);
+#endif
 
 namespace {
 

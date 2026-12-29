@@ -9,12 +9,15 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(uint32_t, KomaIOSInputColorSpace) {
-    KomaIOSInputSRGB             = 0,
-    KomaIOSInputDisplayP3        = 1,
-    KomaIOSInputAdobeRGB         = 2,
-    KomaIOSInputProPhotoRGB      = 3,
-    KomaIOSInputRec2020          = 4,
+// BEGIN GENERATED INPUT SPACES
+// Generated from core/color/color_spec.json by scripts/gen_color_constants.py. Do not edit.
+    KomaIOSInputSRGB = 0,
+    KomaIOSInputDisplayP3 = 1,
+    KomaIOSInputAdobeRGB = 2,
+    KomaIOSInputProPhotoRGB = 3,
+    KomaIOSInputRec2020 = 4,
     KomaIOSInputExtendedLinearP3 = 5,
+// END GENERATED INPUT SPACES
 };
 
 /// iOS Wide-Gamut Metal Viewport backed by CAMetalLayer.

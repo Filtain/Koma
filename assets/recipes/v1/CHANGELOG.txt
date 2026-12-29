@@ -2,14 +2,13 @@
          Koma Film Profiles & Spectral LUT Derivatives — CHANGELOG
 ================================================================================
 
-Derived from spektrafilm by Andrea Volpato
+Legacy data and adaptations derived from spektrafilm by Andrea Volpato
 Canonical source: https://github.com/andreavolpato/spektrafilm
-License: CC BY-SA 4.0 (see ../../SPEKTRAFILM_LICENSE.txt, kept unmodified)
+Legacy license: CC BY-SA 4.0 (see SPEKTRAFILM_LICENSE.txt, kept unmodified)
 Modified by: Koma Contributors
 
-This file tracks the modifications made by Koma to sensitometry profiles, paper
-curves, and derived 3D spectral LUTs stored under recipes/v1/, in accordance
-with SPEKTRAFILM_LICENSE.txt and CC BY-SA 4.0.
+Sections 1-4 document changes to legacy materials. Section 5 identifies
+Koma Spectra 0.4 additions. See LICENSE and NOTICE.md, section 2, for scope.
 
 Summary of Modifications
 ------------------------
@@ -31,7 +30,34 @@ Summary of Modifications
      alongside the v8 Rec.2020 wide-gamut optical darkroom pipeline.
 
 3. Attribution & Redistribution
-   - All modified profiles and derived .lut3d files under recipes/v1/ remain
+   - All spektrafilm profile adaptations and LUTs derived from them remain
      licensed under CC BY-SA 4.0.
    - Original SPEKTRAFILM_LICENSE.txt is redistributed unchanged alongside
      these files in both the repository root and Koma.app/Contents/Resources/Licenses/.
+
+4. Data-driven profile selection and render tuning
+   - Moved the existing v6 scanner eligibility, v7 white tracking, grain and
+     scatter adjustments and v8 scan trims from the Metal host into optional
+     render_tuning fields. Spectral arrays and compiled LUTs are unchanged.
+   - Linked calibrated profiles, frame imprints and reference matching data
+     from the catalog so native and portable clients share one definition.
+   - Recorded the existing film dock order, captions and swatches in the
+     manifest. This only changes how the desktop app builds its film buttons.
+
+5. Koma Spectra 0.4 (calibration_revision 5, app 1.3.2)
+   - Added five ks04_ profiles with 65^3 exposure LUTs and a separate
+     ks04_papers_and_cmfs.json. These use Koma's datasheet-based optical
+     models and creative calibration, including the r5 Gold and Portra grades.
+   - Gold 200, Portra 400, Ektar 100 and PRO 400H default to spectra04.
+     PRO 400H auto grading uses spectra04M2. Original and older variants
+     retain their previous scanner control, paper and LUT assets for replay.
+   - Koma Community License 1.0 applies to Koma's independent model and
+     grading contributions in the following JSON profiles and corresponding
+     spectral_luts/*.lut3d files, plus original scanner and print modelling
+     in ks04_papers_and_cmfs.json. Existing licenses for reused elements and
+     CC BY-SA 4.0 for spektrafilm adaptations remain in effect.
+       ks04_gold200_vintage_statusm1
+       ks04_portra400_documentary_statusm1
+       ks04_ektar100_vivid_statusm1
+       ks04_pro400h_airy_statusm1
+       ks04_pro400h_airy_statusm2

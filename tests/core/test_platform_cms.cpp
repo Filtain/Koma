@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -308,9 +309,9 @@ void test_icc_parsing_and_display_lut_33() {
     EXPECT(std::fabs(parsedV2.rTrc.gamma - testGamma) < 0.005f); // u8Fixed8 resolution = 1/256
 
     // Bake 33^3 Display 3D LUT mapping perceptual Display P3 -> monitor ICC RGB
-    DisplayLut33 lut33{};
-    EXPECT_MSG(bake_display_lut_33(parsedV2, ColorSpace::DisplayP3, lut33, false, 1.0f, &errMsg), errMsg);
-    EXPECT(lut33.valid);
+    auto lut33 = std::make_unique<DisplayLut33>();
+    EXPECT_MSG(bake_display_lut_33(parsedV2, ColorSpace::DisplayP3, *lut33, false, 1.0f, &errMsg), errMsg);
+    EXPECT(lut33->valid);
 
     // Verify < 1e-3 error across a grid of interior/saturated colors vs exact analytical monitor encoding
     const Mat3 xyzD65ToMon = parsedV2.xyzD50ToRgb * bradford_d65_to_icc_d50();
@@ -320,7 +321,7 @@ void test_icc_parsing_and_display_lut_33() {
         for (float g : vals) {
             for (float b : vals) {
                 const Vec3 p3Enc{r, g, b};
-                const Vec3 lutOut = sample_lut_33_tetrahedral(lut33, p3Enc);
+                const Vec3 lutOut = sample_lut_33_tetrahedral(*lut33, p3Enc);
 
                 // Analytical ground truth: DisplayP3 EOTF -> XYZ D65 -> Monitor Linear -> Monitor OETF
                 const Vec3 xyz = rgb_to_xyz_d65(ColorSpace::DisplayP3) * eotf(ColorSpace::DisplayP3, p3Enc);
@@ -349,9 +350,9 @@ void test_icc_parsing_and_display_lut_33() {
     EXPECT(parsedV4.rTrc.paraFuncType == 3);
 
     // Bake Rec.2020 -> sRGB monitor ICC LUT and verify wide-gamut Rec.2020 red maps smoothly into [0,1]
-    DisplayLut33 lutRec2020ToSrgb{};
-    EXPECT_MSG(bake_display_lut_33(parsedV4, ColorSpace::Rec2020, lutRec2020ToSrgb, false, 1.0f, &errMsg), errMsg);
-    const Vec3 wideRedOut = sample_lut_33_tetrahedral(lutRec2020ToSrgb, {1.0f, 0.0f, 0.0f});
+    auto lutRec2020ToSrgb = std::make_unique<DisplayLut33>();
+    EXPECT_MSG(bake_display_lut_33(parsedV4, ColorSpace::Rec2020, *lutRec2020ToSrgb, false, 1.0f, &errMsg), errMsg);
+    const Vec3 wideRedOut = sample_lut_33_tetrahedral(*lutRec2020ToSrgb, {1.0f, 0.0f, 0.0f});
     EXPECT(wideRedOut.x >= 0.0f && wideRedOut.x <= 1.0f &&
            wideRedOut.y >= 0.0f && wideRedOut.y <= 1.0f &&
            wideRedOut.z >= 0.0f && wideRedOut.z <= 1.0f);
@@ -469,6 +470,20 @@ void test_windows_double_cms_prevention() {
         const auto& e1 = ctrl.configure_monitor("DISPLAY1", legacy, iccBytes.data(), iccBytes.size());
         EXPECT(e1.strategy.mode == WindowsSwapChainMode::SdrWithMonitorIccLut);
         EXPECT(e1.displayLut.valid);
+        EXPECT(e1.matches(e1.state, ColorSpace::Rec2020, false));
+        EXPECT(!e1.matches(e1.state, ColorSpace::Rec2020, true));
+        EXPECT(!e1.matches(e1.state, ColorSpace::DisplayP3, false));
+        WinMonitorState changed = e1.state;
+        changed.sdrWhiteLevelNits = 160.f;
+        EXPECT(!e1.matches(changed, ColorSpace::Rec2020, false));
+        const auto& p3 = ctrl.configure_monitor("DISPLAY1", legacy, iccBytes.data(),
+                                                iccBytes.size(), ColorSpace::DisplayP3, true);
+        EXPECT(p3.matches(p3.state, ColorSpace::DisplayP3, true));
+        EXPECT(p3.strategy.engineTargetSpace == ColorSpace::DisplayP3);
+        // A profile advertised by the OS can be unreadable after a display change.
+        const auto& absent = ctrl.configure_monitor("DISPLAY1", p3.state);
+        EXPECT(!absent.iccProfile.valid && !absent.displayLut.valid);
+        EXPECT(absent.strategy.mode == WindowsSwapChainMode::SdrFallbackSrgb);
 
         // Simulate WM_DISPLAYCHANGE (user enabled Win11 ACM on DISPLAY1)
         const uint64_t prevGen = ctrl.generation();
@@ -585,9 +600,37 @@ void test_android_display_strategy() {
     std::printf("[PASS] test_android_display_strategy\n");
 }
 
+void test_lcms_sources() {
+    using namespace koma;
+    IccMatrixTrcProfile monitor;
+    monitor.valid = monitor.isLutBased = true;
+    auto lut = std::make_unique<DisplayLut33>();
+    std::string error;
+    EXPECT(!bake_display_lut_33(monitor, ColorSpace::SRGB, *lut, false, 1.f, &error));
+    EXPECT(!lut->valid && !error.empty());
+#ifdef KOMA_USE_LCMS2
+    // Force the LittleCMS branch with a synthetic linear sRGB monitor. Compare
+    // exact lattice nodes in the overlap of all gamuts, without interpolation.
+    monitor.rawBytes = build_synthetic_icc_v2_matrix_trc(
+        bradford_d65_to_icc_d50() * rgb_to_xyz_d65(ColorSpace::SRGB), 1.0f);
+    for (auto cs : {ColorSpace::SRGB, ColorSpace::DisplayP3, ColorSpace::AdobeRGB,
+                    ColorSpace::ProPhotoRGB, ColorSpace::Rec2020, ColorSpace::ExtendedLinearP3}) {
+        for (bool linear : {false, true}) {
+            EXPECT_MSG(bake_display_lut_33(monitor, cs, *lut, linear, 1.f, &error), error);
+            const Vec3 input{0.625f, 0.5f, 0.4375f};
+            const auto expected = rgb_to_rgb_matrix(cs, ColorSpace::SRGB) * (linear ? input : eotf(cs, input));
+            const auto actual = sample_lut_33_tetrahedral(*lut, input);
+            EXPECT_MSG(max_abs_diff(expected, actual) < 0.001f,
+                       "LCMS source " + std::to_string(int(cs)) + ", linear " + std::to_string(linear));
+        }
+    }
+#endif
+}
+
 } // namespace
 
 int main() {
+    test_lcms_sources();
     test_matrix_roundtrips();
     test_oetf_eotf_roundtrips();
     test_oklab_roundtrip();

@@ -589,11 +589,7 @@ window.KomaLocal=function({state,defaults,post,toast,update,render,applyLook,res
     }
   ];
 
-  const stockNames={
-    gold200_vintage:"Gold 200", portra400_documentary:"Portra 400",
-    pro400h_airy:"PRO 400H", cinestill800t_cinema:"800T",
-    velvia50_slide:"Velvia 50", trix400_bw:"Tri-X 400"
-  };
+  const stockNames = Object.fromEntries(window.KomaFilmData.curated.map(r => [r.recipe_id, r.short_name]));
 
   function scaleGrading(src, factor) {
     const baseG = defaults();

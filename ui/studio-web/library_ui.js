@@ -7,7 +7,7 @@ window.KomaLibraryUI = {
       defaultEditForCurrentRecipe, serializeEdit, portableMount, sourceLabel,
       finishCurrentEdit, flushSaveEdit, rememberEdit, requestDevelop,
       applySavedEditToUI, updateAllLenses, glass,
-      getGradeUI, getSetLightTableMode, getViewport,
+      getGradeUI, getSetLightTableMode, getViewport, beginSwitchPreview,
     } = ctx;
 
     const btnLibrary = document.getElementById("btn-library");
@@ -318,10 +318,11 @@ window.KomaLibraryUI = {
       state.lastSelectTs = performance.now();
       lib.selectedIds = new Set([photoId]);
       updateFilmstripActive(photoId);
+      const selection = beginSwitchPreview(photoId);
       const lat = document.getElementById("latency-readout");
       if (lat) lat.textContent = "切换中…";
       postNative("selectPhoto", {
-        photoId,
+        photoId, ...(selection ? { selection } : {}),
         fallbackEdit: defaultEditForCurrentRecipe(),
         prefetchIds: getPrefetchIds(photoId),
       });
@@ -337,7 +338,7 @@ window.KomaLibraryUI = {
       const frag = document.createDocumentFragment();
       lib.photos.forEach((p) => {
         const item = document.createElement("button");
-        item.className = "filmstrip-item" + (p.id === state.photoId ? " active" : "");
+        item.className = "filmstrip-item" + (p.id === (state.loadingPhotoId || state.photoId) ? " active" : "");
         item.dataset.photoId = p.id;
         item.title = p.exists === false ? "重新定位 · " + p.filename : p.filename;
         item.classList.toggle("offline", p.exists === false);

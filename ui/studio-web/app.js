@@ -1,9 +1,25 @@
 /**
  * ChromaFilm Liquid Glass Darkroom, Library & Color Grading Controller
- * Bridges macOS AppKit + SQLite Library + Apple Silicon Metal 3 (Stage A/B/C/D).
+ * Shared by the WKWebView and WebView2 desktop hosts.
  */
 
 (() => {
+  // A compact subject or sky mask may contain only its raster and adjustments.
+  // Keep explicit zeros, disabled layers and user names when filling UI defaults.
+  function restoreMasks(value) {
+    if (!Array.isArray(value)) return [];
+    const en = window.KomaI18n?.lang === "en";
+    return value.map((mask, index) => {
+      if (!mask?.raster || (mask.kind !== 5 && mask.kind !== 6)) return mask;
+      const title = mask.kind === 5 ? (en ? "Subject" : "主体") : (en ? "Sky" : "天空");
+      return {
+        name: title + " " + (index + 1), strokes: [], enabled: true, inverse: false,
+        opacity: 1, feather: .5, ev: 0, contrast: 0, highlights: 0, shadows: 0,
+        temp: 0, tint: 0, saturation: 0, ...mask
+      };
+    });
+  }
+
   function defaultGrading() {
     return {
       enabled: true,
@@ -41,25 +57,16 @@
     };
   }
 
-  const CURRENT_RENDER_VERSION = 8;
-  const CURATED_FILM_IDS = new Set([
-    "gold200_vintage",
-    "portra400_documentary",
-    "pro400h_airy",
-    "cinestill800t_cinema",
-    "velvia50_slide",
-    "trix400_bw",
-  ]);
-  // The catalog chooses one look per film. Only replay saved variants on existing edits.
+// BEGIN GENERATED RENDER VERSION
+// Generated from core/color/color_spec.json by scripts/gen_color_constants.py. Do not edit.
+  const CURRENT_RENDER_VERSION = 9;
+// END GENERATED RENDER VERSION
+  const filmData = window.KomaFilmData;
+  const FEATURED_FALLBACK = filmData.curated;
+  const defaultFilm = FEATURED_FALLBACK.find(r => r.recipe_id === filmData.defaultRecipe);
+  const CURATED_FILM_IDS = new Set(FEATURED_FALLBACK.map(r => r.recipe_id));
   const stockVariant = id => state.catalogById[id]?.stockCalibration || "original";
-  const savedVariants = new Map([
-    ["portra400_documentary", ["statusM1"]],
-    ["gold200_vintage", ["statusM1"]],
-    ["ektar100_vivid", ["statusM1"]],
-    ["pro400h_airy", ["statusM1", "rms2"]],
-    ["acros100ii_bw", ["monoM1", "rms2"]],
-    ["cinestill800t_cinema", ["night1"]],
-  ]);
+  const savedVariants = new Map(Object.entries(filmData.variants).map(([id, v]) => [id, Object.keys(v)]));
   const state = {
     hasPhoto: false,
     loadingPhotoId: "",
@@ -72,11 +79,11 @@
     rawTint: 0,
     rawHighlightMode: 0,
     diptychOpen: false,
-    recipeId: "portra400_documentary",
-    stockCalibration: "statusM1",
+    recipeId: defaultFilm.recipe_id,
+    stockCalibration: defaultFilm.default_calibration || "original",
     scannerHead: "stock",
-    filmCode: "KODAK PORTRA 400",
-    filmMood: "人文纪实感",
+    filmCode: defaultFilm.film_code,
+    filmMood: defaultFilm.short_mood_zh,
     renderVersion: CURRENT_RENDER_VERSION,
     jpegDisabled: false,
     filmDisabled: false,
@@ -113,6 +120,7 @@
     panY: 0.0,
     hdPreviewReady: false,
     hdPreviewPending: false,
+    hdPreviewRequestId: 0,
     variants: [],
     activeVariantId: "",
     variantCompareId: "",
@@ -210,115 +218,12 @@
     };
   }
 
-  const FEATURED_FALLBACK = [
-    {
-      id: "gold200_vintage",
-      name_zh: "柯达 Gold 200",
-      name_en: "Kodak Gold 200",
-      code: "KODAK GOLD 200",
-      brand: "Kodak",
-      iso: 200,
-      process: "C-41",
-      category: "color_neg",
-      mood: "复古生活感",
-      tagline: "经典温润金琥珀调，日常抓拍与复古生活氛围",
-      featured: true,
-      is_positive: false,
-      is_bw: false,
-      accent: "#f0b24a",
-      swatch: ["#f3bd53", "#c9682f"],
-    },
-    {
-      id: "pro400h_airy",
-      name_zh: "富士 PRO 400H",
-      name_en: "Fujifilm PRO 400H",
-      code: "FUJI PRO 400H",
-      brand: "Fujifilm",
-      iso: 400,
-      process: "C-41",
-      category: "color_neg",
-      mood: "日系清新感",
-      tagline: "清透粉青高光与通透肤色，日系空气感人像",
-      featured: true,
-      is_positive: false,
-      is_bw: false,
-      accent: "#63d2c6",
-      swatch: ["#86e6da", "#3fa29c"],
-    },
-    {
-      id: "portra400_documentary",
-      default_calibration: "statusM1",
-      name_zh: "柯达 Portra 400",
-      name_en: "Kodak Portra 400",
-      code: "KODAK PORTRA 400",
-      brand: "Kodak",
-      iso: 400,
-      process: "C-41",
-      category: "color_neg",
-      mood: "人文纪实感",
-      tagline: "极宽容度与自然柔和肤色，中画幅纪实标杆",
-      featured: true,
-      is_positive: false,
-      is_bw: false,
-      accent: "#e28670",
-      swatch: ["#e7a089", "#b5685a"],
-    },
-    {
-      id: "cinestill800t_cinema",
-      name_zh: "CineStill 800T",
-      name_en: "CineStill 800T",
-      code: "CINESTILL 800T",
-      brand: "CineStill",
-      iso: 800,
-      process: "ECN-2/C-41",
-      category: "cinema",
-      mood: "电影夜景",
-      tagline: "钨丝灯蓝青暗部与去防晕层炽红霓虹光晕",
-      featured: true,
-      is_positive: false,
-      is_bw: false,
-      accent: "#679bf5",
-      swatch: ["#3c6dd8", "#e84e3c"],
-    },
-    {
-      id: "velvia50_slide",
-      name_zh: "富士 Velvia 50",
-      name_en: "Fujichrome Velvia 50",
-      code: "FUJI VELVIA 50",
-      brand: "Fujifilm",
-      iso: 50,
-      process: "E-6",
-      category: "slide",
-      mood: "浓郁反转",
-      tagline: "极高饱和度与立体微反差，风光与浓郁色彩典范",
-      featured: true,
-      is_positive: true,
-      is_bw: false,
-      accent: "#d95d8f",
-      swatch: ["#ec5f92", "#2f9e66"],
-    },
-    {
-      id: "trix400_bw",
-      name_zh: "柯达 Tri-X 400",
-      name_en: "Kodak Tri-X 400",
-      code: "KODAK TRI-X 400",
-      brand: "Kodak",
-      iso: 400,
-      process: "B&W",
-      category: "bw",
-      mood: "经典黑白",
-      tagline: "经典纪实银盐质感，硬朗反差与富有层次的颗粒",
-      featured: true,
-      is_positive: false,
-      is_bw: true,
-      accent: "#c8ccd4",
-      swatch: ["#eceef2", "#191b20"],
-    },
-  ];
-
   const glass = new window.LiquidGlassRenderer(document.getElementById("liquid-glass-gl"));
 
   function postNative(action, payload = {}) {
+    if (["develop","darkroom","grading","framing"].includes(action)) {
+      payload = {...payload, photoId: state.photoId};
+    }
     window.KomaBridge.post(action, payload);
   }
 
@@ -333,10 +238,16 @@
     });
   }
 
+  function deviceLabel(full, gpu) {
+    if (window.KomaBridge?.platform !== "windows") return full;
+    const short = /\b(?:RTX|GTX)\s*\d{3,4}(?:\s+Ti)?\b|\bIris(?:\(R\))?\s+Xe\b/i.exec(gpu || "");
+    return short ? short[0].replace("(R)", "") : gpu || full;
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById("glass-toast");
-    el.textContent = msg;
+    el.textContent = msg?.includes?.("⌘") && window.KomaI18n ? window.KomaI18n.t(msg) : msg;
     el.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
@@ -481,26 +392,37 @@
   undoBtn.addEventListener("click", () => historyStep(-1));
   redoBtn.addEventListener("click", () => historyStep(1));
 
-  let saveEditTimer = null;
+  const saves = window.KomaSaves.create({
+    post: postNative,
+    status: document.getElementById("save-status"),
+    language: () => window.KomaI18n?.lang
+  });
+  let saveEditTimer = null, saveDeadline = null;
+  for (const event of ["pointerup", "pointercancel", "pagehide", "blur"]) {
+    window.addEventListener(event, () => { if (saveEditTimer !== null) flushSaveEdit(); });
+  }
   let savedCorrections="";
   function scheduleSaveEdit(record = true) {
-    if (!state.hasPhoto || !state.photoId) return;
+    if (!state.hasPhoto || !state.photoId || state.loadingPhotoId) return;
     if (record) rememberEdit();
     clearTimeout(saveEditTimer);
-    saveEditTimer = setTimeout(flushSaveEdit, 550);
+    saves.markDirty();
+    saveEditTimer = setTimeout(flushSaveEdit, 350);
+    if (saveDeadline === null) saveDeadline = setTimeout(flushSaveEdit, 1300);
   }
 
   // Save before switching photos or letting a batch operation read the library.
   function flushSaveEdit() {
     if (saveEditTimer === null) return;
     clearTimeout(saveEditTimer);
-    saveEditTimer = null;
+    clearTimeout(saveDeadline);
+    saveDeadline = saveEditTimer = null;
     const edit=serializeEdit(), key=JSON.stringify(edit.corrections||{});
     if (state.activeVariantId) {
       const av = state.variants.find((x) => x.id === state.activeVariantId);
       if (av) av.edit = edit;
     }
-    postNative("saveEdit", { photoId: state.photoId, variantId: state.activeVariantId || "", edit, refreshThumbnail:key!==savedCorrections });
+    saves.submit({ request: newRevision(), photoId: state.photoId, variantId: state.activeVariantId || "", edit, refreshThumbnail:key!==savedCorrections });
     savedCorrections=key;
     const row = lib.photos.find((p) => p.id === state.photoId);
     if (row && !row.edited) {
@@ -521,7 +443,7 @@
 
   let devTimer = null;
   function requestDevelop(immediate = false, save = true) {
-    if (!state.hasPhoto) return;
+    if (!state.hasPhoto || state.loadingPhotoId) return;
     clearTimeout(devTimer);
     if (save) scheduleSaveEdit();
     const send = () => {
@@ -534,7 +456,7 @@
 
   let darkRaf = null;
   function requestDarkroom() {
-    if (!state.hasPhoto || state.filmDisabled) return;
+    if (!state.hasPhoto || state.loadingPhotoId || state.filmDisabled) return;
     scheduleSaveEdit();
     if (darkRaf) return;
     darkRaf = requestAnimationFrame(() => {
@@ -572,12 +494,12 @@
 
   let frameRaf = null;
   function requestFraming() {
-    if (!state.hasPhoto) return;
+    if (!state.hasPhoto || state.loadingPhotoId) return;
     scheduleSaveEdit();
     if (frameRaf) return;
     frameRaf = requestAnimationFrame(() => {
       frameRaf = null;
-      postNative("framing", { renderVersion: state.renderVersion, edit: serializeEdit() });
+      postNative("framing", { renderVersion: state.renderVersion, gradeView: photoUI.view(), edit: serializeEdit() });
     });
   }
 
@@ -656,6 +578,7 @@
     }
     if (lookEdit.grading) {
       state.grading = { ...defaultGrading(), ...JSON.parse(JSON.stringify(lookEdit.grading)), enabled: true };
+      state.grading.masks = restoreMasks(state.grading.masks);
     }
     if (lookEdit.mount) {
       restoreMount({ mount: lookEdit.mount });
@@ -746,6 +669,10 @@
   }
 
   const legacyRender = document.getElementById("legacy-render");
+  function syncUpgradeLabel() {
+    const label = state.isJpeg && state.renderVersion === 4 ? "JPG 优化 · 升级" : "升级至 v" + CURRENT_RENDER_VERSION;
+    legacyRender.textContent = window.KomaI18n?.t(label) ?? label;
+  }
   legacyRender.addEventListener("click", () => {
     if (state.renderVersion < 6) state.jpegDisabled = state.isJpeg && state.renderVersion === 3;
     state.renderVersion = CURRENT_RENDER_VERSION;
@@ -767,8 +694,8 @@
     requestDevelop(true);
   });
 
-  const supportsPortraScan = edit => edit?.recipeId === "portra400_documentary" &&
-    edit.renderVersion >= 6 && edit.stockCalibration === "statusM1";
+  const supportsPortraScan = edit => edit?.renderVersion >= 6 &&
+    filmData.portraitScanners.includes(filmData.variants[edit.recipeId]?.[edit.stockCalibration] || edit.recipeId);
   const scannerPicker = document.getElementById("scanner-picker");
   scannerPicker.addEventListener("click", e => {
     const next = e.target.closest("[data-head]")?.dataset.head;
@@ -800,7 +727,7 @@
     // A background WebView can defer animation frames while reopening an edit.
     positionLens(outputTabs, outputTabs.querySelector(".glass-tab-item.active"));
     const previousJpeg = state.isJpeg && state.renderVersion === 4;
-    legacyRender.textContent = previousJpeg ? "JPG 优化 · 升级" : "升级至 v8";
+    syncUpgradeLabel();
     legacyRender.hidden = state.renderVersion === CURRENT_RENDER_VERSION;
     if (state.isRaw) gradeUI.sync();
     jpegAdapt.hidden = !state.isJpeg || previousJpeg || state.renderVersion < 3;
@@ -820,6 +747,7 @@
     state, lib, CURATED_FILM_IDS, FEATURED_FALLBACK, CURRENT_RENDER_VERSION,
     stockVariant, positionLens, updateAllLenses, syncOutputUI, updateMatTypography,
     syncMountUI, requestDevelop, wireTabs, showToast, glass,
+    deferPhotoAction,
     getSetGridMode: () => libraryUI?.setGridMode,
     getSyncSoftProofUI: () => viewportZoom?.syncSoftProofUI,
     getScheduleMetalCanvasSync: () => viewportZoom?.scheduleMetalCanvasSync,
@@ -1266,7 +1194,7 @@
       for(const [key,v] of Object.entries(base)) {
         if(!(key in savedGrade))continue;
         const val=savedGrade[key];
-        if(key==="masks")base.masks=Array.isArray(val)?val:[];
+        if(key==="masks")base.masks=restoreMasks(val);
         else if(key==="muted")base[key]=Array.isArray(val)?val.filter(x=>typeof x==="string"):[];
         else if(key==="enabled")base[key]=!!val;
         else if(key.startsWith("curve")) {
@@ -1316,26 +1244,101 @@
     document.getElementById("btn-active-fav").classList.toggle("lit", !!state.favorite);
   }
 
-  document.getElementById("active-stars").addEventListener("click", (e) => {
-    const btn = e.target.closest(".star-btn");
-    if (!btn || !state.photoId) return;
-    const star = parseInt(btn.dataset.star, 10);
-    state.rating = (state.rating === star) ? 0 : star;
+  function ratePhoto(star, toggle) {
+    if (deferPhotoAction(() => ratePhoto(star, toggle))) return;
+    if (!state.photoId) return;
+    state.rating = toggle && state.rating === star ? 0 : star;
     syncActiveMetaUI();
     postNative("updateMeta", { photoIds: [state.photoId], rating: state.rating });
+  }
+
+  document.getElementById("active-stars").addEventListener("click", (e) => {
+    const btn = e.target.closest(".star-btn");
+    if (btn) ratePhoto(Number(btn.dataset.star), true);
   });
 
-  document.getElementById("btn-active-fav").addEventListener("click", () => {
-    if (!state.photoId) return;
+  function toggleFavorite() {
+    if (deferPhotoAction(toggleFavorite) || !state.photoId) return;
     state.favorite = !state.favorite;
     syncActiveMetaUI();
     postNative("updateMeta", { photoIds: [state.photoId], favorite: state.favorite });
-  });
+  }
+  document.getElementById("btn-active-fav").addEventListener("click", toggleFavorite);
 
   // ---------------------------------------------------------------------------
   // In-App Library Sidebar, Grid View, Filmstrip & Viewport Zoom (Modularized)
   // ---------------------------------------------------------------------------
+  // Keep the old editor/selection authoritative until native decode finishes.
+  // A late thumbnail must never replace an exact cached frame or a newer photo.
+  const switchPreview = document.getElementById("switch-preview");
+  let pendingPreview = null;
+  let selectionSerial = 0;
+  // A provisional image is visible before its saved edits, rating and export
+  // source are available. Pending actions belong to this selection only.
+  function deferPhotoAction(action) {
+    if (!state.loadingPhotoId) return false;
+    if (pendingPreview?.photoId === state.loadingPhotoId) {
+      pendingPreview.actions.push(action);
+    } else {
+      showToast("请等待照片载入完成");
+    }
+    return true;
+  }
+
+  function clearSwitchPreview() {
+    clearTimeout(pendingPreview?.timer);
+    pendingPreview = null;
+    switchPreview.hidden = true;
+    switchPreview.replaceChildren();
+  }
+
+  function showSwitchPreview(request, url, exact) {
+    const image = new Image();
+    image.alt = "";
+    image.onload = () => {
+      if (pendingPreview !== request || request.exact) return;
+      request.exact = exact;
+      switchPreview.replaceChildren(image);
+      switchPreview.hidden = false;
+    };
+    image.src = url;
+  }
+
+  function beginSwitchPreview(photoId) {
+    if (!window.KomaBridge.isNative()) return;
+    const repeating = !!pendingPreview;
+    clearTimeout(pendingPreview?.timer);
+    sendMetalCanvasSync(true);
+    const request = pendingPreview = { photoId, selection: ++selectionSerial, exact: false, actions: [] };
+    // Keyboard repeat can be faster than a single thumbnail request. Reuse
+    // the decoded strip image without moving or resizing its DOM node.
+    if (repeating) {
+      const thumb = document.querySelector("#filmstrip-scroll .filmstrip-item.active img");
+      if (thumb?.dataset.thumbId === photoId && thumb.complete && thumb.naturalWidth) {
+        const canvas = document.createElement("canvas");
+        canvas.width = thumb.naturalWidth;
+        canvas.height = thumb.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(thumb, 0, 0);
+          switchPreview.replaceChildren(canvas);
+          switchPreview.hidden = false;
+          return request.selection;
+        }
+      }
+      showSwitchPreview(request, thumbUrl(photoId), false);
+      return request.selection;
+    }
+    // Let a finished frame win without a flash of the filmstrip thumbnail.
+    request.timer = setTimeout(() => {
+      if (pendingPreview === request && !request.exact)
+        showSwitchPreview(request, thumbUrl(photoId), false);
+    }, 45);
+    return request.selection;
+  }
+
   libraryUI = window.KomaLibraryUI.init({
+    beginSwitchPreview,
     state, lib, postNative, showToast, textHTML, thumbUrl, getPrefetchIds,
     defaultEditForCurrentRecipe, serializeEdit, portableMount, sourceLabel,
     finishCurrentEdit, flushSaveEdit, rememberEdit, requestDevelop,
@@ -1394,6 +1397,11 @@
       closeCatalog();
       return;
     }
+    if (e.key === "Escape" && state.pendingProposal) {
+      e.preventDefault();
+      rejectProposal("rejected");
+      return;
+    }
     if (document.activeElement && (document.activeElement.tagName === "INPUT" || document.activeElement.tagName === "SELECT" || document.activeElement.tagName === "TEXTAREA")) return;
     if (state.burstCompareOpen || state.diptychOpen) return;
     if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1433,6 +1441,7 @@
       setLightTableMode(!lib.lightTableMode);
     } else if (!e.metaKey && !e.ctrlKey && e.key >= "0" && e.key <= "5" && state.photoId) {
       const star = parseInt(e.key, 10);
+      if (state.loadingPhotoId && !lib.gridMode) return ratePhoto(star, false);
       state.rating = star;
       syncActiveMetaUI();
       postNative("updateMeta", { photoIds: getTargetPhotoIds(), rating: star });
@@ -1526,13 +1535,225 @@
       doBatchExport();
       return;
     }
+    exportActivePhoto();
+  });
+
+  function exportActivePhoto() {
+    if (state.loadingPhotoId) {
+      if (pendingPreview?.photoId === state.loadingPhotoId) pendingPreview.exportRequested = true;
+      else showToast("请等待照片载入完成");
+      return;
+    }
     if (!state.hasPhoto) {
       showToast("请先拖入或批量导入照片");
       return;
     }
     flushSaveEdit();
-    postNative("exportFile", serializeEdit());
-  });
+    const edit = serializeEdit();
+    if (window.KomaBridge.isNative()) edit.photoId = state.photoId;
+    postNative("exportFile", edit);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Native AI Proposal Review Loop (User-First: Stage -> Compare -> Accept / Copy / Reject)
+  // ---------------------------------------------------------------------------
+  const proposalBar = document.getElementById("ai-proposal-bar");
+  const proposalTitleEl = document.getElementById("ai-proposal-title");
+  const proposalMetaEl = document.getElementById("ai-proposal-meta");
+  const proposalSummaryEl = document.getElementById("ai-proposal-summary");
+  const btnProposalCompare = document.getElementById("btn-proposal-compare");
+  const btnProposalAccept = document.getElementById("btn-proposal-accept");
+  const btnProposalVariant = document.getElementById("btn-proposal-variant");
+  const btnProposalReject = document.getElementById("btn-proposal-reject");
+
+  state.pendingProposal = null;
+  state.lastProposalDecision = null;
+  let proposalSeq = 0;
+
+  function summarizeProposalDeltas(base, next) {
+    const parts = [];
+    const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
+    if (!next.filmDisabled && next.recipeId) {
+      const cat = state.catalogById[next.recipeId];
+      const name = cat ? (cat.display_name_en || cat.recipe_id) : next.recipeId;
+      if (next.recipeId !== base.recipeId || base.filmDisabled) parts.push(name);
+    } else if (next.filmDisabled && !base.filmDisabled) {
+      parts.push(isEn ? "Original (No Film)" : "关闭胶片");
+    }
+    if ((next.outputMode ?? 0) !== (base.outputMode ?? 0)) {
+      const modes = isEn ? ["Scanner", "RA-4 Glossy", "RA-4 Pearl", "RA-4 Matte"] : ["扫描仪", "RA-4 光面", "RA-4 绒面", "RA-4 哑光"];
+      parts.push(modes[next.outputMode] || modes[0]);
+    }
+    const dEv = (next.userExposureEv || 0) - (base.userExposureEv || 0);
+    if (Math.abs(dEv) >= 0.03) parts.push(`${isEn ? "Exp" : "曝光"} ${dEv > 0 ? "+" : ""}${dEv.toFixed(2)} EV`);
+    const gN = next.grading || {}, gB = base.grading || {};
+    const dGev = (gN.exposureEv || 0) - (gB.exposureEv || 0);
+    if (Math.abs(dGev) >= 0.03 && Math.abs(dEv) < 0.03) parts.push(`${isEn ? "Tone" : "影调"} ${dGev > 0 ? "+" : ""}${dGev.toFixed(2)} EV`);
+    const mDelta = (gN.masks?.length || 0) - (gB.masks?.length || 0);
+    if (mDelta > 0) parts.push(`${isEn ? "Masks" : "蒙版"} +${mDelta}`);
+    return parts.slice(0, 4).join(" · ");
+  }
+
+  function renderProposalBar() {
+    if (!proposalBar) return;
+    const p = state.pendingProposal;
+    if (!p || p.photoId !== state.photoId || !state.hasPhoto || lib.gridMode) {
+      proposalBar.hidden = true;
+      return;
+    }
+    const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
+    if (proposalTitleEl) proposalTitleEl.textContent = p.title || (isEn ? "AI Grading Suggestion" : "AI 调色建议");
+    if (proposalMetaEl) proposalMetaEl.textContent = p.meta || "";
+    if (proposalSummaryEl) {
+      proposalSummaryEl.textContent = p.summary || "";
+      proposalSummaryEl.hidden = !p.summary;
+    }
+    if (btnProposalCompare) btnProposalCompare.classList.toggle("active", !!state.splitCompare);
+    proposalBar.hidden = false;
+  }
+
+  function getProposalState() {
+    const p = state.pendingProposal;
+    return {
+      pendingProposal: (p && p.photoId === state.photoId)
+        ? { proposalId: p.id, title: p.title, summary: p.summary, meta: p.meta, status: "pending_review", splitCompare: !!state.splitCompare }
+        : null,
+      lastProposalDecision: state.lastProposalDecision
+        ? { ...state.lastProposalDecision }
+        : null,
+    };
+  }
+
+  function clearProposalUIOnly(decision = null) {
+    const p = state.pendingProposal;
+    if (!p) return;
+    if (decision) {
+      state.lastProposalDecision = {
+        proposalId: p.id, photoId: p.photoId, title: p.title, decision, decidedAt: Date.now(),
+      };
+    }
+    state.pendingProposal = null;
+    if (proposalBar) proposalBar.hidden = true;
+  }
+
+  function clearProposalForCommit() {
+    const p = state.pendingProposal;
+    if (!p) return;
+    clearVariantCompareUI(true);
+    state.splitCompare = !!p.prevSplitCompare;
+    state.splitPos = p.prevSplitPos ?? 0.5;
+    btnCompare?.classList.toggle("is-active", state.splitCompare);
+    applySplitVisual();
+    clearProposalUIOnly("superseded");
+  }
+
+  function stageProposal({ title, summary, nextEdit }) {
+    const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
+    const existing = (state.pendingProposal && state.pendingProposal.photoId === state.photoId) ? state.pendingProposal : null;
+    const baselineEdit = existing
+      ? existing.baselineEdit
+      : JSON.parse(JSON.stringify(serializeEdit()));
+    const prevSplitCompare = existing ? existing.prevSplitCompare : !!state.splitCompare;
+    const prevSplitPos = existing ? existing.prevSplitPos : state.splitPos;
+    if (existing) {
+      state.lastProposalDecision = {
+        proposalId: existing.id, photoId: existing.photoId, title: existing.title, decision: "superseded", decidedAt: Date.now(),
+      };
+    }
+    const id = `prop-${++proposalSeq}`;
+    const proposedEdit = JSON.parse(JSON.stringify(nextEdit));
+    const cleanTitle = (title || "").trim() || (isEn ? "AI Grading Suggestion" : "AI 调色建议");
+    const cleanSummary = (summary || "").trim();
+    const meta = summarizeProposalDeltas(baselineEdit, proposedEdit);
+
+    state.pendingProposal = {
+      id, photoId: state.photoId, title: cleanTitle, summary: cleanSummary, meta,
+      baselineEdit, proposedEdit, prevSplitCompare, prevSplitPos, createdAt: Date.now(),
+    };
+
+    gradeUI.leave(false);
+    applySavedEditToUI(proposedEdit);
+    requestDevelop(true, false);
+    state.splitPos = 0.5;
+    startVariantCompare({
+      id: "__ai_proposal_base",
+      name: isEn ? "Before AI" : "修改前",
+      edit: baselineEdit,
+    });
+    renderProposalBar();
+    return {
+      proposalId: id, status: "pending_review", title: cleanTitle, summary: cleanSummary, meta, splitCompare: true,
+    };
+  }
+
+  function toggleProposalCompare() {
+    if (!state.pendingProposal) return;
+    state.splitCompare = !state.splitCompare;
+    btnCompare?.classList.toggle("is-active", state.splitCompare);
+    applySplitVisual();
+    renderProposalBar();
+  }
+
+  function acceptProposal() {
+    const p = state.pendingProposal;
+    if (!p || p.photoId !== state.photoId) return false;
+    clearVariantCompareUI(true);
+    state.splitCompare = !!p.prevSplitCompare;
+    state.splitPos = p.prevSplitPos ?? 0.5;
+    btnCompare?.classList.toggle("is-active", state.splitCompare);
+    applySplitVisual();
+    clearProposalUIOnly("accepted");
+    scheduleSaveEdit();
+    flushSaveEdit();
+    showToast("已采纳 AI 调色方案 · ⌘Z 可撤销");
+    return true;
+  }
+
+  function saveProposalAsVariant() {
+    const p = state.pendingProposal;
+    if (!p || p.photoId !== state.photoId) return false;
+    const isEn = window.KomaI18n && window.KomaI18n.lang === "en";
+    clearVariantCompareUI(true);
+    state.splitCompare = !!p.prevSplitCompare;
+    state.splitPos = p.prevSplitPos ?? 0.5;
+    btnCompare?.classList.toggle("is-active", state.splitCompare);
+    applySplitVisual();
+    const baseEdit = p.baselineEdit;
+    const propEdit = p.proposedEdit;
+    const varName = (p.title || (isEn ? "AI Proposal" : "AI 提案")).slice(0, 40);
+    clearProposalUIOnly("saved_as_variant");
+    rememberEdit(true);
+    postNative("createVariant", {
+      photoId: state.photoId,
+      name: varName,
+      primaryName: isEn ? "Primary" : "主方案",
+      currentEdit: baseEdit,
+      edit: propEdit,
+    });
+    return true;
+  }
+
+  function rejectProposal(reason = "rejected") {
+    const p = state.pendingProposal;
+    if (!p || p.photoId !== state.photoId) return false;
+    const baseEdit = p.baselineEdit;
+    clearVariantCompareUI(true);
+    state.splitCompare = !!p.prevSplitCompare;
+    state.splitPos = p.prevSplitPos ?? 0.5;
+    btnCompare?.classList.toggle("is-active", state.splitCompare);
+    clearProposalUIOnly(reason);
+    gradeUI.leave(false);
+    applySavedEditToUI(baseEdit);
+    applySplitVisual();
+    requestDevelop(true, false);
+    if (reason === "rejected") showToast("已放弃 AI 提案，已恢复原编辑状态");
+    return true;
+  }
+
+  btnProposalCompare?.addEventListener("click", () => toggleProposalCompare());
+  btnProposalAccept?.addEventListener("click", () => acceptProposal());
+  btnProposalVariant?.addEventListener("click", () => saveProposalAsVariant());
+  btnProposalReject?.addEventListener("click", () => rejectProposal("rejected"));
 
   // ---------------------------------------------------------------------------
   // Public UI Automation Hooks & Native -> JS Callbacks
@@ -1547,6 +1768,7 @@
     applySplitVisual, historyStep, flushSaveEdit, finishCurrentEdit, rememberEdit,
     applySavedEditToUI, requestDevelop, renderVariantBar,
     startVariantCompare, clearVariantCompareUI,
+    stageProposal, getProposalState, clearProposalForCommit,
   });
 
   const btnLang = document.getElementById("btn-lang");
@@ -1555,14 +1777,23 @@
       window.KomaI18n.toggle(true);
     });
     window.addEventListener("koma-lang-change", () => {
+      syncUpgradeLabel();
       if (state.catalogOpen) renderCatalogGrid();
       renderVariantBar();
+      renderProposalBar();
       updateAllLenses();
     });
   }
 
   window.ChromaUI = {
+    saveBarrier() { flushSaveEdit(); return saves.barrier(); },
+    hasPendingEdits: saves.pending,
     agent: editorAgent,
+    getProposalState,
+    acceptProposal,
+    saveProposalAsVariant,
+    rejectProposal,
+    toggleProposalCompare,
     setLanguage(lang) { return window.KomaI18n ? window.KomaI18n.setLang(lang, true) : "zh"; },
     getLanguage() { return window.KomaI18n ? window.KomaI18n.lang : "zh"; },
     historyStep, flushSaveEdit,
@@ -1607,6 +1838,7 @@
   };
 
   window.ChromaNative = {
+    onSaveStatus: saves.acknowledge,
     onGradeSample: gradeUI.sample,
     onSelection: gradeUI.selection,
     onGradePresets: gradeUI.presets,
@@ -1633,11 +1865,50 @@
         window.KomaI18n.setLang(info.lang, false);
       }
     },
+    onDeviceReady(info) {
+      const device = `${info.gpu} · ${info.backend || "Metal 3"}`;
+      document.getElementById("gpu-badge").title = device;
+      document.getElementById("gpu-badge-text").textContent = deviceLabel(device, info.gpu);
+    },
+    onLibraryReset() {
+      clearSwitchPreview();
+      finishCurrentEdit();
+      state.photoId = state.loadingPhotoId = state.fileName = "";
+      state.hasPhoto = false;
+      state.variants = [];
+      state.activeVariantId = "";
+      lib.selectedIds.clear();
+      resetZoom();
+      clearVariantCompareUI(false);
+      renderVariantBar();
+      document.getElementById("photo-title").textContent = "";
+      document.getElementById("dropzone").style.display = "";
+      document.getElementById("photo-stage").classList.remove("visible");
+      document.getElementById("film-photo").removeAttribute("src");
+      origImg.removeAttribute("src");
+      drawHistogram(null);
+    },
+    onRestoreEdit(info) {
+      if (!info?.edit || info.photoId !== state.photoId) return;
+      finishCurrentEdit();
+      applySavedEditToUI(info.edit);
+      requestDevelop(true);
+      flushSaveEdit();
+    },
     onEngineReady(info) {
       if (info && info.lang && window.KomaI18n) {
         window.KomaI18n.setLang(info.lang, false);
       }
       state.metalCanvasEnabled = !!info.metalCanvas;
+      if (info.burstMethod === "visual") {
+        document.getElementById("btn-grid-cluster")?.setAttribute("title","按画面相似度分组，根据清晰度和曝光推荐照片");
+      }
+      const gamut = document.getElementById("soft-proof-select");
+      if (gamut) {
+        const nativeSRGB = info.displaySpace === "sRGB";
+        gamut.querySelector('[value="none"]').textContent = nativeSRGB ? "sRGB" : "Display P3";
+        gamut.querySelector('[value="sRGB"]').hidden = nativeSRGB;
+      }
       gradeUI.presets({list:info.gradePresets===undefined?[]:info.gradePresets});
       if(info.openColor)window.ChromaUI.openColorTab();
       const title=document.getElementById("catalog-title");
@@ -1645,7 +1916,7 @@
       title.title=title.textContent;
       presets = info.mountPresets || [];
       updatePresets();
-      document.getElementById("gpu-badge-text").textContent = `${info.gpu} · Metal 3`;
+      window.ChromaNative.onDeviceReady(info);
       syncSoftProofUI();
       if (info.manifest) {
         hydrateCatalog(info.manifest);
@@ -1663,15 +1934,18 @@
       });
     },
     onPreviewHDReady(info) {
-      if (!info || info.photoId !== state.photoId) return;
+      if (!info || info.photoId !== state.photoId || !state.hdPreviewPending ||
+          info.requestId !== state.hdPreviewRequestId) return;
       state.hdPreviewPending = false;
+      if (!info.ready) return;
       state.hdPreviewReady = true;
       if (info.originalVersion && !state.variantCompareId) {
         compareKey = info.originalVersion;
-        origImg.src = window.KomaBridge.url("__original", { v: info.originalVersion });
+        if (state.splitCompare || state.spaceHeld) origImg.src = window.KomaBridge.url("__original", { v: info.originalVersion });
       }
       if (zoomHdBadge) zoomHdBadge.hidden = !(state.zoom > 1.001);
-      requestDevelop(true);
+      // A higher-resolution preview must not mark an untouched photo as edited.
+      if (info.originalVersion) requestDevelop(true, false);
     },
     onMetalCanvasState(info) {
       const active = !!(info && info.active);
@@ -1759,7 +2033,20 @@
         img.src = nextUrl;
       });
     },
+    onSwitchPreview(info) {
+      if (pendingPreview?.selection === info.selection && pendingPreview?.photoId === info.photoId &&
+          state.loadingPhotoId === info.photoId)
+        showSwitchPreview(pendingPreview, window.KomaBridge.url("__switch", { v: info.version }), true);
+    },
     onPhotoLoaded(info) {
+      // An A → B → A jump can have two callbacks with the same photo ID.
+      if (info.selection && pendingPreview?.selection !== info.selection) return;
+      if (pendingPreview && pendingPreview.photoId !== info.photoId) {
+        if (state.loadingPhotoId === pendingPreview.photoId) return;
+        clearSwitchPreview();
+      }
+      autoGradeBusy = false;
+      if (btnAutoGrade) { btnAutoGrade.disabled = false; btnAutoGrade.classList.remove("is-busy"); }
       gradeUI.leave(false);
       gradeUI.resetPhoto();
       finishCurrentEdit();
@@ -1792,16 +2079,23 @@
       state.hdPreviewPending = false;
       if (zoomHdBadge) zoomHdBadge.hidden = true;
       resetZoom();
+      clearProposalUIOnly("cancelled");
       clearVariantCompareUI(false);
       state.variants = Array.isArray(info.variants) ? info.variants : [];
       state.activeVariantId = "";
-      if (state.variants.length > 0) {
-        const curJson = JSON.stringify(info.effectiveEdit || info.savedEdit || {});
-        const matched = state.variants.find((v) => JSON.stringify(v.edit || {}) === curJson) || state.variants[state.variants.length - 1];
-        state.activeVariantId = matched ? matched.id : "";
+      if (typeof info.activeVariantId === "string") {
+        if (state.variants.some(v => v.id === info.activeVariantId)) state.activeVariantId = info.activeVariantId;
+      } else if (state.variants.length) {
+        // Legacy catalogs have no explicit variant pointer. Only infer a unique match.
+        const canonical = obj => JSON.stringify(obj, (_, v) => v && typeof v === "object" && !Array.isArray(v)
+          ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+        const saved = canonical(info.savedEdit || info.effectiveEdit || {});
+        const matches = state.variants.filter(v => canonical(v.edit || {}) === saved);
+        if (matches.length === 1) state.activeVariantId = matches[0].id;
       }
       renderVariantBar();
-      origImg.src = window.KomaBridge.url("__original", { v: info.version });
+      if (window.KomaBridge.isNative()) origImg.removeAttribute("src");
+      else origImg.src = window.KomaBridge.url("__original", { v: info.version });
       syncActiveMetaUI();
       applySavedEditToUI(info.effectiveEdit || info.savedEdit);
       savedCorrections=JSON.stringify(window.KomaGeometry.serialized(state.corrections));
@@ -1816,9 +2110,18 @@
       if (!info.skipAutoDevelop) {
         requestDevelop(true, false);
       }
+      const request = pendingPreview;
+      if (request && request.photoId === state.photoId) {
+        for (const action of request.actions.splice(0)) action();
+        if (request.exportRequested) {
+          request.exportRequested = false;
+          exportActivePhoto();
+        }
+      }
     },
     onFrameRendered(info) {
       if (info.photoId && info.photoId !== state.photoId) return;
+      if (pendingPreview && state.loadingPhotoId) return;
       const expectedView=photoUI.view()||gradeUI.view();
       const mismatched=(info.gradeView||0)!==expectedView;
       if (mismatched) {
@@ -1843,7 +2146,7 @@
       }
       if (mismatched&&expectedView===64)return;
       const pictureKey=info.originalVersion??info.version;
-      if (pictureKey!==compareKey && !state.variantCompareId) origImg.src = window.KomaBridge.url("__original", { v: pictureKey });
+      if (pictureKey!==compareKey && !state.variantCompareId && (!window.KomaBridge.isNative() || state.splitCompare || state.spaceHeld)) origImg.src = window.KomaBridge.url("__original", { v: pictureKey });
       compareKey=pictureKey;
 
       if (info.frameInset && typeof info.frameInset === "object") {
@@ -1852,7 +2155,16 @@
         state.frameInset = { top: 0, right: 0, bottom: 0, left: 0 };
       }
       const filmImg = document.getElementById("film-photo");
+      const request = pendingPreview;
+      const finishSwitch = () => {
+        if (request && pendingPreview === request && info.photoId === request.photoId) {
+          clearSwitchPreview();
+          scheduleMetalCanvasSync();
+        }
+      };
+      filmImg.onerror = finishSwitch;
       filmImg.onload = () => {
+        finishSwitch();
         glass.updateBackdropImage(filmImg);
         photoUI.rendered();
         applySplitVisual();
@@ -1892,7 +2204,10 @@
           : (en ? `Print ${(info.darkroomMs || 0).toFixed(1)} ms` : `暗房 ${(info.darkroomMs || 0).toFixed(1)} ms`);
       }
       const badgeHost = document.getElementById("gpu-badge");
-      if (badgeHost && badge) badgeHost.title = badge.textContent;
+      if (badgeHost && badge) {
+        badgeHost.title = badge.textContent;
+        badge.textContent = deviceLabel(badgeHost.title, info.gpu);
+      }
     },
     onExportState(info) {
       btnExport.dataset.state = info.state;
@@ -1959,12 +2274,22 @@
       showToast(typeof info === "string" ? info : (info?.message || ""));
     },
     onLoadFailed(info) {
+      if (info.selection && pendingPreview?.selection !== info.selection) return;
+      if (pendingPreview && pendingPreview.photoId !== info.id) return;
+      if (pendingPreview?.photoId === info.id) {
+        clearSwitchPreview();
+        lib.selectedIds = new Set(state.photoId ? [state.photoId] : []);
+        updateFilmstripActive(state.photoId);
+        scheduleMetalCanvasSync();
+      }
       if (pendingMountPhoto===info.id) pendingMountPhoto="";
       if (state.loadingPhotoId===info.id) state.loadingPhotoId="";
       document.getElementById("latency-readout").textContent="载入失败";
       showToast(info.message);
     },
     onError(msg) {
+      if (msg?.photoId && msg.photoId !== state.photoId) return;
+      if (pendingPreview && !state.loadingPhotoId) clearSwitchPreview();
       showToast(typeof msg === "string" ? msg : (msg?.message || "发生错误"));
     },
   };

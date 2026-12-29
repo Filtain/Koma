@@ -467,7 +467,7 @@ def verify_koma_cli(app: Path):
         assert ic_res["ok"] and (fake_bin / "koma").is_symlink()
         # Run installed symlink directly!
         via_link = json.loads(subprocess.check_output([str(fake_bin / "koma"), "--json", "describe"], text=True))
-        assert via_link["ok"] and via_link["renderVersion"] == 8
+        assert via_link["ok"] and via_link["renderVersion"] == 9
 
     print("PASS Koma CLI (`koma` + `Koma --cli`: stocks, doctor, grade, auto-grade, preview, lut, batch B&W delta, cull, install-cli)")
 

@@ -11,6 +11,240 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// BEGIN GENERATED COLOR TRANSFORMS
+// Generated from core/color/color_spec.json by scripts/gen_color_constants.py. Do not edit.
+constant uint KC_CS_SRGB = 0u;
+constant uint KC_CS_DISPLAY_P3 = 1u;
+constant uint KC_CS_ADOBE_RGB = 2u;
+constant uint KC_CS_PROPHOTO_RGB = 3u;
+constant uint KC_CS_REC2020 = 4u;
+constant uint KC_CS_EXTENDED_LINEAR_P3 = 5u;
+
+constant uint KC_PROOF_OFF = 0u;
+constant uint KC_PROOF_SRGB = 1u;
+constant uint KC_PROOF_DISPLAY_P3 = 2u;
+constant uint KC_PROOF_ADOBE_RGB = 3u;
+constant uint KC_PROOF_PROPHOTO_RGB = 4u;
+constant uint KC_PROOF_REC2020 = 5u;
+constant uint KC_PROOF_CUSTOM_ICC = 6u;
+
+constant uint KC_DISPLAY_STANDARD_SDR = 0u;
+constant uint KC_DISPLAY_WIDE_GAMUT_P3 = 1u;
+constant uint KC_DISPLAY_EXTENDED_LINEAR_P3 = 2u;
+constant uint KC_DISPLAY_SCRGB_FP16 = 3u;
+constant uint KC_DISPLAY_MONITOR_ICC_LUT = 4u;
+
+static inline float3 to_xyz_d65(uint cs, float3 v) {
+    if (cs == KC_CS_DISPLAY_P3 || cs == KC_CS_EXTENDED_LINEAR_P3) {
+        return float3(
+            dot(float3(0.4865709486f, 0.2656676932f, 0.1982172852f), v),
+            dot(float3(0.2289745641f, 0.6917385218f, 0.0792869141f), v),
+            dot(float3(0.0f, 0.0451133819f, 1.0439443689f), v));
+    }
+    if (cs == KC_CS_ADOBE_RGB) {
+        return float3(
+            dot(float3(0.5766690429f, 0.1855582379f, 0.1882286462f), v),
+            dot(float3(0.2973449753f, 0.6273635663f, 0.0752914585f), v),
+            dot(float3(0.0270313614f, 0.0706888525f, 0.9913375368f), v));
+    }
+    if (cs == KC_CS_PROPHOTO_RGB) {
+        return float3(
+            dot(float3(0.7555849466f, 0.1127239959f, 0.0821469845f), v),
+            dot(float3(0.2683182806f, 0.7151231912f, 0.0165585281f), v),
+            dot(float3(0.0039159729f, -0.0129335507f, 1.0980753286f), v));
+    }
+    if (cs == KC_CS_REC2020) {
+        return float3(
+            dot(float3(0.6369580483f, 0.1446169036f, 0.1688809752f), v),
+            dot(float3(0.262700212f, 0.6779980715f, 0.0593017165f), v),
+            dot(float3(0.0f, 0.028072693f, 1.0609850577f), v));
+    }
+    return float3(
+        dot(float3(0.4123907993f, 0.3575843394f, 0.1804807884f), v),
+        dot(float3(0.2126390059f, 0.7151686788f, 0.0721923154f), v),
+        dot(float3(0.0193308187f, 0.1191947798f, 0.9505321522f), v));
+}
+
+static inline float3 kc_from_xyz(uint cs, float3 v) {
+    if (cs == KC_CS_DISPLAY_P3 || cs == KC_CS_EXTENDED_LINEAR_P3) {
+        return float3(
+            dot(float3(2.4934969119f, -0.9313836179f, -0.4027107845f), v),
+            dot(float3(-0.8294889696f, 1.7626640603f, 0.0236246858f), v),
+            dot(float3(0.0358458302f, -0.0761723893f, 0.956884524f), v));
+    }
+    if (cs == KC_CS_ADOBE_RGB) {
+        return float3(
+            dot(float3(2.0415879038f, -0.5650069743f, -0.3447313508f), v),
+            dot(float3(-0.9692436363f, 1.8759675015f, 0.0415550574f), v),
+            dot(float3(0.0134442806f, -0.1183623922f, 1.0151749944f), v));
+    }
+    if (cs == KC_CS_PROPHOTO_RGB) {
+        return float3(
+            dot(float3(1.4032029378f, -0.2230228699f, -0.1016104785f), v),
+            dot(float3(-0.5262303212f, 1.4816174226f, 0.0170250891f), v),
+            dot(float3(-0.0112022653f, 0.0182464035f, 0.9112472275f), v));
+    }
+    if (cs == KC_CS_REC2020) {
+        return float3(
+            dot(float3(1.716651188f, -0.3556707838f, -0.2533662814f), v),
+            dot(float3(-0.6666843518f, 1.6164812366f, 0.0157685458f), v),
+            dot(float3(0.0176398574f, -0.0427706133f, 0.9421031212f), v));
+    }
+    return float3(
+        dot(float3(3.2409699419f, -1.5373831776f, -0.4986107603f), v),
+        dot(float3(-0.9692436363f, 1.8759675015f, 0.0415550574f), v),
+        dot(float3(0.0556300797f, -0.2039769589f, 1.0569715142f), v));
+}
+
+static inline float3 kc_xyz_lab(float3 v) {
+    float3 a = float3(
+        dot(float3(0.8190224426f, 0.3619062605f, -0.128873786f), v),
+        dot(float3(0.0329836559f, 0.9292868603f, 0.0361446659f), v),
+        dot(float3(0.0481771938f, 0.2642395277f, 0.6335478283f), v));
+    float3 b = sign(a) * pow(abs(a), float3(1.0 / 3.0));
+    return float3(
+        dot(float3(0.2104542553f, 0.793617785f, -0.0040720468f), b),
+        dot(float3(1.9779984951f, -2.428592205f, 0.4505937099f), b),
+        dot(float3(0.0259040371f, 0.7827717662f, -0.808675766f), b));
+}
+
+static inline float3 kc_lab_xyz(float3 v) {
+    float3 a = float3(
+        dot(float3(0.9999999985f, 0.3963377922f, 0.2158037581f), v),
+        dot(float3(1.0000000089f, -0.1055613423f, -0.0638541748f), v),
+        dot(float3(1.0000000547f, -0.0894841821f, -1.2914855379f), v));
+    float3 b = a * a * a;
+    return float3(
+        dot(float3(1.2268798682f, -0.5578149935f, 0.2813910523f), b),
+        dot(float3(-0.0405757473f, 1.1122868054f, -0.0717110581f), b),
+        dot(float3(-0.0763729441f, -0.4214933224f, 1.5869240172f), b));
+}
+
+static inline float oetf_1(uint cs, float v) {
+    if (cs == KC_CS_EXTENDED_LINEAR_P3) { return v; }
+    const float x = clamp(v, 0.0f, 1.0f);
+    if (cs == KC_CS_ADOBE_RGB) {
+        return pow(x, 256.0f / 563.0f);
+    }
+    if (cs == KC_CS_PROPHOTO_RGB) {
+        if (x < 0.001953125f) { return x * 16.0f; }
+        return pow(x, 1.0f / 1.8f);
+    }
+    if (cs == KC_CS_REC2020) {
+        if (x < 0.018053968510807f) { return x * 4.5f; }
+        return 1.09929682680944f * pow(x, 0.45f) - (1.09929682680944f - 1.0f);
+    }
+    if (x <= 0.0031308f) { return x * 12.92f; }
+    return 1.055f * pow(x, 1.0f / 2.4f) - 0.055f;
+}
+
+static inline float3 oetf_3(uint cs, float3 v) { return float3(oetf_1(cs, v.x), oetf_1(cs, v.y), oetf_1(cs, v.z)); }
+
+static inline float kc_decode_srgb_positive(float x) {
+    if (x <= 0.04045f) { return x / 12.92f; }
+    return pow((x + 0.055f) / 1.055f, 2.4f);
+}
+static inline float kc_decode_extended_srgb(float v) {
+    return copysign(kc_decode_srgb_positive(abs(v)), v);
+}
+static inline float eotf_1(uint cs, float v) {
+    if (cs == KC_CS_EXTENDED_LINEAR_P3) { return v; }
+    const float x = clamp(v, 0.0f, 1.0f);
+    if (cs == KC_CS_ADOBE_RGB) {
+        return pow(x, 563.0f / 256.0f);
+    }
+    if (cs == KC_CS_PROPHOTO_RGB) {
+        if (x < 0.001953125f * 16.0f) { return x / 16.0f; }
+        return pow(x, 1.8f);
+    }
+    if (cs == KC_CS_REC2020) {
+        if (x < 4.5f * 0.018053968510807f) { return x / 4.5f; }
+        return pow((x + (1.09929682680944f - 1.0f)) / 1.09929682680944f, 1.0f / 0.45f);
+    }
+    return kc_decode_srgb_positive(x);
+}
+
+static inline float3 eotf_3(uint cs, float3 v) { return float3(eotf_1(cs, v.x), eotf_1(cs, v.y), eotf_1(cs, v.z)); }
+
+constant float3 kc_luma_srgb = float3(0.2126390059f, 0.7151686788f, 0.0721923154f);
+constant float3 kc_luma_display_p3 = float3(0.2289745641f, 0.6917385218f, 0.0792869141f);
+constant float3 kc_luma_adobe_rgb = float3(0.2973449753f, 0.6273635663f, 0.0752914585f);
+constant float3 kc_luma_prophoto_rgb = float3(0.2880711282f, 0.7118432178f, 8.5654e-05f);
+constant float3 kc_luma_rec2020 = float3(0.262700212f, 0.6779980715f, 0.0593017165f);
+constant float kc_soft_knee = 0.96f;
+// Frozen precision of v1..v8 film coefficients and v8 proofing.
+static inline float3 xyz_from_srgb(float3 v) {
+    return float3(dot(float3(0.41239080f, 0.35758434f, 0.18048079f), v),
+                  dot(float3(0.21263901f, 0.71516868f, 0.07219232f), v),
+                  dot(float3(0.01933082f, 0.11919478f, 0.95053215f), v));
+}
+static inline float3 srgb_from_xyz(float3 v) {
+    return float3(dot(float3(3.24096994f, -1.53738318f, -0.49861076f), v),
+                  dot(float3(-0.96924364f, 1.87596750f, 0.04155506f), v),
+                  dot(float3(0.05563008f, -0.20397696f, 1.05697151f), v));
+}
+static inline float3 xyz_from_p3(float3 v) {
+    return float3(dot(float3(0.48657095f, 0.26566769f, 0.19821729f), v),
+                  dot(float3(0.22897456f, 0.69173852f, 0.07928691f), v),
+                  dot(float3(0.00000000f, 0.04511338f, 1.04394437f), v));
+}
+static inline float3 p3_from_xyz(float3 v) {
+    return float3(dot(float3(2.49349691f, -0.93138362f, -0.40271078f), v),
+                  dot(float3(-0.82948897f, 1.76266406f, 0.02362469f), v),
+                  dot(float3(0.03584583f, -0.07617239f, 0.95688452f), v));
+}
+static inline float3 xyz_from_adobergb(float3 v) {
+    return float3(dot(float3(0.57666904f, 0.18555824f, 0.18822865f), v),
+                  dot(float3(0.29734498f, 0.62736357f, 0.07529146f), v),
+                  dot(float3(0.02703136f, 0.07068885f, 0.99133754f), v));
+}
+static inline float3 adobergb_from_xyz(float3 v) {
+    return float3(dot(float3(2.04158790f, -0.56500697f, -0.34473135f), v),
+                  dot(float3(-0.96924364f, 1.87596750f, 0.04155506f), v),
+                  dot(float3(0.01344428f, -0.11836239f, 1.01517499f), v));
+}
+static inline float3 xyz_from_prophoto(float3 v) {
+    return float3(dot(float3(0.75558495f, 0.11272400f, 0.08214698f), v),
+                  dot(float3(0.26831828f, 0.71512319f, 0.01655853f), v),
+                  dot(float3(0.00391597f, -0.01293355f, 1.09807533f), v));
+}
+static inline float3 prophoto_from_xyz(float3 v) {
+    return float3(dot(float3(1.40320294f, -0.22302287f, -0.10161048f), v),
+                  dot(float3(-0.52623032f, 1.48161742f, 0.01702509f), v),
+                  dot(float3(-0.01120227f, 0.01824640f, 0.91124723f), v));
+}
+static inline float3 xyz_from_rec2020(float3 v) {
+    return float3(dot(float3(0.63695805f, 0.14461690f, 0.16888098f), v),
+                  dot(float3(0.26270021f, 0.67799807f, 0.05930172f), v),
+                  dot(float3(0.00000000f, 0.02807269f, 1.06098506f), v));
+}
+static inline float3 rec2020_from_xyz(float3 v) {
+    return float3(dot(float3(1.71665119f, -0.35567078f, -0.25336628f), v),
+                  dot(float3(-0.66668435f, 1.61648124f, 0.01576855f), v),
+                  dot(float3(0.01763986f, -0.04277061f, 0.94210312f), v));
+}
+static inline float3 srgb_to_rec2020(float3 v) {
+    return float3(dot(float3(0.62740390f, 0.32928304f, 0.04331307f), v),
+                  dot(float3(0.06909729f, 0.91954040f, 0.01136232f), v),
+                  dot(float3(0.01639144f, 0.08801331f, 0.89559525f), v));
+}
+static inline float3 rec2020_to_srgb(float3 v) {
+    return float3(dot(float3(1.66049100f, -0.58764114f, -0.07284986f), v),
+                  dot(float3(-0.12455047f, 1.13289990f, -0.00834942f), v),
+                  dot(float3(-0.01815076f, -0.10057890f, 1.11872966f), v));
+}
+// END GENERATED COLOR TRANSFORMS
+
+// Bit checks remain valid under the release compiler's fast-math assumptions.
+static inline float3 finite_rgb(float3 v) {
+    return select(v, float3(0.0f), (as_type<uint3>(v) & 0x7f800000u) == 0x7f800000u);
+}
+
+static inline float finite_alpha(float a) {
+    return (as_type<uint>(a) & 0x7f800000u) == 0x7f800000u ? 1.f : a;
+}
+
+
 // ---------------------------------------------------------------------------
 // Shared Parameter Structs (16-byte aligned for clean C/ObjC++ interop)
 // ---------------------------------------------------------------------------
@@ -182,14 +416,8 @@ static inline int reflect_index(int i, int n) {
     return i;
 }
 
-static inline float srgb_encode_1(float x) {
-    float v = clamp(x, 0.0f, 1.0f);
-    return (v <= 0.0031308f) ? (12.92f * v) : (1.055f * pow(v, 1.0f / 2.4f) - 0.055f);
-}
-
-static inline float3 srgb_encode_3(float3 rgb) {
-    return float3(srgb_encode_1(rgb.x), srgb_encode_1(rgb.y), srgb_encode_1(rgb.z));
-}
+static inline float srgb_encode_1(float x) { return oetf_1(KC_CS_SRGB, x); }
+static inline float3 srgb_encode_3(float3 rgb) { return oetf_3(KC_CS_SRGB, rgb); }
 
 static inline float interp_uniform_1d(
     float x,
@@ -1017,18 +1245,6 @@ static inline float3 scanner_shoulder(float3 rgb, float rolloff) {
     return rgb * (mapped / peak);
 }
 
-static inline float3 xyz_from_srgb(float3 rgb) {
-    return float3(dot(float3(0.41239080f, 0.35758434f, 0.18048079f), rgb),
-                  dot(float3(0.21263901f, 0.71516868f, 0.07219232f), rgb),
-                  dot(float3(0.01933082f, 0.11919478f, 0.95053215f), rgb));
-}
-
-static inline float3 srgb_from_xyz(float3 xyz) {
-    return float3(dot(float3(3.24096994f, -1.53738318f, -0.49861076f), xyz),
-                  dot(float3(-0.96924364f, 1.87596750f, 0.04155506f), xyz),
-                  dot(float3(0.05563008f, -0.20397696f, 1.05697151f), xyz));
-}
-
 // D65, average surround, adapting luminance 64 cd/m², 20% background.
 // These are the fixed viewing parameters of output.py's CAM16-UCS.
 constant float CAM_FL = 0.68399038457f;
@@ -1116,87 +1332,8 @@ static inline float3 slide_cam16_gamut(float3 rgb, float rolloff) {
 // Compile-time specialization so v1-v7 preserves bit-for-bit identical machine code under fast-math.
 constant bool wide_gamut [[function_constant(3)]];
 
-static inline float3 srgb_to_rec2020(float3 rgb) {
-    return float3(
-        dot(float3(0.62740390f, 0.32928304f, 0.04331307f), rgb),
-        dot(float3(0.06909729f, 0.91954040f, 0.01136232f), rgb),
-        dot(float3(0.01639144f, 0.08801331f, 0.89559525f), rgb)
-    );
-}
-
-static inline float3 rec2020_to_srgb(float3 rgb) {
-    return float3(
-        dot(float3(+1.66049100f, -0.58764114f, -0.07284986f), rgb),
-        dot(float3(-0.12455047f, +1.13289990f, -0.00834942f), rgb),
-        dot(float3(-0.01815076f, -0.10057890f, +1.11872966f), rgb)
-    );
-}
-
-static inline float3 xyz_from_rec2020(float3 rgb) {
-    return float3(
-        dot(float3(0.63695805f, 0.14461690f, 0.16888098f), rgb),
-        dot(float3(0.26270021f, 0.67799807f, 0.05930172f), rgb),
-        dot(float3(0.00000000f, 0.02807269f, 1.06098506f), rgb)
-    );
-}
-
-static inline float3 rec2020_from_xyz(float3 xyz) {
-    return float3(
-        dot(float3(+1.71665119f, -0.35567078f, -0.25336628f), xyz),
-        dot(float3(-0.66668435f, +1.61648124f, +0.01576855f), xyz),
-        dot(float3(+0.01763986f, -0.04277061f, +0.94210312f), xyz)
-    );
-}
-
-static inline float3 xyz_from_p3(float3 rgb) {
-    return float3(
-        dot(float3(0.48657095f, 0.26566769f, 0.19821729f), rgb),
-        dot(float3(0.22897456f, 0.69173852f, 0.07928691f), rgb),
-        dot(float3(0.00000000f, 0.04511338f, 1.04394437f), rgb)
-    );
-}
-
-static inline float3 p3_from_xyz(float3 xyz) {
-    return float3(
-        dot(float3(+2.49349691f, -0.93138362f, -0.40271078f), xyz),
-        dot(float3(-0.82948897f, +1.76266406f, +0.02362469f), xyz),
-        dot(float3(+0.03584583f, -0.07617239f, +0.95688452f), xyz)
-    );
-}
-
-static inline float3 xyz_from_adobergb(float3 rgb) {
-    return float3(
-        dot(float3(0.57666904f, 0.18555824f, 0.18822865f), rgb),
-        dot(float3(0.29734498f, 0.62736357f, 0.07529146f), rgb),
-        dot(float3(0.02703136f, 0.07068885f, 0.99133754f), rgb)
-    );
-}
-
-static inline float3 adobergb_from_xyz(float3 xyz) {
-    return float3(
-        dot(float3(+2.04158790f, -0.56500697f, -0.34473135f), xyz),
-        dot(float3(-0.96924364f, +1.87596750f, +0.04155506f), xyz),
-        dot(float3(+0.01344428f, -0.11836239f, +1.01517499f), xyz)
-    );
-}
-
-// Bradford chromatic adaptation D50 <-> D65 fused with ROMM/ProPhoto RGB primaries
-static inline float3 xyz_from_prophoto(float3 rgb) {
-    return float3(
-        dot(float3(+0.75558495f, +0.11272400f, +0.08214698f), rgb),
-        dot(float3(+0.26831828f, +0.71512319f, +0.01655853f), rgb),
-        dot(float3(+0.00391597f, -0.01293355f, +1.09807533f), rgb)
-    );
-}
-
-static inline float3 prophoto_from_xyz(float3 xyz) {
-    return float3(
-        dot(float3(+1.40320294f, -0.22302287f, -0.10161048f), xyz),
-        dot(float3(-0.52623032f, +1.48161742f, +0.01702509f), xyz),
-        dot(float3(-0.01120227f, +0.01824640f, +0.91124723f), xyz)
-    );
-}
-
+// Keep the old precomposed OkLab approximation for the calibrated film fit
+// and the v8 replay path. v9 grading derives both directions from D65 XYZ.
 static inline float3 lin_rec2020_to_oklab(float3 c) {
     float3 lms = float3(
         dot(float3(0.61675579f, 0.36019840f, 0.02304581f), c),
@@ -1253,20 +1390,28 @@ static inline float3 oklab_to_xyz(float3 lab) {
     );
 }
 
-static inline float3 fit_lab_rec2020(float3 lab, float upper) {
+static inline float3 grade_lab_rec2020(float3 rgb, bool current) {
+    return current ? kc_xyz_lab(to_xyz_d65(KC_CS_REC2020, rgb)) : lin_rec2020_to_oklab(rgb);
+}
+
+static inline float3 grade_rgb_rec2020(float3 lab, bool current) {
+    return current ? kc_from_xyz(KC_CS_REC2020, kc_lab_xyz(lab)) : oklab_to_lin_rec2020(lab);
+}
+
+static inline float3 fit_lab_rec2020(float3 lab, float upper, bool current = false) {
     constexpr float kEps = 1e-5f;
-    float3 rgb = oklab_to_lin_rec2020(lab);
+    float3 rgb = grade_rgb_rec2020(lab, current);
     if (all(rgb >= -kEps) && all(rgb <= upper + kEps)) return clamp(rgb, 0.f, upper);
     if (lab.x <= 0.f) return float3(0.f);
     if (upper == 1.f && lab.x >= 1.f) return float3(1.f);
     float lo = 0.f, hi = 1.f;
     for (int i = 0; i < 16; ++i) {
         float t = (lo + hi) * 0.5f;
-        float3 v = oklab_to_lin_rec2020(float3(lab.x, lab.yz * t));
+        float3 v = grade_rgb_rec2020(float3(lab.x, lab.yz * t), current);
         if (all(v >= -1e-6f) && all(v <= upper + 1e-6f)) lo = t;
         else hi = t;
     }
-    return clamp(oklab_to_lin_rec2020(float3(lab.x, lab.yz * lo)), 0.f, upper);
+    return clamp(grade_rgb_rec2020(float3(lab.x, lab.yz * lo), current), 0.f, upper);
 }
 
 static inline float3 fit_rgb_rec2020(float3 rgb, float upper) {
@@ -1543,7 +1688,9 @@ kernel void k_output_scanner_81(
     }
 
     if (wide_gamut) {
-        if (!is_positive) lin_out = is_bw ? fit_rgb_rec2020(lin_out, 1.f) : film_chroma_cushion_rec2020(lin_out);
+        // Only v8 applies a Display-P3 shoulder before the destination is known.
+        if (!is_positive) lin_out = (is_bw || (P.scan_flags & 128u))
+            ? fit_rgb_rec2020(lin_out, 1.f) : film_chroma_cushion_rec2020(lin_out);
         if (P.scan_flags & 32u) {
             float3 lin_s = fit_rgb(rec2020_to_srgb(lin_out), 1.f);
             float3 scan_s = portra_scan_1(srgb_encode_3(lin_s));
@@ -1721,7 +1868,7 @@ kernel void k_output_paper_wc_81(
         dot(P.xyz_to_srgb_r2.xyz, xyz_d65)
     );
     float3 lin_srgb = wide_gamut
-        ? (is_bw ? fit_rgb_rec2020(lin_srgb_raw, 1.f) : film_chroma_cushion_rec2020(lin_srgb_raw))
+        ? ((is_bw || (P.paper_flags & 32u)) ? fit_rgb_rec2020(lin_srgb_raw, 1.f) : film_chroma_cushion_rec2020(lin_srgb_raw))
         : ((P.paper_flags & 8u) ? fit_rgb(lin_srgb_raw, 1.f) : soft_gamut_compress_rgb(lin_srgb_raw));
 
     out_srgb_tex.write(float4(srgb_encode_3(lin_srgb), 1.0f), gid);
@@ -1797,10 +1944,7 @@ struct PostGradingParams {
     uint mask_count;
 };
 
-static inline float srgb_decode_1(float c) {
-    c = max(c, 0.0f);
-    return (c <= 0.04045f) ? (c / 12.92f) : pow((c + 0.055f) / 1.055f, 2.4f);
-}
+static inline float srgb_decode_1(float c) { return kc_decode_srgb_positive(max(c, 0.0f)); }
 
 static inline float3 srgb_decode_3(float3 c) {
     return float3(srgb_decode_1(c.x), srgb_decode_1(c.y), srgb_decode_1(c.z));
@@ -2036,7 +2180,9 @@ kernel void k_post_grading(
     if (P.diagnostic==1) { dst_srgb.write(float4(srgb,1),gid); return; }
     float3 lin = srgb_decode_3(srgb);
 
-    const float3 luma_w = wide_gamut ? float3(0.26270021f, 0.67799807f, 0.05930172f) : float3(0.2126f, 0.7152f, 0.0722f);
+    const bool current = (P.perceptual & 4u) != 0u;
+    const float3 luma_w = current ? kc_luma_rec2020 :
+        (wide_gamut ? float3(0.26270021f, 0.67799807f, 0.05930172f) : float3(0.2126f, 0.7152f, 0.0722f));
 
     // 1. White balance (Temp / Tint) in linear light with luma preservation
     if (fabs(P.temp) > 1e-5f || fabs(P.tint) > 1e-5f) {
@@ -2122,13 +2268,13 @@ kernel void k_post_grading(
         }
         if (w>0) {
             if (wide_gamut) {
-                float3 lab = lin_rec2020_to_oklab(srgb_decode_3(c));
+                float3 lab = grade_lab_rec2020(srgb_decode_3(c), current);
                 float C = length(lab.yz);
                 float ch_ang = atan2(lab.z, lab.y) + P.shift_h * (60.0f * 0.0174532925f) * w;
                 float C_new = max(C * (1.0f + P.shift_s * 0.85f * w), 0.0f);
                 float L_new = clamp(lab.x + P.shift_l * 0.28f * w * (1.0f - fabs(2.0f * lab.x - 1.0f)), 0.0f, 1.0f);
                 float3 target = float3(L_new, C_new * cos(ch_ang), C_new * sin(ch_ang));
-                c = clamp(srgb_encode_3(fit_lab_rec2020(target, 1.f)), float3(0.0f), float3(1.0f));
+                c = clamp(srgb_encode_3(fit_lab_rec2020(target, 1.f, current)), float3(0.0f), float3(1.0f));
             } else {
                 hsl.x+=P.shift_h*60.f*w;
                 hsl.y+=P.shift_s*w*(P.shift_s<0?hsl.y:1.f-hsl.y);
@@ -2145,7 +2291,7 @@ kernel void k_post_grading(
     if (has_hsl) {
         float3 lin_cur = srgb_decode_3(c);
         float3 hsl_key = rgb_to_hsl_cf(wide_gamut ? srgb_encode_3(fit_rgb(rec2020_to_srgb(lin_cur), 1.f)) : c);
-        float3 lab = wide_gamut ? lin_rec2020_to_oklab(lin_cur) : lin_srgb_to_oklab(lin_cur);
+        float3 lab = wide_gamut ? grade_lab_rec2020(lin_cur, current) : lin_srgb_to_oklab(lin_cur);
         float C = length(lab.yz);
         float sat_gate = smoothstep(0.012f, 0.075f, C);
         if (sat_gate > 1e-4f) {
@@ -2176,7 +2322,7 @@ kernel void k_post_grading(
             float L_new = clamp(lab.x + dl * (1.0f - fabs(2.0f * lab.x - 1.0f)), 0.0f, 1.0f);
             float3 target = float3(L_new, C_new * cos(ch_ang), C_new * sin(ch_ang));
             float3 lin_new = wide_gamut
-                ? fit_lab_rec2020(target, 1.f)
+                ? fit_lab_rec2020(target, 1.f, current)
                 : (P.perceptual ? fit_lab(target, 1.f) : soft_gamut_compress_rgb(oklab_to_lin_srgb(target)));
             c = clamp(srgb_encode_3(lin_new), float3(0.0f), float3(1.0f));
         }
@@ -2185,11 +2331,21 @@ kernel void k_post_grading(
     // 7. Skin-safe Vibrance & Global Saturation
     if (wide_gamut) {
         if (fabs(P.vibrance) > 1e-5f || fabs(P.saturation) > 1e-5f) {
-            float3 lab = lin_rec2020_to_oklab(srgb_decode_3(c));
-            float skin = smoothstep(0.f, .15f, c.r-c.g) * smoothstep(0.f, .15f, c.g-c.b);
+            float3 lab = grade_lab_rec2020(srgb_decode_3(c), current);
+            float skin;
+            if (current) {
+                // A feathered OkLCH hue window protects warm skin tones. Suppress
+                // undefined hue near neutral and avoid classifying vivid reds as skin.
+                float chroma = length(lab.yz);
+                float hue = chroma < 1.e-6f ? 0.f : atan2(lab.z, lab.y) * (180.f / M_PI_F);
+                skin = smoothstep(18.f, 30.f, hue) * (1.f - smoothstep(65.f, 78.f, hue))
+                     * smoothstep(.012f, .04f, chroma) * (1.f - smoothstep(.17f, .26f, chroma));
+            } else {
+                skin = smoothstep(0.f, .15f, c.r-c.g) * smoothstep(0.f, .15f, c.g-c.b);
+            }
             float boost = P.vibrance * .85f * (1.f - (max3(c.r,c.g,c.b)-min3(c.r,c.g,c.b))) * (1.f - .45f*skin);
             lab.yz *= (1.f + boost) * (1.f + clamp(P.saturation, -1.f, 1.f));
-            c = srgb_encode_3(fit_lab_rec2020(lab, 1.f));
+            c = srgb_encode_3(fit_lab_rec2020(lab, 1.f, current));
         }
     } else if (P.perceptual && (fabs(P.vibrance) > 1e-5f || fabs(P.saturation) > 1e-5f)) {
         float3 lab = lin_srgb_to_oklab(srgb_decode_3(c));
@@ -2227,9 +2383,9 @@ kernel void k_post_grading(
 
     if (P.diagnostic==5 || P.diagnostic==6) { dst_srgb.write(float4(c,1),gid); return; }
     if (P.light_curve>0) {
-        float3 lab = wide_gamut ? lin_rec2020_to_oklab(srgb_decode_3(c)) : lin_srgb_to_oklab(srgb_decode_3(c));
+        float3 lab = wide_gamut ? grade_lab_rec2020(srgb_decode_3(c), current) : lin_srgb_to_oklab(srgb_decode_3(c));
         lab.x=sample_curve_lut(curve_luts,1024u,lab.x);
-        c=saturate(srgb_encode_3(wide_gamut ? fit_lab_rec2020(lab,1.f) : fit_lab(lab,1.f)));
+        c=saturate(srgb_encode_3(wide_gamut ? fit_lab_rec2020(lab,1.f,current) : fit_lab(lab,1.f)));
     }
 
     // 9a. Tile-seamless On-Camera Direct Flash Falloff (center pop + inverse-square ambient drop)
@@ -2414,8 +2570,9 @@ kernel void k_mist_composite_field(
 // ---------------------------------------------------------------------------
 
 struct HistogramParams {
-    uint width;
-    uint height;
+    uint width, height;
+    float red, green, blue;
+    uint linear_p3;
 };
 
 kernel void k_histogram_256(
@@ -2443,8 +2600,9 @@ kernel void k_histogram_256(
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
     if (gid.x < P.width && gid.y < P.height) {
-        float3 c = clamp(src_srgb.read(gid).rgb, float3(0.0f), float3(1.0f));
-        float l = clamp(dot(c, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f);
+        float3 c = clamp(finite_rgb(src_srgb.read(gid).rgb), 0.f, 1.f);
+        if (P.linear_p3) c = srgb_encode_3(c);
+        float l = clamp(dot(c, float3(P.red, P.green, P.blue)), 0.0f, 1.0f);
         uint br = min(uint(c.x * 255.0f + 0.5f), 255u);
         uint bg = min(uint(c.y * 255.0f + 0.5f), 255u);
         uint bb = min(uint(c.z * 255.0f + 0.5f), 255u);
@@ -2480,7 +2638,7 @@ kernel void k_histogram_256(
 }
 
 // ---------------------------------------------------------------------------
-// Stage E (v8): Single-Pass Perceptual OutputTransform + Soft Proofing
+// Stage E (v8+): Single-Pass Perceptual OutputTransform + Soft Proofing
 // ---------------------------------------------------------------------------
 
 struct OutputTransformParams {
@@ -2488,9 +2646,9 @@ struct OutputTransformParams {
     uint height;
     uint src_is_wide;   // 0 = perceptual sRGB (v1..v7), 1 = perceptual Rec.2020 (v8)
     uint target_space;  // CFColorSpace: 0=sRGB, 1=DisplayP3, 2=AdobeRGB, 3=ProPhoto, 4=Rec2020, 5=ExtLinP3
-    uint soft_proof;    // CFSoftProofMode: 0=None, 1=sRGB, 2=DisplayP3, 3=AdobeRGB, 4=ProPhoto
-    uint _pad0;
-    uint _pad1;
+    uint soft_proof;    // Built-in CFSoftProofMode (0..5)
+    uint render_version;
+    uint clamp_linear_p3; // paper-white canvas, matching the Display P3 preview
     uint _pad2;
 };
 
@@ -2517,28 +2675,32 @@ static inline float3 xyz_from_rgb_space(float3 rgb, uint space_id) {
 // Perceptual OkLCH constant-hue, constant-lightness soft gamut compression into [0, 1] of space_id.
 // Colors inside `knee` (0.96) of the gamut boundary are 100% untouched; colors near/beyond the
 // boundary compress smoothly along a C1 hyperbolic shoulder with zero hue shift and zero flat clipping.
-static inline float3 soft_fit_gamut_rgb(float3 xyz, uint space_id) {
+static inline float3 output_lab_to_space(float3 lab, uint space_id, bool current) {
+    return current ? kc_from_xyz(space_id, kc_lab_xyz(lab)) : rgb_from_xyz_space(oklab_to_xyz(lab), space_id);
+}
+
+static inline float3 soft_fit_gamut_rgb(float3 xyz, uint space_id, bool current) {
     constexpr float kEps = 1e-6f;
-    float3 rgb = rgb_from_xyz_space(xyz, space_id);
-    constexpr float knee = 0.96f;
-    constexpr float inv_knee = 1.0f / knee;
+    float3 rgb = current ? kc_from_xyz(space_id, xyz) : rgb_from_xyz_space(xyz, space_id);
+    const float knee = current ? kc_soft_knee : 0.96f;
+    const float inv_knee = 1.0f / knee;
 
     bool inside = all(rgb >= -kEps) && all(rgb <= 1.0f + kEps);
-    float3 lab = xyz_to_oklab(xyz);
+    float3 lab = current ? kc_xyz_lab(xyz) : xyz_to_oklab(xyz);
     float c2 = dot(lab.yz, lab.yz);
     if (c2 <= 1e-12f) return clamp(rgb, 0.0f, 1.0f);
 
     float lo, hi;
     if (inside) {
-        float3 probe = rgb_from_xyz_space(oklab_to_xyz(float3(lab.x, lab.yz * inv_knee)), space_id);
+        float3 probe = output_lab_to_space(float3(lab.x, lab.yz * inv_knee), space_id, current);
         if (all(probe >= -kEps) && all(probe <= 1.0f + kEps)) {
             return clamp(rgb, 0.0f, 1.0f);
         }
         lo = 1.0f;
         hi = inv_knee;
-        for (int i = 0; i < 16; ++i) {
+        for (int i = 0; i < (current ? 18 : 16); ++i) {
             float mid = 0.5f * (lo + hi);
-            float3 v = rgb_from_xyz_space(oklab_to_xyz(float3(lab.x, lab.yz * mid)), space_id);
+            float3 v = output_lab_to_space(float3(lab.x, lab.yz * mid), space_id, current);
             if (all(v >= -kEps) && all(v <= 1.0f + kEps)) lo = mid;
             else hi = mid;
         }
@@ -2547,9 +2709,9 @@ static inline float3 soft_fit_gamut_rgb(float3 xyz, uint space_id) {
         if (lab.x >= 1.0f) return float3(1.0f);
         lo = 0.0f;
         hi = 1.0f;
-        for (int i = 0; i < 16; ++i) {
+        for (int i = 0; i < (current ? 18 : 16); ++i) {
             float mid = 0.5f * (lo + hi);
-            float3 v = rgb_from_xyz_space(oklab_to_xyz(float3(lab.x, lab.yz * mid)), space_id);
+            float3 v = output_lab_to_space(float3(lab.x, lab.yz * mid), space_id, current);
             if (all(v >= -kEps) && all(v <= 1.0f + kEps)) lo = mid;
             else hi = mid;
         }
@@ -2558,35 +2720,10 @@ static inline float3 soft_fit_gamut_rgb(float3 xyz, uint space_id) {
     float t_bound = max(lo, 1e-6f);
     float r = 1.0f / t_bound;
     if (r <= knee) return clamp(rgb, 0.0f, 1.0f);
-    constexpr float span = 1.0f - knee;
+    const float span = 1.0f - knee;
     float r_new = knee + span * (r - knee) / ((r - knee) + span);
     float t_new = min(r_new * t_bound, t_bound);
-    return clamp(rgb_from_xyz_space(oklab_to_xyz(float3(lab.x, lab.yz * t_new)), space_id), 0.0f, 1.0f);
-}
-
-static inline float3 adobe_rgb_encode_3(float3 rgb) {
-    float3 v = clamp(rgb, 0.0f, 1.0f);
-    return pow(v, float3(256.0f / 563.0f));
-}
-
-static inline float prophoto_encode_1(float x) {
-    float v = clamp(x, 0.0f, 1.0f);
-    return (v < (1.0f / 512.0f)) ? (16.0f * v) : pow(v, 1.0f / 1.8f);
-}
-
-static inline float3 prophoto_encode_3(float3 rgb) {
-    return float3(prophoto_encode_1(rgb.x), prophoto_encode_1(rgb.y), prophoto_encode_1(rgb.z));
-}
-
-static inline float rec2020_encode_1(float x) {
-    float v = clamp(x, 0.0f, 1.0f);
-    constexpr float alpha = 1.09929682680944f;
-    constexpr float beta  = 0.018053968510807f;
-    return (v < beta) ? (4.5f * v) : (alpha * pow(v, 0.45f) - (alpha - 1.0f));
-}
-
-static inline float3 rec2020_encode_3(float3 rgb) {
-    return float3(rec2020_encode_1(rgb.x), rec2020_encode_1(rgb.y), rec2020_encode_1(rgb.z));
+    return clamp(output_lab_to_space(float3(lab.x, lab.yz * t_new), space_id, current), 0.0f, 1.0f);
 }
 
 kernel void k_output_transform(
@@ -2598,72 +2735,57 @@ kernel void k_output_transform(
     if (gid.x >= P.width || gid.y >= P.height) return;
 
     float4 raw = src_tex.read(gid);
-    float alpha = isfinite(raw.a) ? raw.a : 1.0f;
+    float alpha = finite_alpha(raw.a);
+    raw.rgb = finite_rgb(raw.rgb);
+    const bool current = P.render_version >= 9u;
 
     // Fast identity bypass when legacy sRGB source targets sRGB without soft proofing
-    if (P.src_is_wide == 0u && P.soft_proof == 0u && P.target_space == 0u) {
+    if (P.src_is_wide == 0u && P.soft_proof == KC_PROOF_OFF && P.target_space == KC_CS_SRGB) {
         dst_tex.write(float4(clamp(raw.rgb, 0.0f, 1.0f), alpha), gid);
         return;
     }
 
-    float3 lin_src = srgb_decode_3(clamp(raw.rgb, 0.0f, 1.0f));
+    const bool extended = current && P.target_space == KC_CS_EXTENDED_LINEAR_P3 && !P.clamp_linear_p3;
+    float3 lin_src = extended
+        ? float3(kc_decode_extended_srgb(raw.r), kc_decode_extended_srgb(raw.g), kc_decode_extended_srgb(raw.b))
+        : srgb_decode_3(clamp(raw.rgb, 0.0f, 1.0f));
 
     // Direct Rec.2020 working space -> ITU-R BT.2020 OETF without matrix roundtrip when no soft proof
-    if (P.src_is_wide != 0u && P.soft_proof == 0u && P.target_space == 4u) {
-        dst_tex.write(float4(rec2020_encode_3(lin_src), alpha), gid);
+    if (P.src_is_wide != 0u && P.soft_proof == KC_PROOF_OFF && P.target_space == KC_CS_REC2020) {
+        dst_tex.write(float4(oetf_3(KC_CS_REC2020, lin_src), alpha), gid);
         return;
     }
 
-    float3 xyz = (P.src_is_wide != 0u) ? xyz_from_rec2020(lin_src) : xyz_from_srgb(lin_src);
+    float3 xyz = current ? to_xyz_d65(P.src_is_wide ? KC_CS_REC2020 : KC_CS_SRGB, lin_src)
+                         : (P.src_is_wide ? xyz_from_rec2020(lin_src) : xyz_from_srgb(lin_src));
 
     // Optional soft proofing: compress into proof gamut in OkLCH, then return to XYZ D65
     bool did_proof = false;
     uint proof_space = 0u;
     float3 proof_rgb = float3(0.0f);
-    if (P.soft_proof >= 1u && P.soft_proof <= 4u) {
+    if (P.soft_proof >= KC_PROOF_SRGB && P.soft_proof <= KC_PROOF_REC2020) {
         did_proof = true;
         proof_space = P.soft_proof - 1u;
-        proof_rgb = soft_fit_gamut_rgb(xyz, proof_space);
-        xyz = xyz_from_rgb_space(proof_rgb, proof_space);
+        proof_rgb = soft_fit_gamut_rgb(xyz, proof_space, current);
+        xyz = current ? to_xyz_d65(proof_space, proof_rgb) : xyz_from_rgb_space(proof_rgb, proof_space);
     }
 
-    uint dest_gamut = (P.target_space == 5u) ? 1u : min(P.target_space, 4u);
+    uint dest_gamut = P.target_space == KC_CS_EXTENDED_LINEAR_P3 ? KC_CS_DISPLAY_P3 : P.target_space;
     float3 dst_lin;
-    if (did_proof && proof_space == dest_gamut) {
+    if (extended) {
+        // Extended linear coordinates carry both EDR headroom and colours outside P3.
+        dst_lin = kc_from_xyz(KC_CS_DISPLAY_P3, xyz);
+    } else if (did_proof && proof_space == dest_gamut) {
         dst_lin = proof_rgb;
-    } else if (P.src_is_wide == 0u && !did_proof && dest_gamut != 0u) {
+    } else if (P.src_is_wide == 0u && !did_proof && dest_gamut != KC_CS_SRGB) {
         // Legacy sRGB source strictly fits inside Display P3, Adobe RGB, ProPhoto, and Rec.2020
-        dst_lin = clamp(rgb_from_xyz_space(xyz, dest_gamut), 0.0f, 1.0f);
-    } else if (dest_gamut == 4u && P.src_is_wide != 0u) {
-        dst_lin = clamp(rec2020_from_xyz(xyz), 0.0f, 1.0f);
+        dst_lin = clamp(current ? kc_from_xyz(dest_gamut, xyz) : rgb_from_xyz_space(xyz, dest_gamut), 0.0f, 1.0f);
+    } else if (dest_gamut == KC_CS_REC2020 && P.src_is_wide != 0u) {
+        dst_lin = clamp(current ? kc_from_xyz(KC_CS_REC2020, xyz) : rec2020_from_xyz(xyz), 0.0f, 1.0f);
     } else {
-        dst_lin = soft_fit_gamut_rgb(xyz, dest_gamut);
+        dst_lin = soft_fit_gamut_rgb(xyz, dest_gamut, current);
     }
 
-    dst_lin = select(dst_lin, float3(0.0f), !isfinite(dst_lin));
-
-    float3 out_rgb;
-    switch (P.target_space) {
-        case 0u: // CF_COLOR_SPACE_SRGB
-        case 1u: // CF_COLOR_SPACE_DISPLAY_P3 (uses IEC 61966-2-1 sRGB OETF)
-            out_rgb = srgb_encode_3(dst_lin);
-            break;
-        case 2u: // CF_COLOR_SPACE_ADOBE_RGB
-            out_rgb = adobe_rgb_encode_3(dst_lin);
-            break;
-        case 3u: // CF_COLOR_SPACE_PROPHOTO_RGB
-            out_rgb = prophoto_encode_3(dst_lin);
-            break;
-        case 4u: // CF_COLOR_SPACE_REC2020
-            out_rgb = rec2020_encode_3(dst_lin);
-            break;
-        case 5u: // CF_COLOR_SPACE_EXTENDED_LINEAR_P3 (linear Display P3 for RGBA16Float CAMetalLayer)
-            out_rgb = dst_lin;
-            break;
-        default:
-            out_rgb = srgb_encode_3(dst_lin);
-            break;
-    }
-
+    float3 out_rgb = oetf_3(P.target_space, finite_rgb(dst_lin));
     dst_tex.write(float4(out_rgb, alpha), gid);
 }

@@ -1,23 +1,37 @@
 # Koma Core — Platform-Agnostic C++17 Layer
 
-`core/` holds pure C++17 libraries with **zero dependency on Apple (`Foundation`, `Cocoa`, `UIKit`, `CoreImage`), Win32, or Android SDKs**. Every target under `core/` builds cleanly with MSVC, Clang, and GCC across **macOS, Windows, iOS, Android, and Linux**.
+The libraries here expose portable C++17 interfaces. They keep platform SDKs
+out of the color, grading, lens correction and RAW processing algorithms.
+Native image scalers are selected at build time. Run `make core-test` from the
+root, or see [Developing Koma's renderer](../docs/Rendering-and-Builds.md)
+for the GPU probes and optional dependencies.
 
-## Current Modules (Phase 1)
+## Current modules
 
-| Path | Target | Dependencies | Role |
-| :--- | :--- | :--- | :--- |
-| `core/color/` | `koma_core_color` | C++17 stdlib (optional `lcms2`) | Exact D65/D50 colorimetry (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020), OkLab/OkLCH constant-L/h gamut mapping, CICP tags, ICC v2/v4 Matrix-TRC parser, and 33³ tetrahedral Display LUT baker. |
-| `core/raw/` | `koma-raw` / `libraw-koma` | LibRaw (LGPL-2.1, isolated) | Out-of-process RAW decoder writing `RAW5` wide-gamut `float32` linear frames without clipping negative Display P3 / Rec.2020 coordinates. |
+| Directory | CMake target | Responsibilities |
+|---|---|---|
+| [catalog](catalog/) | `koma_core_catalog` | SQLite upgrades, journaling, snapshots, albums, relinking, metadata, virtual copies, XMP and read-only external catalog import |
+| [edit](edit/) | `koma_core_edit` | Versioned film controls, grade and mask buffers, layout, LUT baking, selection refinement and image sampling |
+| [tasks](tasks/) | `koma_core_tasks` | Cancellation generations, render tickets and serial background jobs |
+| [studio](studio/) | `koma_studio` | Portable JSON document adapter, compressed selection rasters, canvas composition, reference trials and burst analysis |
+| [color](color/) | `koma_core_color` | Color space conversion, output transforms, metering, histograms and ICC LUTs with optional LittleCMS2 |
+| [recipes](recipes/) | `koma_core_recipes` | Header-only catalog generated from the film manifest and profile tuning |
+| [grading](grading/) | `koma_core_grading` | Image statistics, film ranking, reference matching and automatic grading with a renderer callback |
+| [optics](optics/) | `koma_core_optics` | Lens calibration lookup and corrections |
+| [raw](raw/) | `koma_core_raw` | White balance, highlight recovery and portable area scaling. macOS can select the Accelerate adapter. |
+| [raw/main.cpp](raw/main.cpp) | `koma-raw` | Optional LibRaw helper writing oriented RAW5 float32 frames in extended linear sRGB |
 
-## Phase 2 Migration Roadmap (Foundation-Free Extraction)
+## Host boundaries
 
-The following business-logic modules currently reside in `apps/macos/src/` (and `engine/recipes/`) because they still use Objective-C `Foundation` (`NSDictionary`/`NSArray`/`NSJSONSerialization`) for convenience. In Phase 2, once swapped to `nlohmann::json` (or `yyjson`) + `std::filesystem` + `sqlite3` / `pugixml`, they move directly into `core/`:
+The shared [catalog store](catalog/koma_catalog_store.hpp) owns its SQLite
+connection, transactions and recovery journal. A host serializes commands and
+reports commit status to the shared editor. The [desktop file adapter](../platform/desktop/koma_catalog_files.cpp)
+implements OS file locks, flush and atomic publication. See the
+[recovery guide](../docs/Catalog-Recovery.md) for the backup and restore workflow.
 
-| Target Destination | Current File | Remaining Apple Coupling to Strip |
-| :--- | :--- | :--- |
-| `core/optics/` | `apps/macos/src/KomaLensDB.hpp` | Pure C++ already; only replace `NSString` wrapper helper |
-| `core/photo/` | `apps/macos/src/KomaPhoto.hpp`, `KomaMasks.hpp`, `KomaRaster.hpp` | Replace `NSDictionary` parsing with JSON DOM |
-| `core/grading/` | `apps/macos/src/KomaAutoGrade.hpp`, `KomaReferenceMatch.hpp`, `KomaLutExport.hpp` | Replace `NSDictionary`/`NSData` image-decode shim with `core/` pixel buffer structs |
-| `core/recipes/` | `engine/recipes/cf_recipe.{hpp,mm}` | Replace `NSJSONSerialization` with pure C++ JSON parser + `zlib` |
-| `core/catalog/` | `apps/macos/src/CFLibraryStore.{hpp,mm}`, `KomaExternalCatalog.hpp`, `KomaXmpSidecar.hpp` | Replace `NSString`/`NSXMLDocument` with `std::string`/`sqlite3`/`pugixml` |
-| `core/agent/` | `apps/macos/src/KomaAgentProtocol.hpp`, `KomaAgent.hpp` | Replace `NSJSONSerialization` with pure C++ JSON-RPC codec |
+Metal and OpenCL read the same [spectral profiles and compressed LUTs](../engine/recipes/)
+through C++ and zlib. Keep native dictionary conversion in the host. The
+Windows shell uses `koma_studio` and the macOS shell maps Foundation objects
+into the same `koma::edit` structures. macOS uses its own queues and the
+shared render tickets. Image decoders, OS dialogs, display surfaces, the
+model runtime and local Agent transport stay behind native adapters.

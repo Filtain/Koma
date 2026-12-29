@@ -6,10 +6,24 @@ window.KomaFilmCatalog = {
       state, lib, CURATED_FILM_IDS, FEATURED_FALLBACK, CURRENT_RENDER_VERSION,
       stockVariant, positionLens, updateAllLenses, syncOutputUI, updateMatTypography,
       syncMountUI, requestDevelop, wireTabs, showToast, glass,
-      getSetGridMode, getSyncSoftProofUI, getScheduleMetalCanvasSync,
+      deferPhotoAction, getSetGridMode, getSyncSoftProofUI, getScheduleMetalCanvasSync,
     } = ctx;
 
     const dock = document.getElementById("film-dock");
+    const cardTemplate = document.getElementById("film-card-template");
+    const defaultFilm = FEATURED_FALLBACK.find(r => r.recipe_id === window.KomaFilmData.defaultRecipe);
+    for (const film of FEATURED_FALLBACK) {
+      const card = cardTemplate.content.firstElementChild.cloneNode(true);
+      Object.assign(card.dataset, {
+        recipe: film.recipe_id, code: film.film_code, mood: film.dock.mood,
+        accent: film.dock.accent || film.accent,
+      });
+      card.classList.toggle("active", film.recipe_id === state.recipeId);
+      card.querySelector(".film-swatch").style.background = film.dock.swatch;
+      card.querySelector(".film-name").textContent = film.display_name_zh;
+      card.querySelector(".film-mood").textContent = film.dock.mood;
+      dock.insertBefore(card, cardTemplate);
+    }
     const btnMoreFilms = document.getElementById("btn-more-films");
     const moreSwatch = document.getElementById("more-films-swatch");
     const moreName = document.getElementById("more-films-name");
@@ -57,6 +71,10 @@ window.KomaFilmCatalog = {
     }
 
     function selectRecipeById(recipeId, triggerDevelop = true) {
+      if (triggerDevelop && deferPhotoAction(() => {
+        if (state.filmDisabled) return showToast("打开「胶片模拟」后可选择胶卷");
+        selectRecipeById(recipeId);
+      })) return;
       const entry = state.catalogById[recipeId];
       const dockBtn = dock.querySelector(`.film-card-btn[data-recipe="${recipeId}"]`);
       const isDockFeatured = !!dockBtn;
@@ -66,7 +84,7 @@ window.KomaFilmCatalog = {
       dock.querySelectorAll(".film-card-btn").forEach((b) => b.classList.remove("active"));
       targetBtn.classList.add("active");
 
-      const targetId = entry?.id || targetBtn.dataset.recipe || "portra400_documentary";
+      const targetId = entry?.id || targetBtn.dataset.recipe || window.KomaFilmData.defaultRecipe;
       // Reopening, undoing and pasting must replay the saved renderer.
       if (triggerDevelop) applyFilmSelection(state, targetId, stockVariant(targetId));
       else state.recipeId = targetId;
@@ -75,9 +93,9 @@ window.KomaFilmCatalog = {
         state.filmMood = entry.mood || "";
         document.documentElement.style.setProperty("--accent-active", entry.accent || "#e28670");
       } else {
-        state.filmCode = targetBtn.dataset.code || "KODAK PORTRA 400";
-        state.filmMood = targetBtn.dataset.mood || "人文纪实感";
-        document.documentElement.style.setProperty("--accent-active", targetBtn.dataset.accent || "#e28670");
+        state.filmCode = targetBtn.dataset.code || defaultFilm.film_code;
+        state.filmMood = targetBtn.dataset.mood || defaultFilm.short_mood_zh;
+        document.documentElement.style.setProperty("--accent-active", targetBtn.dataset.accent || defaultFilm.accent);
       }
 
       updateMoreButtonVisual(entry, isDockFeatured);
@@ -98,7 +116,7 @@ window.KomaFilmCatalog = {
 
     dock.querySelectorAll(".film-card-btn[data-recipe]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (state.filmDisabled) return showToast("打开「胶片模拟」后可选择胶卷");
+        if (!state.loadingPhotoId && state.filmDisabled) return showToast("打开「胶片模拟」后可选择胶卷");
         selectRecipeById(btn.dataset.recipe, true);
       });
     });
@@ -127,7 +145,7 @@ window.KomaFilmCatalog = {
         featured: !!r.featured,
         is_positive: !!r.is_positive,
         is_bw: !!r.is_bw,
-        cinema_print: r.cinema_print ?? id.startsWith("vision3_"),
+        cinema_print: !!r.cinema_print,
         accent,
         swatch_gradient: swBg,
       };

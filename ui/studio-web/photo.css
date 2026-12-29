@@ -61,6 +61,8 @@ body.crop-open .gallery-mat-shell.mat-enabled .photo-img {max-height:calc(100vh 
 #pane-photo .photo-empty {padding:12px 0;line-height:1.65;color:var(--soft)}
 #pane-photo .spot-key {border:1.5px solid currentColor;width:10px;height:10px;border-radius:50%;display:inline-block;vertical-align:-1px;margin-right:4px}
 #pane-photo .spot-key.source {border-color:#71ddeb}
+.lens-profile-toggles {display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:2px 0 4px}
+.lens-profile-toggles button {min-height:24px;font-size:11px;padding:2px 6px}
 @media(max-height:820px) {
   body.photo-active .hist-canvas-wrap {height:clamp(46px,7vh,64px)}
   body.photo-active .hist-panel {gap:3px;padding:6px 9px}

@@ -1,0 +1,25 @@
+# Compressed raster masks and film data share zlib even on hosts without a GPU.
+set(KOMA_ZLIB_SOURCE "" CACHE PATH "Optional path to unpacked zlib sources")
+if(WIN32 OR KOMA_ZLIB_SOURCE)
+    include(FetchContent)
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
+    enable_language(C)
+    if(NOT KOMA_ZLIB_SOURCE)
+        FetchContent_Declare(koma_zlib_src
+            URL https://zlib.net/zlib-1.4.tar.gz
+            URL_HASH SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+            SOURCE_SUBDIR no_cmake)
+        FetchContent_MakeAvailable(koma_zlib_src)
+        set(KOMA_ZLIB_SOURCE "${koma_zlib_src_SOURCE_DIR}")
+    endif()
+    set(zsrc adler32.c crc32.c deflate.c inffast.c inflate.c inftrees.c trees.c zutil.c compress.c uncompr.c)
+    list(TRANSFORM zsrc PREPEND "${KOMA_ZLIB_SOURCE}/")
+    add_library(koma_zlib STATIC ${zsrc})
+    target_include_directories(koma_zlib PUBLIC "${KOMA_ZLIB_SOURCE}")
+    add_library(ZLIB::ZLIB ALIAS koma_zlib)
+    set_property(TARGET koma_zlib PROPERTY KOMA_LICENSE "${KOMA_ZLIB_SOURCE}/LICENSE")
+else()
+    find_package(ZLIB REQUIRED)
+endif()

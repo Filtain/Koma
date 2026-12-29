@@ -1,5 +1,20 @@
 {
   "schema_version": "1.1",
+  "render_tuning": {
+    "compact_halation": true,
+    "balance_daylight": true,
+    "base_scatter": [
+      0.155,
+      0.055,
+      0.03
+    ],
+    "shadow_chroma": 0.6,
+    "white_end": [
+      3.7,
+      3.4,
+      3.4
+    ]
+  },
   "recipe_id": "cinestill800t_cinema",
   "display_name_zh": "CineStill 800T",
   "display_name_en": "CineStill 800T",

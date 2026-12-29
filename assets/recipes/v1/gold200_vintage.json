@@ -1,5 +1,23 @@
 {
   "schema_version": "1.1",
+  "render_tuning": {
+    "balance_daylight": true,
+    "white_start": [
+      0,
+      -0.5,
+      0
+    ],
+    "white_end": [
+      3,
+      3,
+      3
+    ],
+    "scan_balance": [
+      -0.008,
+      0,
+      0
+    ]
+  },
   "recipe_id": "gold200_vintage",
   "display_name_zh": "柯达 Gold 200",
   "display_name_en": "Kodak Gold 200",

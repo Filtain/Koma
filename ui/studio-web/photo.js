@@ -45,10 +45,15 @@ function BuildPhotoInspector(pane){
     <div id="pt-optics" class="photo-block" hidden>
       <div class="lens-profile-card" id="lens-profile-card">
         <div class="lens-profile-head">
-          <span class="lens-profile-badge">光学配置</span>
+          <span class="lens-profile-badge" id="lens-profile-badge">光学配置</span>
           <span class="lens-profile-name" id="lens-profile-name">自动识别镜头 EXIF</span>
         </div>
         <div class="lens-profile-meta" id="lens-profile-meta"></div>
+        <div class="lens-profile-toggles" id="lens-profile-toggles" hidden>
+          <button type="button" id="lens-opt-dist" aria-pressed="true">畸变</button>
+          <button type="button" id="lens-opt-vig" aria-pressed="true">暗角</button>
+          <button type="button" id="lens-opt-ca" aria-pressed="true">色散</button>
+        </div>
         <div class="lens-profile-actions">
           <button type="button" id="lens-auto-apply" class="photo-icon">一键匹配镜头校正</button>
         </div>
@@ -183,17 +188,57 @@ window.KomaPhotoUI = function KomaPhotoUI({state,toast,render,develop,selectTab}
     $("optics-help").textContent=pin?"已固定放大镜。调节红蓝通道，观察边缘色差。再次点击或按 Esc 解除。":
       "以绿色为基准，对齐红蓝色边。移动指针可放大检查，点击照片固定放大镜。";
     const lp = state.metadata?.lensProfile;
-    const lpName = $("lens-profile-name"), lpMeta = $("lens-profile-meta"), lpBtn = $("lens-auto-apply");
+    const lpBadge = $("lens-profile-badge"), lpName = $("lens-profile-name"),
+          lpMeta = $("lens-profile-meta"), lpBtn = $("lens-auto-apply"),
+          lpToggles = $("lens-profile-toggles");
+    const activeOpt = c().opticalProfile;
+    const srcLabels = {
+      embedded_dng: "DNG 原厂内嵌",
+      embedded_sony: "RAW 原厂内嵌",
+      custom_lcp: "自定义 LCP",
+      lensfun: "Lensfun 光学库",
+      database: "内置光学库",
+      focal_estimate: "焦段估算",
+    };
     if (lpName && lpMeta && lpBtn) {
-      if (lp && lp.matched) {
-        lpName.textContent = lp.name || "已匹配镜头";
-        const srcTag = lp.source === "database" ? "内置光学库" : "焦段估算";
-        lpMeta.textContent = `${srcTag} · 畸变 ${lp.distortion > 0 ? "+" : ""}${lp.distortion} · 暗角 +${lp.lensVignette} · 色差 ${lp.caRed}/${lp.caBlue}‰`;
+      const displaySrc = activeOpt?.source || lp?.source;
+      if (lpBadge) lpBadge.textContent = srcLabels[displaySrc] || "光学配置";
+      if (activeOpt) {
+        lpName.textContent = activeOpt.name || lp?.name || "精准镜头配置";
+        const parts = [];
+        if (activeOpt.distModel && activeOpt.distModel !== "none") parts.push(`畸变(${activeOpt.distModel.toUpperCase()})`);
+        if (activeOpt.vigModel && activeOpt.vigModel !== "none") parts.push(`暗角(${activeOpt.vigModel.toUpperCase()})`);
+        if (activeOpt.tcaModel && activeOpt.tcaModel !== "none") parts.push(`色散(${activeOpt.tcaModel.toUpperCase()})`);
+        lpMeta.textContent = `已启用多阶精准校正 · ${parts.join(" / ") || "光学曲线"}（下方滑杆可叠加微调）`;
+        lpBtn.textContent = "关闭精准镜头校正";
         lpBtn.disabled = false;
+        pressed(lpBtn, true);
+        if (lpToggles) {
+          lpToggles.hidden = false;
+          const bDist = $("lens-opt-dist"), bVig = $("lens-opt-vig"), bCa = $("lens-opt-ca");
+          bDist.disabled = !activeOpt.distModel || activeOpt.distModel === "none";
+          bVig.disabled = !activeOpt.vigModel || activeOpt.vigModel === "none";
+          bCa.disabled = !activeOpt.tcaModel || activeOpt.tcaModel === "none";
+          pressed(bDist, !bDist.disabled && activeOpt.enableDistortion !== false);
+          pressed(bVig, !bVig.disabled && activeOpt.enableVignette !== false);
+          pressed(bCa, !bCa.disabled && activeOpt.enableCa !== false);
+        }
+      } else if (lp && lp.matched) {
+        lpName.textContent = lp.name || "已匹配镜头";
+        const srcTag = srcLabels[lp.source] || "光学库";
+        const modeTag = lp.hasPrecisionModel ? "多阶精准曲线" : "等效参数";
+        lpMeta.textContent = `${srcTag} · ${modeTag} · 畸变 ${lp.distortion > 0 ? "+" : ""}${lp.distortion} · 暗角 +${lp.lensVignette} · 色差 ${lp.caRed}/${lp.caBlue}‰`;
+        lpBtn.textContent = lp.hasPrecisionModel ? "启用精准镜头校正" : "一键匹配镜头校正";
+        lpBtn.disabled = false;
+        pressed(lpBtn, false);
+        if (lpToggles) lpToggles.hidden = true;
       } else {
         lpName.textContent = lp?.name || "未检测到镜头 EXIF";
-        lpMeta.textContent = "可手动调节下方畸变、光学暗角与横向色差";
+        lpMeta.textContent = "可手动调节下方畸变、光学暗角与横向色差，或将 .lcp 放入应用支持目录";
+        lpBtn.textContent = "一键匹配镜头校正";
         lpBtn.disabled = true;
+        pressed(lpBtn, false);
+        if (lpToggles) lpToggles.hidden = true;
       }
     }
     const s=selected()?{...spotDefaults,...selected()}:brush;
@@ -291,22 +336,49 @@ window.KomaPhotoUI = function KomaPhotoUI({state,toast,render,develop,selectTab}
   $("pt-reset-perspective").onclick=()=>{c().vertical=c().horizontal=c().distortion=c().lensVignette=0;save(true)};
   $("pt-reset-chromatic").onclick=()=>{c().caRed=c().caBlue=0;save(true)};
   $("lens-auto-apply")?.addEventListener("click",()=>{
+    if (c().opticalProfile) {
+      c().opticalProfile = null;
+      save(true);
+      toast("已关闭精准镜头校正");
+      return;
+    }
     const lp = state.metadata?.lensProfile;
     if (!lp || !lp.matched) return toast("当前照片未检测到可用镜头 EXIF");
-    c().distortion = Number(lp.distortion || 0);
-    c().lensVignette = Number(lp.lensVignette || 0);
-    c().caRed = Number(lp.caRed || 0);
-    c().caBlue = Number(lp.caBlue || 0);
-    save(true);
-    toast(`已应用镜头配置：${lp.name}`);
+    if (lp.hasPrecisionModel && lp.opticalProfile) {
+      c().opticalProfile = JSON.parse(JSON.stringify(lp.opticalProfile));
+      c().distortion = 0;
+      c().lensVignette = 0;
+      c().caRed = 0;
+      c().caBlue = 0;
+      save(true);
+      toast(`已启用精准镜头校正：${lp.name}`);
+    } else {
+      c().distortion = Number(lp.distortion || 0);
+      c().lensVignette = Number(lp.lensVignette || 0);
+      c().caRed = Number(lp.caRed || 0);
+      c().caBlue = Number(lp.caBlue || 0);
+      save(true);
+      toast(`已应用镜头配置：${lp.name}`);
+    }
   });
+  for (const [id, key, devSrc] of [
+    ["lens-opt-dist", "enableDistortion", false],
+    ["lens-opt-vig", "enableVignette", true],
+    ["lens-opt-ca", "enableCa", true],
+  ]) {
+    $(id)?.addEventListener("click", () => {
+      if (!c().opticalProfile) return;
+      c().opticalProfile[key] = c().opticalProfile[key] === false;
+      save(devSrc);
+    });
+  }
   $("photo-reset").onclick=()=>{
     if(mode==="crop"){
       if(c().turns%2){const a=c().horizontal,b=c().vertical;c().horizontal=c().turns===1?b:-b;c().vertical=c().turns===1?-a:a}
       else if(c().turns===2){c().horizontal=-c().horizontal;c().vertical=-c().vertical}
       c().angle=c().turns=0;line=false;$("pt-reset-crop").click();
     }else if(mode==="optics"){
-      c().vertical=c().horizontal=c().distortion=c().lensVignette=c().caRed=c().caBlue=0;save(true);
+      c().opticalProfile=null;c().vertical=c().horizontal=c().distortion=c().lensVignette=c().caRed=c().caBlue=0;save(true);
     }else {c().spots=[];index=-1;save(true)}
   };
   $("photo-done").onclick=()=>selectTab(returnTab);

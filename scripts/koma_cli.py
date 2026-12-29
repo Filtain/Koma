@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Koma CLI — Terminal control for Koma Physical Film Darkroom (macOS Metal v8).
+"""Koma CLI — Terminal control for Koma Physical Film Darkroom (macOS Metal).
 
 Zero third-party dependencies. Works both as a standalone `koma` command on PATH
 (installed via `koma install-cli` or Koma.app's File menu) and via `Koma --cli ...`.
@@ -201,7 +201,7 @@ def add_edit_args(p: argparse.ArgumentParser) -> None:
 
 
 def add_export_option_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--color-space", choices=("sRGB", "displayP3", "adobeRGB", "proPhotoRGB"),
+    p.add_argument("--color-space", choices=("sRGB", "displayP3", "adobeRGB", "proPhotoRGB", "rec2020"),
                    help="Target output color space.")
     p.add_argument("--quality", type=int, help="JPEG/HEIC quality (1..100).")
     p.add_argument("--long-edge", type=int, help="Resize long edge to pixels.")
@@ -833,7 +833,7 @@ def cmd_doctor(app: Path, args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="koma", description="Koma Physical Film Darkroom CLI (macOS Metal v8)")
+    p = argparse.ArgumentParser(prog="koma", description="Koma Physical Film Darkroom CLI (macOS Metal)")
     p.add_argument("--app", help="Path to Koma.app (auto-detected if omitted).")
     p.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
     p.add_argument("--version", action="store_true", help="Print Koma version and exit.")

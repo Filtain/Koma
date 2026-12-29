@@ -2,6 +2,9 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include "chromafilm_metal.h"
+#include "../../../core/color/koma_measurement.hpp"
+#include "../../../core/optics/koma_geometry.hpp"
+#import "KomaLensDB.hpp"
 #include <simd/simd.h>
 #include <algorithm>
 #include <cmath>
@@ -17,7 +20,7 @@ static bool number(id v,double lo,double hi) {
     return [v isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)v)!=CFBooleanGetTypeID()
         && std::isfinite([v doubleValue]) && [v doubleValue]>=lo && [v doubleValue]<=hi;
 }
-static bool valid(NSDictionary* c) {
+static inline bool valid(NSDictionary* c) {
     if (!c) return true;
     if (![c isKindOfClass:NSDictionary.class]) return false;
     for (NSString* key in c) {
@@ -37,6 +40,38 @@ static bool valid(NSDictionary* c) {
             if (!number(v,-100,100)) return false;
         } else if ([key isEqual:@"caRed"] || [key isEqual:@"caBlue"]) {
             if (!number(v,-10,10)) return false;
+        } else if ([key isEqual:@"opticalProfile"]) {
+            if ([v isKindOfClass:NSNull.class]) continue;
+            if (![v isKindOfClass:NSDictionary.class]) return false;
+            NSDictionary* op = (NSDictionary*)v;
+            NSSet* allowed = [NSSet setWithArray:@[
+                @"source", @"name", @"cropScale", @"distModel", @"distParams",
+                @"vigModel", @"vigParams", @"tcaModel", @"tcaParams",
+                @"enableDistortion", @"enableVignette", @"enableCa", @"strength"
+            ]];
+            for (NSString* ok in op) {
+                if (![allowed containsObject:ok]) return false;
+                id ov = op[ok];
+                if ([ok isEqual:@"source"] || [ok isEqual:@"name"]) {
+                    if (![ov isKindOfClass:NSString.class] || [(NSString*)ov length] > 256) return false;
+                } else if ([ok isEqual:@"cropScale"]) {
+                    if (!number(ov, 0.1, 10.0)) return false;
+                } else if ([ok isEqual:@"strength"]) {
+                    if (!number(ov, 0.0, 1.5)) return false;
+                } else if ([ok isEqual:@"enableDistortion"] || [ok isEqual:@"enableVignette"] || [ok isEqual:@"enableCa"]) {
+                    if (![ov isKindOfClass:NSNumber.class]) return false;
+                } else if ([ok isEqual:@"distModel"]) {
+                    if (![@[@"none",@"ptlens",@"poly3",@"poly5",@"dng_warp",@"lut"] containsObject:ov]) return false;
+                } else if ([ok isEqual:@"vigModel"]) {
+                    if (![@[@"none",@"pa",@"dng_radial",@"lut"] containsObject:ov]) return false;
+                } else if ([ok isEqual:@"tcaModel"]) {
+                    if (![@[@"none",@"poly3",@"linear",@"lut",@"dng_warp3"] containsObject:ov]) return false;
+                } else if ([ok isEqual:@"distParams"] || [ok isEqual:@"vigParams"] || [ok isEqual:@"tcaParams"]) {
+                    NSUInteger maxLen = [ok isEqual:@"tcaParams"] ? 36 : 24;
+                    if (![ov isKindOfClass:NSArray.class] || [(NSArray*)ov count] > maxLen) return false;
+                    for (id item in (NSArray*)ov) if (!number(item, -1e6, 1e6)) return false;
+                }
+            }
         } else if ([key isEqual:@"spots"]) {
             if (![v isKindOfClass:NSArray.class] || [v count]>100) return false;
             for (NSDictionary* s in v) {
@@ -52,79 +87,47 @@ static bool valid(NSDictionary* c) {
     return true;
 }
 
-struct Plane {
-    int w,h,turns,width,height;
-    double left=0,top=0,wide=1,high=1,scale=1,co,si,aspect,kx,ky,lens,wx;
-    bool warp;
-    Plane(int w,int h,NSDictionary* c):w(w),h(h),turns([c[@"turns"] intValue]) {
-        const int rw=turns%2?h:w, rh=turns%2?w:h;
-        aspect=double(rw)/rh;
-        wx=double(w)*w/(double(w)*w+double(h)*h);
-        double angle=[c[@"angle"] doubleValue]*(M_PI/180.);
-        co=cos(angle); si=sin(angle);
-        kx=.003*[c[@"horizontal"] doubleValue];
-        ky=.003*[c[@"vertical"] doubleValue];
-        lens=.0025*[c[@"distortion"] doubleValue];
-        warp=angle || kx || ky || lens;
-        // Fit once, independently of the crop, so moving crop handles never
-        // changes magnification. Check the edges too for barrel distortion.
-        if (warp) {
-            double lo=0,hi=1;
-            for (int n=0;n<24;n++) {
-                const double z=n?(lo+hi)/2:1;
-                bool inside=true;
-                auto check=[&](double x,double y) {
-                    auto p=source(x*z,y*z);
-                    if (fabs(p.x)>1 || fabs(p.y)>1) inside=false;
-                };
-                for (int i=0;inside && i<=64;i++) {
-                    double a=i/32.-1;
-                    check(a,1);check(a,-1);check(1,a);check(-1,a);
-                }
-                if (inside) { lo=z; if (lo==1) break; } else hi=z;
-            }
-            scale=lo;
-        }
-        NSArray* crop=c[@"crop"];
-        if (crop) {
-            left=[crop[0] doubleValue];top=[crop[1] doubleValue];
-            wide=[crop[2] doubleValue];high=[crop[3] doubleValue];
-        }
-        // Re-fit an aspect-locked crop against the real decoded dimensions.
-        // Preview dimensions can be rounded, particularly on portrait RAWs.
-        double ratio=[c[@"aspect"] doubleValue];
-        if (ratio>0) {
-            double nw=std::min(wide,high*ratio/aspect),nh=std::min(high,wide*aspect/ratio);
-            left+=(wide-nw)*.5;top+=(high-nh)*.5;wide=nw;high=nh;
-        }
-        width=std::max(1,int(std::round(rw*wide)));
-        height=std::max(1,int(std::round(rh*high)));
+#ifdef KOMA_USE_CORE_OPTICS
+inline constexpr bool coreOptics=true;
+#else
+inline constexpr bool coreOptics=false;
+#endif
+
+static inline koma::geometry::Corrections unpack(NSDictionary* c) {
+    koma::geometry::Corrections result;
+    result.turns=[c[@"turns"] intValue];
+    result.angle=[c[@"angle"] doubleValue];
+    result.horizontal=[c[@"horizontal"] doubleValue]; result.vertical=[c[@"vertical"] doubleValue];
+    result.distortion=[c[@"distortion"] doubleValue]; result.aspect=[c[@"aspect"] doubleValue];
+    result.lensVignette=[c[@"lensVignette"] doubleValue];
+    result.caRed=[c[@"caRed"] doubleValue]; result.caBlue=[c[@"caBlue"] doubleValue];
+    NSArray* crop=c[@"crop"];
+    if (crop.count==4) for (int i=0;i<4;++i) result.crop[i]=[crop[i] doubleValue];
+#ifdef KOMA_USE_CORE_OPTICS
+    if ([c[@"opticalProfile"] isKindOfClass:NSDictionary.class] &&
+        !KomaLensDB::deserializeOpticalProfile(c[@"opticalProfile"],result.profile)) result.profile={};
+#endif
+    for (NSDictionary* s in c[@"spots"]) {
+        result.spots.push_back({[s[@"x"] doubleValue],[s[@"y"] doubleValue],
+            [s[@"sx"] doubleValue],[s[@"sy"] doubleValue],[s[@"radius"] doubleValue],
+            s[@"feather"]?[s[@"feather"] floatValue]:.4f,s[@"opacity"]?[s[@"opacity"] floatValue]:1.f,
+            bool([s[@"mode"] isEqual:@"clone"])});
     }
-    inline simd_double2 source(double x,double y) const {
-        const double d=1./(1+kx*x+ky*y);
-        double a=(co*x+si*y/aspect)*d,b=(co*y-si*x*aspect)*d;
-        if (turns&1) {std::swap(a,b);b=-b;}
-        if (turns&2) {a=-a;b=-b;}
-        double rr=wx*a*a+(1-wx)*b*b;
-        return simd_double2{a,b}*(1+lens*rr/(1+.5*rr));
-    }
-    inline simd_double2 sample(int x,int y) const {
-        auto pt=source((2*(left+wide*(x+.5)/width)-1)*scale,(2*(top+high*(y+.5)/height)-1)*scale);
-        return (pt+1)*simd_double2{w*.5,h*.5}-.5;
-    }
+    return result;
+}
+
+struct Plane : koma::geometry::Plane<coreOptics> {
+    Plane(int w,int h,NSDictionary* c):koma::geometry::Plane<coreOptics>(w,h,unpack(c)) {}
     CGSize outputExtent(bool locked) const {
         if (!locked) return CGSizeMake(width,height);
         return CGSizeMake(wide*(turns%2?h:w),high*(turns%2?w:h));
     }
-    bool identity() const { return !turns && !warp && width==w && height==h; }
 };
 
 // Catmull-Rom reconstruction makes one sampling pass for all transforms.
 // Only whole pixels are copied for axis-aligned crops and quarter turns.
 template<typename T> using Pixel=T __attribute__((ext_vector_type(4)));
-template<typename T> static inline T cubic(T a,T b,T c,T d,float f) {
-    return b+.5f*f*((c-a)+f*((2.f*a-5.f*b+4.f*c-d)+f*((3.f*(b-c))+d-a)));
-}
+using koma::geometry::cubic;
 template<typename T> static inline simd_float4 read(const T* p) {
     Pixel<T> px; memcpy(&px,p,sizeof(px));
     return __builtin_convertvector(px,simd_float4);
@@ -196,130 +199,17 @@ static inline float* project_extended(const float* src,const Plane& g) {
     });
     return dst;
 }
-static inline bool hasCorrections(NSDictionary* c) {
-    return [c[@"caRed"] doubleValue] || [c[@"caBlue"] doubleValue] || [c[@"lensVignette"] doubleValue] || [c[@"spots"] count];
-}
-
-// Physically-based radial optical illumination correction in linear light (before film development).
-// Positive values compensate optical cos^4 / mechanical corner falloff; negative values attenuate corners.
-static bool vignette_linear(float* data, int w, int h, double amount) {
-    if (!amount || !data || w <= 0 || h <= 0) return true;
-    // Scale -100..+100 into smooth polynomial coefficients k1, k2 (up to ~+2.2 EV corner lift at +100)
-    const double s = std::clamp(amount, -100.0, 100.0) / 100.0;
-    const double cx = (w - 1) * 0.5;
-    const double cy = (h - 1) * 0.5;
-    const double invR2 = 1.0 / std::max(1.0, cx * cx + cy * cy);
-    dispatch_apply(h, DISPATCH_APPLY_AUTO, ^(size_t y) {
-        const double dy = double(y) - cy;
-        const double dy2 = dy * dy;
-        float* row = data + y * size_t(w) * 4;
-        for (int x = 0; x < w; ++x) {
-            const double dx = double(x) - cx;
-            const double r2 = (dx * dx + dy2) * invR2; // 0 at center, 1 at corners
-            const double r4 = r2 * r2;
-            float gain = 1.0f;
-            if (s > 0.0) {
-                // Inverse PA vignetting model: 1 / (1 - k1*r^2 - k2*r^4)
-                const double falloff = std::min(0.78, s * (0.48 * r2 + 0.24 * r4));
-                gain = static_cast<float>(1.0 / std::max(0.22, 1.0 - falloff));
-            } else {
-                const double atten = std::clamp(1.0 + s * (0.58 * r2 + 0.26 * r4), 0.15, 1.0);
-                gain = static_cast<float>(atten);
-            }
-            float* p = row + x * 4;
-            p[0] *= gain;
-            p[1] *= gain;
-            p[2] *= gain;
-        }
-    });
-    return true;
-}
-
-// Resize R and B about the optical center relative to green in linear light.
-// Work one channel at a time, without making a second full-resolution RGBA copy.
-static bool chromatic(float* data,int w,int h,int channel,double perMille) {
-    if (!perMille) return true;
-    std::unique_ptr<float[],decltype(&free)> tmp(static_cast<float*>(malloc(size_t(w)*h*sizeof(float))),&free);
-    if (!tmp) return false;
-    float* plane=tmp.get();
-    const double factor=1+perMille*.001;
-    dispatch_apply(h,DISPATCH_APPLY_AUTO,^(size_t y){
-        auto row=data+y*w*4+channel;
-        for(int x=0;x<w;++x) {
-            double u=std::clamp((x+.5-.5*w)*factor+.5*w-.5,0.,w-1.);
-            int i=int(u);
-            plane[y*w+x]=cubic(row[std::max(0,i-1)*4],row[i*4],row[std::min(w-1,i+1)*4],row[std::min(w-1,i+2)*4],float(u-i));
-        }
-    });
-    dispatch_apply(h,DISPATCH_APPLY_AUTO,^(size_t y){
-        double v=std::clamp((y+.5-.5*h)*factor+.5*h-.5,0.,h-1.);
-        int j=int(v);
-        const float *a=plane+size_t(std::max(j-1,0))*w,*b=plane+size_t(j)*w,
-            *c=plane+size_t(std::min(h-1,j+1))*w,*d=plane+size_t(std::min(h-1,j+2))*w;
-        // Preserve negative ExtendedLinearSRGB components for out-of-sRGB wide-gamut colors (Display P3 / Rec.2020)
-        // while clamping catastrophic Catmull-Rom ringing overshoot.
-        for(int x=0;x<w;++x) data[(y*w+x)*4+channel]=std::clamp(cubic(a[x],b[x],c[x],d[x],float(v-j)),-2.f,65504.f);
-    });
-    return true;
-}
-
-// Sample each patch before modifying its destination. A heal matches the
-// surrounding light and color gradient, a clone uses the source unchanged.
-static bool patch(float* data,int w,int h,NSDictionary* spot) {
-    double x=[spot[@"x"] doubleValue]*w-.5,y=[spot[@"y"] doubleValue]*h-.5;
-    double sx=[spot[@"sx"] doubleValue]*w-.5,sy=[spot[@"sy"] doubleValue]*h-.5;
-    double r=std::max(1.,[spot[@"radius"] doubleValue]*std::min(w,h));
-    float feather=spot[@"feather"]?[spot[@"feather"] floatValue]:.4f;
-    float opacity=spot[@"opacity"]?[spot[@"opacity"] floatValue]:1;
-    int x0=std::max(0,int(floor(x-r))),y0=std::max(0,int(floor(y-r)));
-    int x1=std::min(w,int(ceil(x+r))+1),y1=std::min(h,int(ceil(y+r))+1);
-    std::unique_ptr<simd_float4[],decltype(&free)> buf(static_cast<simd_float4*>(
-        malloc(size_t(x1-x0)*(y1-y0)*sizeof(simd_float4))),&free);
-    if (!buf) return false;
-    simd_float4 mean{},dx{},dy{};
-    if (![spot[@"mode"] isEqual:@"clone"]) {
-        constexpr int n=48;
-        for(int i=0;i<n;i++) {
-            double a=2*M_PI*i/n,ux=cos(a),uy=sin(a);
-            auto diff=bicubic(data,w,h,x+ux*r,y+uy*r)-bicubic(data,w,h,sx+ux*r,sy+uy*r);
-            mean+=diff/n;dx+=diff*float(2*ux/n);dy+=diff*float(2*uy/n);
-        }
-    }
-    for(int j=y0;j<y1;j++) for(int i=x0;i<x1;i++) {
-        float u=(i-x)/r,v=(j-y)/r,d=sqrtf(u*u+v*v);
-        if (d>=1) continue;
-        auto sample=bicubic(data,w,h,sx+i-x,sy+j-y)+mean+dx*u+dy*v;
-        float t=feather>0?std::min(1.f,(1-d)/feather):1;
-        auto src=read(data+(size_t(j)*w+i)*4);
-        // Preserve wide-gamut negative ExtendedLinearSRGB coordinates (Display P3 / Rec.2020).
-        auto clamped=simd_clamp(sample,simd_float4{-2.f,-2.f,-2.f,0.f},simd_float4{65504.f,65504.f,65504.f,1.f});
-        auto result=src+(clamped-src)*(opacity*t*t*(3-2*t));
-        result.w=src.w;
-        buf[(j-y0)*(x1-x0)+i-x0]=result;
-    }
-    for(int j=y0;j<y1;j++) for(int i=x0;i<x1;i++) {
-        float u=(i-x)/r,v=(j-y)/r;
-        if (sqrtf(u*u+v*v)<1) memcpy(data+(size_t(j)*w+i)*4,&buf[(j-y0)*(x1-x0)+i-x0],sizeof(simd_float4));
-    }
-    return true;
-}
+static inline bool hasCorrections(NSDictionary* c) { return unpack(c).modifiesLight(); }
 static inline bool correct(float* pixels,int w,int h,NSDictionary* c) {
-    if (!vignette_linear(pixels,w,h,[c[@"lensVignette"] doubleValue])) return false;
-    if (!chromatic(pixels,w,h,0,[c[@"caRed"] doubleValue]) || !chromatic(pixels,w,h,2,[c[@"caBlue"] doubleValue])) return false;
-    for (NSDictionary* s in c[@"spots"]) if (!patch(pixels,w,h,s)) return false;
-    return true;
+    auto rows=[](int count,auto run) {
+        dispatch_apply(count,DISPATCH_APPLY_AUTO,^(size_t row){run(row);});
+    };
+    return koma::geometry::correct<coreOptics>(pixels,w,h,unpack(c),rows);
 }
 
-static inline void histogram(const float* pixels,int w,int h,CFHistogramData& out) {
-    out={};out.total_pixels=w*h;
-    int light=0,shadow=0;
-    for(size_t i=0;i<size_t(w)*h;i++) {
-        auto p=pixels+i*4;
-        auto bin=[](float v) { return std::clamp(int(v*255.f+.5f),0,255); };
-        int r=bin(p[0]),g=bin(p[1]),b=bin(p[2]);
-        out.r[r]++;out.g[g]++;out.b[b]++;out.luma[bin(.2126f*p[0]+.7152f*p[1]+.0722f*p[2])]++;
-        light+=std::max({r,g,b})==255;shadow+=std::min({r,g,b})==0;
-    }
-    out.highlight_clip_pct=100.f*light/out.total_pixels;out.shadow_clip_pct=100.f*shadow/out.total_pixels;
+static inline void histogram(const float* pixels,int w,int h,CFHistogramData& out,
+                             koma::ColorSpace space = koma::ColorSpace::SRGB) {
+    if (w <= 0 || h <= 0) { out = {}; return; }
+    koma::compute_histogram(pixels, uint32_t(w), uint32_t(h), space, out);
 }
 } // namespace KomaPhoto

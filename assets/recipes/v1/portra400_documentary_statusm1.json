@@ -1,5 +1,14 @@
 {
   "schema_version": "1.1",
+  "render_tuning": {
+    "balance_daylight": true,
+    "portra_scan": true,
+    "scan_balance": [
+      -0.011,
+      0,
+      0.008
+    ]
+  },
   "recipe_id": "portra400_documentary_statusm1",
   "display_name_zh": "柯达 Portra 400",
   "display_name_en": "Kodak Portra 400",

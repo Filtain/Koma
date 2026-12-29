@@ -1,6 +1,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #include <zlib.h>
+#include "koma_mask_rules.hpp"
 
 // Lossless, self-contained selection. No external files are needed when restoring a catalog.
 struct KomaRaster {
@@ -18,7 +19,7 @@ static inline NSString* pack_selection(const uint8_t* pixels,uint32_t w,uint32_t
 }
 
 static inline KomaRaster unpack_selection(NSString* value) {
-    if (![value isKindOfClass:NSString.class] || value.length<12 || value.length>6000000) return {};
+    if (![value isKindOfClass:NSString.class] || value.length<12 || value.length>koma::edit::mask::maxEncodedBytes) return {};
     static NSCache<NSString*,NSData*>* cache=[]{
         auto c=[NSCache new];c.totalCostLimit=32*1024*1024;return c;
     }();
@@ -28,7 +29,7 @@ static inline KomaRaster unpack_selection(NSString* value) {
         if (data.length<5) return {};
         auto src=static_cast<const uint8_t*>(data.bytes);
         uint32_t w=src[0]*256+src[1], h=src[2]*256+src[3];
-        if (!w || !h || w>2048 || h>2048) return {};
+        if (!w || !h || w>koma::edit::mask::maxExtent || h>koma::edit::mask::maxExtent) return {};
         uLongf size=w*h;
         NSMutableData* raw=[NSMutableData dataWithLength:size+4];
         auto dst=static_cast<uint8_t*>(raw.mutableBytes);

@@ -1,4 +1,6 @@
 #import "KomaRaw.hpp"
+#include "koma_measurement.hpp"
+#include "koma_catalog_store.hpp"
 #import "CFLibraryStore.hpp"
 #import "KomaCatalog.hpp"
 #import "KomaXmpSidecar.hpp"
@@ -53,11 +55,11 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
 }
 
 @implementation CFLibraryStore {
-    sqlite3* _db;
+    koma::catalog::Store _store;
+    sqlite3* _db; // Borrowed for platform metadata and thumbnails, protected by _mu.
     std::mutex _mu;
     NSString* _dbPath;
     NSString* _thumbDir;
-    NSString* _latestBatchId;
     NSMutableSet<NSString*>* _exifBackfillVisited;
 }
 
@@ -74,124 +76,18 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     _thumbDir = [cacheDir stringByAppendingPathComponent:@"thumbs"];
     [fm createDirectoryAtPath:_thumbDir withIntermediateDirectories:YES attributes:nil error:nil];
 
-    BOOL existing=[fm fileExistsAtPath:_dbPath];
-    if (existing && [fm attributesOfItemAtPath:_dbPath error:nil].fileSize==0) return nil;
-    if (sqlite3_open(_dbPath.UTF8String, &_db) != SQLITE_OK) {
-        fprintf(stderr, "CFLibraryStore sqlite3_open failed: %s\n", sqlite3_errmsg(_db));
-        if (_db) { sqlite3_close(_db); _db = nullptr; }
+    if (!_store.open(_dbPath.UTF8String)) {
+        fprintf(stderr, "Cannot open catalog: %s\n", _store.error().c_str());
         return nil;
     }
-    sqlite3_busy_timeout(_db,3000);
+    _db = _store.connection();
 
-    // Never turn an unrelated or damaged database into a blank catalog.
-    if (existing) {
-        sqlite3_stmt* check=nullptr;
-        const char* sql="SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('photos','albums','album_photos'))=3 "
-            "AND NOT EXISTS(SELECT 1 FROM pragma_quick_check WHERE quick_check!='ok') "
-            "AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)";
-        bool ok=sqlite3_prepare_v2(_db,sql,-1,&check,nullptr)==SQLITE_OK &&
-                sqlite3_step(check)==SQLITE_ROW && sqlite3_column_int(check,0)==1;
-        sqlite3_finalize(check);
-        if (!ok) return nil;
-    }
-
-    const char* ddl =
-        "PRAGMA journal_mode=WAL;"
-        "PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;"
-        "PRAGMA foreign_keys=ON;"
-        "CREATE TABLE IF NOT EXISTS photos ("
-        "  id TEXT PRIMARY KEY,"
-        "  path TEXT UNIQUE NOT NULL,"
-        "  folder TEXT NOT NULL,"
-        "  filename TEXT NOT NULL,"
-        "  ext TEXT NOT NULL,"
-        "  is_raw INTEGER NOT NULL DEFAULT 0,"
-        "  width INTEGER NOT NULL DEFAULT 0,"
-        "  height INTEGER NOT NULL DEFAULT 0,"
-        "  captured_at TEXT NOT NULL DEFAULT '',"
-        "  camera TEXT NOT NULL DEFAULT '',"
-        "  imported_at INTEGER NOT NULL,"
-        "  import_batch TEXT NOT NULL DEFAULT '',"
-        "  rating INTEGER NOT NULL DEFAULT 0,"
-        "  color_tag INTEGER NOT NULL DEFAULT 0,"
-        "  favorite INTEGER NOT NULL DEFAULT 0,"
-        "  edited INTEGER NOT NULL DEFAULT 0,"
-        "  edit_json TEXT NOT NULL DEFAULT ''"
-        ");"
-        "CREATE INDEX IF NOT EXISTS idx_photos_folder ON photos(folder);"
-        "CREATE INDEX IF NOT EXISTS idx_photos_imported ON photos(imported_at DESC);"
-        "CREATE INDEX IF NOT EXISTS idx_photos_batch ON photos(import_batch);"
-        "CREATE TABLE IF NOT EXISTS albums ("
-        "  id TEXT PRIMARY KEY,"
-        "  name TEXT NOT NULL,"
-        "  created_at INTEGER NOT NULL"
-        ");"
-        "CREATE TABLE IF NOT EXISTS album_photos ("
-        "  album_id TEXT NOT NULL,"
-        "  photo_id TEXT NOT NULL,"
-        "  added_at INTEGER NOT NULL,"
-        "  PRIMARY KEY (album_id, photo_id),"
-        "  FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE,"
-        "  FOREIGN KEY (photo_id) REFERENCES photos(id) ON DELETE CASCADE"
-        ");"
-        "CREATE TABLE IF NOT EXISTS variants ("
-        "  id TEXT PRIMARY KEY,"
-        "  photo_id TEXT NOT NULL,"
-        "  name TEXT NOT NULL,"
-        "  edit_json TEXT NOT NULL DEFAULT '',"
-        "  created_at INTEGER NOT NULL,"
-        "  updated_at INTEGER NOT NULL,"
-        "  FOREIGN KEY (photo_id) REFERENCES photos(id) ON DELETE CASCADE"
-        ");"
-        "CREATE INDEX IF NOT EXISTS idx_variants_photo ON variants(photo_id, created_at ASC);";
-
-    char* err = nullptr;
-    if (sqlite3_exec(_db, ddl, nullptr, nullptr, &err) != SQLITE_OK) {
-        fprintf(stderr, "CFLibraryStore DDL error: %s\n", err ? err : "unknown");
-        if (err) sqlite3_free(err);
-        return nil;
-    }
-
-    // Non-destructive v1.3 schema migration: structured EXIF lens/focal/aperture/ISO/shutter columns
-    {
-        NSMutableSet<NSString*>* existingCols = [NSMutableSet set];
-        sqlite3_stmt* cst = nullptr;
-        if (sqlite3_prepare_v2(_db, "PRAGMA table_info('photos');", -1, &cst, nullptr) == SQLITE_OK) {
-            while (sqlite3_step(cst) == SQLITE_ROW) {
-                [existingCols addObject:cf_col_text(cst, 1)];
-            }
-            sqlite3_finalize(cst);
-        }
-        const struct { const char* col; const char* alter; } kMigrations[] = {
-            {"lens",     "ALTER TABLE photos ADD COLUMN lens TEXT NOT NULL DEFAULT '';"},
-            {"focal_mm", "ALTER TABLE photos ADD COLUMN focal_mm REAL NOT NULL DEFAULT 0;"},
-            {"aperture", "ALTER TABLE photos ADD COLUMN aperture REAL NOT NULL DEFAULT 0;"},
-            {"iso",      "ALTER TABLE photos ADD COLUMN iso INTEGER NOT NULL DEFAULT 0;"},
-            {"shutter",  "ALTER TABLE photos ADD COLUMN shutter TEXT NOT NULL DEFAULT '';"},
-        };
-        for (const auto& m : kMigrations) {
-            if (![existingCols containsObject:[NSString stringWithUTF8String:m.col]]) {
-                sqlite3_exec(_db, m.alter, nullptr, nullptr, nullptr);
-            }
-        }
-        sqlite3_exec(_db, "CREATE INDEX IF NOT EXISTS idx_photos_lens ON photos(lens);", nullptr, nullptr, nullptr);
-        sqlite3_exec(_db, "CREATE INDEX IF NOT EXISTS idx_photos_iso ON photos(iso);", nullptr, nullptr, nullptr);
-    }
-
-    // Load most recent import batch id
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(_db, "SELECT import_batch FROM photos ORDER BY imported_at DESC LIMIT 1;", -1, &st, nullptr) == SQLITE_OK) {
-        if (sqlite3_step(st) == SQLITE_ROW) {
-            _latestBatchId = cf_col_text(st, 0);
-        }
-        sqlite3_finalize(st);
-    }
     return self;
 }
 
 - (NSString*)backupInDirectory:(NSString*)folder automatic:(BOOL)automatic {
     std::lock_guard<std::mutex> lock(_mu);
-    if (!_db || !folder.length) return nil;
+    if (!_db || !folder.length || !_store.retry()) return nil;
     if (automatic) {
         sqlite3_stmt* st=nullptr;
         if (sqlite3_prepare_v2(_db,"SELECT 1 FROM photos UNION ALL SELECT 1 FROM albums LIMIT 1",-1,&st,nullptr)!=SQLITE_OK) return nil;
@@ -209,19 +105,13 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     NSString* file=automatic ? [NSString stringWithFormat:@"Auto-%@.sqlite",stamp] :
         [NSString stringWithFormat:@"Koma-%@-%@.sqlite",stamp,[NSUUID.UUID.UUIDString substringToIndex:8]];
     NSString* final=[folder stringByAppendingPathComponent:file];
-    if (automatic && [fm attributesOfItemAtPath:final error:nil].fileSize>0) return @"";
+    if (automatic && [fm fileExistsAtPath:final]) {
+        return _store.backupDaily(folder.UTF8String,stamp.UTF8String) ? @"" : nil;
+    }
     NSString* stage=[folder stringByAppendingPathComponent:[@".pending-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     if (![fm createDirectoryAtPath:stage withIntermediateDirectories:NO attributes:@{NSFilePosixPermissions:@0700} error:nil]) return nil;
     NSString* filePath=[stage stringByAppendingPathComponent:@"library.sqlite"];
-    sqlite3* dest=nullptr;
-    bool ok=sqlite3_open_v2(filePath.fileSystemRepresentation,&dest,SQLITE_OPEN_CREATE|SQLITE_OPEN_READWRITE,nullptr)==SQLITE_OK;
-    if (ok) {
-        sqlite3_backup* backup=sqlite3_backup_init(dest,"main",_db,"main");
-        ok=backup && sqlite3_backup_step(backup,-1)==SQLITE_DONE;
-        if (backup && sqlite3_backup_finish(backup)!=SQLITE_OK) ok=false;
-        if (ok) ok=sqlite3_exec(dest,"PRAGMA journal_mode=DELETE",nullptr,nullptr,nullptr)==SQLITE_OK;
-    }
-    if (sqlite3_close(dest)!=SQLITE_OK) ok=false;
+    bool ok=_store.backupTo(filePath.UTF8String);
     ok=ok && inspect_catalog_copy(filePath,false) &&
         ![fm fileExistsAtPath:[filePath stringByAppendingString:@"-wal"]] &&
         [fm setAttributes:@{NSFilePosixPermissions:@0600} ofItemAtPath:filePath error:nil] &&
@@ -239,7 +129,7 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
 - (void)close {
     std::lock_guard<std::mutex> lk(_mu);
     if (_db) {
-        sqlite3_close(_db);
+        _store.close();
         _db = nullptr;
     }
 }
@@ -417,87 +307,37 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     NSString* batchId = [NSString stringWithFormat:@"batch_%lld_%u", nowTs, arc4random() % 10000];
 
     NSMutableArray<NSString*>* photoIds = [NSMutableArray arrayWithCapacity:filePaths.count];
-    NSInteger newlyAdded = 0;
-
-    std::lock_guard<std::mutex> lk(_mu);
-    if (!_db) {
-        return @{@"importedCount": @0, @"totalMatched": @0, @"firstPhotoId": @"", @"photoIds": @[]};
+    // Header and sidecar reads can be slow on removable media. Hold the
+    // catalog lock only for the short all-or-nothing database operation.
+    std::vector<koma::catalog::Photo> rows;
+    rows.reserve(filePaths.count);
+    for (NSString* p in filePaths) @autoreleasepool {
+        auto& row=rows.emplace_back();
+        NSString* ext=p.pathExtension.lowercaseString;
+        row.path=p.UTF8String;
+        row.folder=p.stringByDeletingLastPathComponent.UTF8String;
+        row.filename=p.lastPathComponent.UTF8String;
+        row.ext=ext.UTF8String;
+        row.raw=[rawExts containsObject:ext];
+        NSString *date=@"", *camera=@"", *lens=@"", *shutter=@"";
+        [self extractHeaderMetaForPath:p width:&row.width height:&row.height capturedAt:&date camera:&camera
+                                  lens:&lens focalMm:&row.focalMm aperture:&row.aperture iso:&row.iso shutter:&shutter];
+        row.capturedAt=date.UTF8String ?: "";
+        row.camera=camera.UTF8String ?: "";
+        row.lens=lens.UTF8String ?: "";
+        row.shutter=shutter.UTF8String ?: "";
+        auto xmp=KomaXmpSidecar::read_sidecar(p);
+        if (xmp.found) { row.rating=xmp.rating; row.colorTag=xmp.colorTag; row.favorite=xmp.favorite>0; }
     }
-
-    bool ok=sqlite3_exec(_db,"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)==SQLITE_OK;
-    const char* sql =
-        "INSERT INTO photos (id, path, folder, filename, ext, is_raw, width, height, captured_at, camera, "
-        "                    imported_at, import_batch, rating, color_tag, lens, focal_mm, aperture, iso, shutter) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) "
-        "ON CONFLICT(path) DO UPDATE SET imported_at=excluded.imported_at, import_batch=excluded.import_batch, "
-        "  lens=CASE WHEN photos.lens='' THEN excluded.lens ELSE photos.lens END, "
-        "  focal_mm=CASE WHEN photos.focal_mm=0 THEN excluded.focal_mm ELSE photos.focal_mm END, "
-        "  aperture=CASE WHEN photos.aperture=0 THEN excluded.aperture ELSE photos.aperture END, "
-        "  iso=CASE WHEN photos.iso=0 THEN excluded.iso ELSE photos.iso END, "
-        "  shutter=CASE WHEN photos.shutter='' THEN excluded.shutter ELSE photos.shutter END, "
-        "  rating=CASE WHEN photos.rating=0 AND excluded.rating>0 THEN excluded.rating ELSE photos.rating END, "
-        "  color_tag=CASE WHEN photos.color_tag=0 AND excluded.color_tag>0 THEN excluded.color_tag ELSE photos.color_tag END;";
-    sqlite3_stmt* st = nullptr;
-    if (ok && sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
-        for (NSString* p in filePaths) {
-            NSString* pid = [self idForPathLocked:p];
-            if (!pid) {
-                // Old versions derive ids from the path. A moved photo may still own that id.
-                pid = cf_sha256_id(NSUUID.UUID.UUIDString);
-            }
-            NSString* folder = [p stringByDeletingLastPathComponent];
-            NSString* fname = [p lastPathComponent];
-            NSString* ext = fname.pathExtension.lowercaseString;
-            int isRaw = [rawExts containsObject:ext] ? 1 : 0;
-
-            int w = 0, h = 0, iso = 0;
-            double focalMm = 0.0, aperture = 0.0;
-            NSString *capAt = @"", *cam = @"", *lens = @"", *shutter = @"";
-            [self extractHeaderMetaForPath:p width:&w height:&h capturedAt:&capAt camera:&cam
-                                      lens:&lens focalMm:&focalMm aperture:&aperture iso:&iso shutter:&shutter];
-
-            // Interop: if an Adobe XMP sidecar exists beside the file, import initial rating & color label
-            auto xmp = KomaXmpSidecar::read_sidecar(p);
-            int initRating = (xmp.found && xmp.rating > 0) ? xmp.rating : 0;
-            int initTag = (xmp.found && xmp.colorTag > 0) ? xmp.colorTag : 0;
-
-            sqlite3_reset(st);
-            sqlite3_clear_bindings(st);
-            sqlite3_bind_text(st, 1, pid.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 2, p.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 3, folder.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 4, fname.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 5, ext.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(st, 6, isRaw);
-            sqlite3_bind_int(st, 7, w);
-            sqlite3_bind_int(st, 8, h);
-            sqlite3_bind_text(st, 9, capAt.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 10, cam.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int64(st, 11, nowTs);
-            sqlite3_bind_text(st, 12, batchId.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(st, 13, initRating);
-            sqlite3_bind_int(st, 14, initTag);
-            sqlite3_bind_text(st, 15, lens.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_double(st, 16, focalMm);
-            sqlite3_bind_double(st, 17, aperture);
-            sqlite3_bind_int(st, 18, iso);
-            sqlite3_bind_text(st, 19, shutter.UTF8String, -1, SQLITE_TRANSIENT);
-
-            if (sqlite3_step(st) == SQLITE_DONE) {
-                [photoIds addObject:pid];
-                newlyAdded++;
-            } else { ok=false; break; }
-        }
-        sqlite3_finalize(st);
-    } else ok=false;
-    if (!ok || sqlite3_exec(_db,"COMMIT",nullptr,nullptr,nullptr)!=SQLITE_OK) {
-        sqlite3_exec(_db,"ROLLBACK",nullptr,nullptr,nullptr);
-        return @{@"importedCount":@0,@"error":@"图库写入失败，未提交本次导入。请检查可用空间和权限。"};
+    koma::catalog::Ids ids;
+    {
+        std::lock_guard<std::mutex> lk(_mu);
+        if (!_store.importPhotos(rows,batchId.UTF8String,ids))
+            return @{@"importedCount":@0,@"error":@"图库写入失败，未提交本次导入。请检查可用空间和权限。"};
     }
-    _latestBatchId = batchId;
-
+    for (const auto& pid : ids) [photoIds addObject:@(pid.c_str())];
     return @{
-        @"importedCount": @(newlyAdded),
+        @"importedCount": @(ids.size()),
         @"totalMatched": @(filePaths.count),
         @"firstPhotoId": photoIds.firstObject ?: @"",
         @"photoIds": photoIds,
@@ -511,413 +351,122 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     if (!entries.count) {
         return @{@"importedCount": @0, @"albumsCreated": @0, @"firstPhotoId": @"", @"photoIds": @[]};
     }
-    NSSet<NSString*>* rawExts = cf_raw_extensions();
-    int64_t nowTs = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
-    NSString* batchId = [NSString stringWithFormat:@"ext_%lld_%u", nowTs, arc4random() % 10000];
-
-    std::lock_guard<std::mutex> lk(_mu);
-    if (!_db) return @{@"importedCount": @0, @"error": @"图库未就绪"};
-
-    NSMutableArray<NSString*>* photoIds = [NSMutableArray arrayWithCapacity:entries.count];
-    NSMutableDictionary<NSString*, NSString*>* pathToId = [NSMutableDictionary dictionaryWithCapacity:entries.count];
-    NSInteger imported = 0;
-    NSInteger albumsCreated = 0;
-
-    bool ok = sqlite3_exec(_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK;
-    const char* sql =
-        "INSERT INTO photos (id, path, folder, filename, ext, is_raw, width, height, captured_at, camera, "
-        "                    imported_at, import_batch, rating, color_tag, favorite, lens, focal_mm, aperture, iso, shutter) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20) "
-        "ON CONFLICT(path) DO UPDATE SET "
-        "  imported_at=excluded.imported_at, import_batch=excluded.import_batch, "
-        "  lens=CASE WHEN photos.lens='' THEN excluded.lens ELSE photos.lens END, "
-        "  focal_mm=CASE WHEN photos.focal_mm=0 THEN excluded.focal_mm ELSE photos.focal_mm END, "
-        "  aperture=CASE WHEN photos.aperture=0 THEN excluded.aperture ELSE photos.aperture END, "
-        "  iso=CASE WHEN photos.iso=0 THEN excluded.iso ELSE photos.iso END, "
-        "  shutter=CASE WHEN photos.shutter='' THEN excluded.shutter ELSE photos.shutter END, "
-        "  rating=CASE WHEN photos.rating=0 THEN excluded.rating ELSE photos.rating END, "
-        "  color_tag=CASE WHEN photos.color_tag=0 THEN excluded.color_tag ELSE photos.color_tag END, "
-        "  favorite=CASE WHEN photos.favorite=0 THEN excluded.favorite ELSE photos.favorite END;";
-    sqlite3_stmt* st = nullptr;
-    if (ok && sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
-        for (NSDictionary* item in entries) @autoreleasepool {
-            NSString* p = [item[@"path"] isKindOfClass:NSString.class] ? [item[@"path"] stringByStandardizingPath] : nil;
-            if (!p.length) continue;
-            NSString* pid = [self idForPathLocked:p];
-            if (!pid) pid = cf_sha256_id(NSUUID.UUID.UUIDString);
-            NSString* folder = [p stringByDeletingLastPathComponent];
-            NSString* fname = [p lastPathComponent];
-            NSString* ext = fname.pathExtension.lowercaseString;
-            int isRaw = [rawExts containsObject:ext] ? 1 : 0;
-            int rating = std::clamp([item[@"rating"] intValue], 0, 5);
-            int colorTag = std::clamp([item[@"colorTag"] intValue], 0, 7);
-            int fav = [item[@"favorite"] boolValue] ? 1 : 0;
-
-            int w = 0, h = 0, iso = 0;
-            double focalMm = 0.0, aperture = 0.0;
-            NSString *capAt = @"", *cam = @"", *lens = @"", *shutter = @"";
-            [self extractHeaderMetaForPath:p width:&w height:&h capturedAt:&capAt camera:&cam
-                                      lens:&lens focalMm:&focalMm aperture:&aperture iso:&iso shutter:&shutter];
-
-            sqlite3_reset(st);
-            sqlite3_clear_bindings(st);
-            sqlite3_bind_text(st, 1, pid.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 2, p.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 3, folder.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 4, fname.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 5, ext.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(st, 6, isRaw);
-            sqlite3_bind_int(st, 7, w);
-            sqlite3_bind_int(st, 8, h);
-            sqlite3_bind_text(st, 9, capAt.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 10, cam.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int64(st, 11, nowTs);
-            sqlite3_bind_text(st, 12, batchId.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(st, 13, rating);
-            sqlite3_bind_int(st, 14, colorTag);
-            sqlite3_bind_int(st, 15, fav);
-            sqlite3_bind_text(st, 16, lens.UTF8String, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_double(st, 17, focalMm);
-            sqlite3_bind_double(st, 18, aperture);
-            sqlite3_bind_int(st, 19, iso);
-            sqlite3_bind_text(st, 20, shutter.UTF8String, -1, SQLITE_TRANSIENT);
-            if (sqlite3_step(st) == SQLITE_DONE) {
-                [photoIds addObject:pid];
-                pathToId[p] = pid;
-                imported++;
-            } else { ok = false; break; }
-        }
-        sqlite3_finalize(st);
-    } else ok = false;
-
-    // Import collections as Koma albums (prefixed with source catalog name for clarity)
-    if (ok && collections.count > 0) {
-        sqlite3_stmt* insAlb = nullptr;
-        sqlite3_stmt* insLink = nullptr;
-        if (sqlite3_prepare_v2(_db, "INSERT OR IGNORE INTO albums(id, name, created_at) VALUES(?1, ?2, ?3);", -1, &insAlb, nullptr) == SQLITE_OK &&
-            sqlite3_prepare_v2(_db, "INSERT OR IGNORE INTO album_photos(album_id, photo_id, added_at) VALUES(?1, ?2, ?3);", -1, &insLink, nullptr) == SQLITE_OK) {
-            for (NSDictionary* col in collections) @autoreleasepool {
-                NSString* rawName = [col[@"name"] isKindOfClass:NSString.class] ? col[@"name"] : @"";
-                NSArray* paths = [col[@"paths"] isKindOfClass:NSArray.class] ? col[@"paths"] : @[];
-                if (!rawName.length || !paths.count) continue;
-                NSString* albName = sourceName.length
-                    ? [NSString stringWithFormat:@"%@ · %@", sourceName, rawName]
-                    : rawName;
-                NSString* albId = cf_sha256_id([@"ext_alb|" stringByAppendingString:albName]);
-
-                sqlite3_reset(insAlb);
-                sqlite3_bind_text(insAlb, 1, albId.UTF8String, -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(insAlb, 2, albName.UTF8String, -1, SQLITE_TRANSIENT);
-                sqlite3_bind_int64(insAlb, 3, nowTs);
-                if (sqlite3_step(insAlb) == SQLITE_DONE && sqlite3_changes(_db) > 0) {
-                    albumsCreated++;
-                }
-
-                for (NSString* p in paths) {
-                    NSString* pid = pathToId[[p stringByStandardizingPath]];
-                    if (!pid.length) continue;
-                    sqlite3_reset(insLink);
-                    sqlite3_bind_text(insLink, 1, albId.UTF8String, -1, SQLITE_TRANSIENT);
-                    sqlite3_bind_text(insLink, 2, pid.UTF8String, -1, SQLITE_TRANSIENT);
-                    sqlite3_bind_int64(insLink, 3, nowTs);
-                    sqlite3_step(insLink);
-                }
-            }
-        }
-        if (insAlb) sqlite3_finalize(insAlb);
-        if (insLink) sqlite3_finalize(insLink);
+    NSSet<NSString*>* rawExts=cf_raw_extensions();
+    std::vector<koma::catalog::Photo> rows;
+    std::vector<koma::catalog::ImportAlbum> groups;
+    rows.reserve(entries.count);
+    for (NSDictionary* item in entries) @autoreleasepool {
+        NSString* p=[item[@"path"] isKindOfClass:NSString.class] ? [item[@"path"] stringByStandardizingPath] : nil;
+        if (!p.isAbsolutePath) return @{@"importedCount": @0, @"error": @"外部目录照片路径无效"};
+        auto& row=rows.emplace_back();
+        NSString* ext=p.pathExtension.lowercaseString;
+        row.path=p.UTF8String;
+        row.folder=p.stringByDeletingLastPathComponent.UTF8String;
+        row.filename=p.lastPathComponent.UTF8String;
+        row.ext=ext.UTF8String;
+        row.raw=[rawExts containsObject:ext];
+        NSString *date=@"", *camera=@"", *lens=@"", *shutter=@"";
+        [self extractHeaderMetaForPath:p width:&row.width height:&row.height capturedAt:&date camera:&camera
+                                  lens:&lens focalMm:&row.focalMm aperture:&row.aperture iso:&row.iso shutter:&shutter];
+        row.capturedAt=date.UTF8String ?: "";
+        row.camera=camera.UTF8String ?: "";
+        row.lens=lens.UTF8String ?: "";
+        row.shutter=shutter.UTF8String ?: "";
+        row.rating=[item[@"rating"] intValue];
+        row.colorTag=[item[@"colorTag"] intValue];
+        row.favorite=[item[@"favorite"] boolValue];
     }
-
-    if (!ok || sqlite3_exec(_db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        sqlite3_exec(_db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return @{@"importedCount": @0, @"error": @"写入外部目录引用失败，未提交本次挂载"};
+    for (NSDictionary* item in collections) @autoreleasepool {
+        NSString* name=item[@"name"];
+        if (!name.length || ![item[@"paths"] count]) continue;
+        NSString* title=sourceName.length ? [NSString stringWithFormat:@"%@ · %@",sourceName,name] : name;
+        auto& album=groups.emplace_back();
+        album.name=title.UTF8String;
+        album.legacyId=cf_sha256_id([@"ext_alb|" stringByAppendingString:title]).UTF8String;
+        for (NSString* path in item[@"paths"]) album.paths.emplace_back(path.stringByStandardizingPath.UTF8String);
     }
-    _latestBatchId = batchId;
-    return @{
-        @"importedCount": @(imported),
-        @"albumsCreated": @(albumsCreated),
-        @"firstPhotoId": photoIds.firstObject ?: @"",
-        @"photoIds": photoIds,
-        @"batchId": batchId,
-    };
+    koma::catalog::Ids ids;
+    auto batchId=koma::catalog::Store::newId();
+    size_t created=0;
+    {
+        std::lock_guard<std::mutex> lk(_mu);
+        if (!_store.importPhotos(rows,batchId,ids,groups,&created))
+            return @{@"importedCount":@0,@"error":@"写入外部目录引用失败，未提交本次挂载"};
+    }
+    NSMutableArray* photoIds=[NSMutableArray arrayWithCapacity:ids.size()];
+    for (auto& id:ids) [photoIds addObject:@(id.c_str())];
+    return @{@"importedCount":@(ids.size()),@"albumsCreated":@(created),
+             @"firstPhotoId":photoIds.firstObject ?: @"",@"photoIds":photoIds,@"batchId":@(batchId.c_str())};
 }
 
-- (NSDictionary*)rowToPhotoDict:(sqlite3_stmt*)st includeEdit:(BOOL)includeEdit {
-    NSString* pid = cf_col_text(st, 0);
-    NSString* path = cf_col_text(st, 1);
-    BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path];
-    NSMutableDictionary* d = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"id": pid,
-        @"path": path,
-        @"folder": cf_col_text(st, 2),
-        @"filename": cf_col_text(st, 3),
-        @"ext": cf_col_text(st, 4),
-        @"isRaw": @(sqlite3_column_int(st, 5) != 0),
-        @"width": @(sqlite3_column_int(st, 6)),
-        @"height": @(sqlite3_column_int(st, 7)),
-        @"capturedAt": cf_col_text(st, 8),
-        @"camera": cf_col_text(st, 9),
-        @"importedAt": @(sqlite3_column_int64(st, 10)),
-        @"rating": @(sqlite3_column_int(st, 12)),
-        @"colorTag": @(sqlite3_column_int(st, 13)),
-        @"favorite": @(sqlite3_column_int(st, 14) != 0),
-        @"edited": @(sqlite3_column_int(st, 15) != 0),
-        @"exists": @(exists),
-    }];
-    if (sqlite3_column_count(st) >= 22) {
-        d[@"lens"] = cf_col_text(st, 17);
-        d[@"focalMm"] = @(sqlite3_column_double(st, 18));
-        d[@"aperture"] = @(sqlite3_column_double(st, 19));
-        d[@"iso"] = @(sqlite3_column_int(st, 20));
-        d[@"shutter"] = cf_col_text(st, 21);
-    }
-    NSString* editStr = cf_col_text(st, 16);
-    if (editStr.length > 0) {
-        NSRange r = [editStr rangeOfString:@"\"formatMm\":"];
-        if (r.location != NSNotFound) {
-            double mm = [[editStr substringFromIndex:NSMaxRange(r)] doubleValue];
-            if (mm >= 15.0 && mm <= 130.0) d[@"formatMm"] = @(mm);
-        }
-    }
-    if (includeEdit) {
-        d[@"editJson"] = editStr;
-    }
-    return d;
+static NSDictionary* photoDictionary(const koma::catalog::Photo& p, bool includeEdit) {
+    NSString* path=@(p.path.c_str());
+    BOOL exists=path.isAbsolutePath && [NSFileManager.defaultManager fileExistsAtPath:path];
+    NSMutableDictionary* row=[@{
+        @"id":@(p.id.c_str()), @"path":path, @"folder":@(p.folder.c_str()), @"filename":@(p.filename.c_str()),
+        @"ext":@(p.ext.c_str()), @"isRaw":@(p.raw), @"width":@(p.width), @"height":@(p.height),
+        @"capturedAt":@(p.capturedAt.c_str()), @"camera":@(p.camera.c_str()), @"importedAt":@(p.importedAt),
+        @"rating":@(p.rating), @"colorTag":@(p.colorTag), @"favorite":@(p.favorite), @"edited":@(p.edited),
+        @"exists":@(exists), @"lens":@(p.lens.c_str()), @"focalMm":@(p.focalMm), @"aperture":@(p.aperture),
+        @"iso":@(p.iso), @"shutter":@(p.shutter.c_str())
+    } mutableCopy];
+    if (p.formatMm>=15 && p.formatMm<=130) row[@"formatMm"]=@(p.formatMm);
+    if (includeEdit) row[@"editJson"]=@(p.editJson.c_str());
+    return row;
 }
 
 - (NSDictionary*)queryLibrary:(NSDictionary*)filter {
-    std::lock_guard<std::mutex> lk(_mu);
-    if (!_db) {
-        return @{@"counts": @{}, @"folders": @[], @"albums": @[], @"photos": @[]};
+    koma::catalog::Filter f;
+    auto str=[&](NSString* key) -> std::string {
+        return [filter[key] isKindOfClass:NSString.class] ? [filter[key] UTF8String] : "";
+    };
+    f.scope=str(@"scope"); f.folder=str(@"folderPath"); f.album=str(@"albumId"); f.format=str(@"format");
+    f.search=str(@"search"); f.sortBy=str(@"sortBy"); f.camera=str(@"camera"); f.lens=str(@"lens");
+    f.minRating=[filter[@"minRating"] intValue]; f.colorTag=[filter[@"colorTag"] intValue];
+    f.minFocal=[filter[@"minFocal"] doubleValue]; f.maxFocal=[filter[@"maxFocal"] doubleValue];
+    f.maxAperture=[filter[@"maxAperture"] doubleValue]; f.minIso=[filter[@"minIso"] intValue];
+    koma::catalog::Library library;
+    {
+        std::lock_guard<std::mutex> lk(_mu);
+        if (!_store.query(f,library))
+            return @{@"counts":@{}, @"folders":@[], @"albums":@[], @"photos":@[], @"error":@"图库读取失败"};
     }
-
-    // 1. Global counts
-    int cAll = 0, cFav = 0, cEd = 0, cRecent = 0;
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(_db, "SELECT COUNT(*), COALESCE(SUM(favorite),0), COALESCE(SUM(edited),0) FROM photos;", -1, &st, nullptr) == SQLITE_OK) {
-        if (sqlite3_step(st) == SQLITE_ROW) {
-            cAll = sqlite3_column_int(st, 0);
-            cFav = sqlite3_column_int(st, 1);
-            cEd  = sqlite3_column_int(st, 2);
+    auto groups=[](const std::vector<koma::catalog::Group>& input, NSString* idKey) -> NSArray* {
+        NSMutableArray* out=[NSMutableArray arrayWithCapacity:input.size()];
+        for (const auto& g : input) {
+            NSMutableDictionary* item=[@{@"name":@(g.name.c_str()), @"count":@(g.count)} mutableCopy];
+            if (idKey) item[idKey]=@(g.id.c_str());
+            [out addObject:item];
         }
-        sqlite3_finalize(st);
+        return out;
+    };
+    NSMutableArray* photos=[NSMutableArray arrayWithCapacity:library.photos.size()];
+    for (const auto& p : library.photos) {
+        NSDictionary* row=photoDictionary(p,false);
+        if (f.scope!="missing" || ![row[@"exists"] boolValue]) [photos addObject:row];
     }
-    if (_latestBatchId.length > 0) {
-        if (sqlite3_prepare_v2(_db, "SELECT COUNT(*) FROM photos WHERE import_batch=?1;", -1, &st, nullptr) == SQLITE_OK) {
-            sqlite3_bind_text(st, 1, _latestBatchId.UTF8String, -1, SQLITE_TRANSIENT);
-            if (sqlite3_step(st) == SQLITE_ROW) cRecent = sqlite3_column_int(st, 0);
-            sqlite3_finalize(st);
-        }
-    }
-
-    // 2. Folder groups
-    NSMutableArray* folders = [NSMutableArray array];
-    if (sqlite3_prepare_v2(_db, "SELECT folder, COUNT(*) FROM photos GROUP BY folder ORDER BY folder ASC;", -1, &st, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            NSString* fp = cf_col_text(st, 0);
-            [folders addObject:@{
-                @"path": fp,
-                @"name": fp.lastPathComponent ?: fp,
-                @"count": @(sqlite3_column_int(st, 1)),
-            }];
-        }
-        sqlite3_finalize(st);
-    }
-
-    // 3. Albums
-    NSMutableArray* albums = [NSMutableArray array];
-    const char* albSql =
-        "SELECT a.id, a.name, COUNT(ap.photo_id) "
-        "FROM albums a LEFT JOIN album_photos ap ON a.id = ap.album_id "
-        "GROUP BY a.id ORDER BY a.created_at ASC;";
-    if (sqlite3_prepare_v2(_db, albSql, -1, &st, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            [albums addObject:@{
-                @"id": cf_col_text(st, 0),
-                @"name": cf_col_text(st, 1),
-                @"count": @(sqlite3_column_int(st, 2)),
-            }];
-        }
-        sqlite3_finalize(st);
-    }
-
-    // 4. Filtered photos + EXIF facets
-    NSString* scope = filter[@"scope"] ?: @"all";
-    NSString* folderPath = filter[@"folderPath"] ?: @"";
-    NSString* albumId = filter[@"albumId"] ?: @"";
-    int minRating = [filter[@"minRating"] intValue];
-    int colorTag = filter[@"colorTag"] ? [filter[@"colorTag"] intValue] : -1;
-    NSString* search = filter[@"search"] ?: @"";
-    NSString* sortBy = filter[@"sortBy"] ?: @"imported";
-    NSString* cameraFilter = [filter[@"camera"] isKindOfClass:NSString.class] ? filter[@"camera"] : @"";
-    NSString* lensFilter = [filter[@"lens"] isKindOfClass:NSString.class] ? filter[@"lens"] : @"";
-    double minFocal = [filter[@"minFocal"] doubleValue];
-    double maxFocal = [filter[@"maxFocal"] doubleValue];
-    double maxAperture = [filter[@"maxAperture"] doubleValue];
-    int minIso = [filter[@"minIso"] intValue];
-
-    NSMutableString* sql = [NSMutableString stringWithString:
-        @"SELECT p.id, p.path, p.folder, p.filename, p.ext, p.is_raw, p.width, p.height, "
-        @"p.captured_at, p.camera, p.imported_at, p.import_batch, p.rating, p.color_tag, p.favorite, p.edited, p.edit_json, "
-        @"p.lens, p.focal_mm, p.aperture, p.iso, p.shutter "
-        @"FROM photos p "];
-
-    NSMutableArray<NSString*>* conds = [NSMutableArray array];
-    NSMutableArray<id>* binds = [NSMutableArray array];
-
-    if ([scope isEqualToString:@"album"] && albumId.length > 0) {
-        [sql appendString:@"INNER JOIN album_photos ap ON ap.photo_id = p.id "];
-        [conds addObject:@"ap.album_id = ?"];
-        [binds addObject:albumId];
-    } else if ([scope isEqualToString:@"folder"] && folderPath.length > 0) {
-        [conds addObject:@"p.folder = ?"];
-        [binds addObject:folderPath];
-    } else if ([scope isEqualToString:@"recent"] && _latestBatchId.length > 0) {
-        [conds addObject:@"p.import_batch = ?"];
-        [binds addObject:_latestBatchId];
-    } else if ([scope isEqualToString:@"favorites"]) {
-        [conds addObject:@"p.favorite = 1"];
-    } else if ([scope isEqualToString:@"edited"]) {
-        [conds addObject:@"p.edited = 1"];
-    }
-
-    NSString* format = filter[@"format"];
-    if ([format isEqualToString:@"raw"]) [conds addObject:@"p.is_raw = 1"];
-    if ([format isEqualToString:@"jpg"]) [conds addObject:@"p.ext IN ('jpg','jpeg')"];
-    if ([format isEqualToString:@"heic"]) [conds addObject:@"p.ext IN ('heic','heif')"];
-
-    if (minRating > 0) {
-        [conds addObject:@"p.rating >= ?"];
-        [binds addObject:@(minRating)];
-    }
-    if (colorTag > 0) {
-        [conds addObject:@"p.color_tag = ?"];
-        [binds addObject:@(colorTag)];
-    }
-    if (cameraFilter.length > 0) {
-        [conds addObject:@"p.camera = ?"];
-        [binds addObject:cameraFilter];
-    }
-    if (lensFilter.length > 0) {
-        [conds addObject:@"p.lens = ?"];
-        [binds addObject:lensFilter];
-    }
-    if (minFocal > 0) {
-        [conds addObject:@"p.focal_mm >= ?"];
-        [binds addObject:@(minFocal)];
-    }
-    if (maxFocal > 0) {
-        [conds addObject:@"p.focal_mm > 0 AND p.focal_mm <= ?"];
-        [binds addObject:@(maxFocal)];
-    }
-    if (maxAperture > 0) {
-        [conds addObject:@"p.aperture > 0 AND p.aperture <= ?"];
-        [binds addObject:@(maxAperture)];
-    }
-    if (minIso > 0) {
-        [conds addObject:@"p.iso >= ?"];
-        [binds addObject:@(minIso)];
-    }
-    if (search.length > 0) {
-        [conds addObject:@"(p.filename LIKE ? OR p.camera LIKE ? OR p.lens LIKE ?)"];
-        NSString* pat = [NSString stringWithFormat:@"%%%@%%", search];
-        [binds addObject:pat];
-        [binds addObject:pat];
-        [binds addObject:pat];
-    }
-
-    if (conds.count > 0) {
-        [sql appendFormat:@"WHERE %@ ", [conds componentsJoinedByString:@" AND "]];
-    }
-
-    if ([sortBy isEqualToString:@"name"]) {
-        [sql appendString:@"ORDER BY p.filename COLLATE NOCASE ASC;"];
-    } else if ([sortBy isEqualToString:@"rating"]) {
-        [sql appendString:@"ORDER BY p.rating DESC, p.filename COLLATE NOCASE ASC;"];
-    } else if ([sortBy isEqualToString:@"captured"]) {
-        [sql appendString:@"ORDER BY p.captured_at DESC, p.filename COLLATE NOCASE ASC;"];
-    } else {
-        [sql appendString:@"ORDER BY p.imported_at DESC, p.filename COLLATE NOCASE ASC;"];
-    }
-
-    NSMutableArray* photos = [NSMutableArray array];
-    if (sqlite3_prepare_v2(_db, sql.UTF8String, -1, &st, nullptr) == SQLITE_OK) {
-        for (NSUInteger i = 0; i < binds.count; ++i) {
-            id v = binds[i];
-            int idx = (int)i + 1;
-            if ([v isKindOfClass:[NSNumber class]]) {
-                const char* t = [v objCType];
-                if (t && (t[0] == 'd' || t[0] == 'f')) sqlite3_bind_double(st, idx, [v doubleValue]);
-                else sqlite3_bind_int(st, idx, [v intValue]);
-            } else if ([v isKindOfClass:[NSString class]]) {
-                sqlite3_bind_text(st, idx, [(NSString*)v UTF8String], -1, SQLITE_TRANSIENT);
-            }
-        }
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            NSDictionary* row=[self rowToPhotoDict:st includeEdit:NO];
-            if (![scope isEqual:@"missing"] || ![row[@"exists"] boolValue]) [photos addObject:row];
-        }
-        sqlite3_finalize(st);
-    }
-
-    NSMutableArray* cameras = [NSMutableArray array];
-    if (sqlite3_prepare_v2(_db, "SELECT camera, COUNT(*) FROM photos WHERE camera!='' GROUP BY camera ORDER BY COUNT(*) DESC, camera ASC;", -1, &st, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            [cameras addObject:@{@"name": cf_col_text(st, 0), @"count": @(sqlite3_column_int(st, 1))}];
-        }
-        sqlite3_finalize(st);
-    }
-    NSMutableArray* lenses = [NSMutableArray array];
-    if (sqlite3_prepare_v2(_db, "SELECT lens, COUNT(*) FROM photos WHERE lens!='' GROUP BY lens ORDER BY COUNT(*) DESC, lens ASC;", -1, &st, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            [lenses addObject:@{@"name": cf_col_text(st, 0), @"count": @(sqlite3_column_int(st, 1))}];
-        }
-        sqlite3_finalize(st);
-    }
-
     return @{
-        @"counts": @{
-            @"all": @(cAll),
-            @"recent": @(cRecent),
-            @"favorites": @(cFav),
-            @"edited": @(cEd),
-        },
-        @"folders": folders,
-        @"albums": albums,
-        @"facets": @{@"cameras": cameras, @"lenses": lenses},
-        @"photos": photos,
+        @"counts":@{@"all":@(library.all), @"recent":@(library.recent),
+                    @"favorites":@(library.favorites), @"edited":@(library.edited)},
+        @"folders":groups(library.folders,@"path"), @"albums":groups(library.albums,@"id"),
+        @"facets":@{@"cameras":groups(library.cameras,nil), @"lenses":groups(library.lenses,nil)},
+        @"photos":photos
     };
 }
 
 - (NSDictionary*)photoById:(NSString*)photoId {
-    std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || photoId.length == 0) return nil;
-    const char* sql =
-        "SELECT id, path, folder, filename, ext, is_raw, width, height, captured_at, camera, "
-        "imported_at, import_batch, rating, color_tag, favorite, edited, edit_json, "
-        "lens, focal_mm, aperture, iso, shutter "
-        "FROM photos WHERE id=?1 LIMIT 1;";
-    sqlite3_stmt* st = nullptr;
-    NSDictionary* res = nil;
-    if (sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, photoId.UTF8String, -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(st) == SQLITE_ROW) {
-            res = [self rowToPhotoDict:st includeEdit:YES];
-        }
-        sqlite3_finalize(st);
+    if (!photoId.length) return nil;
+    std::optional<koma::catalog::Photo> p;
+    {
+        std::lock_guard<std::mutex> lk(_mu);
+        p=_store.photo(photoId.UTF8String);
     }
-    return res;
+    return p ? photoDictionary(*p,true) : nil;
 }
 
 - (NSString*)idForPathLocked:(NSString*)path {
-    sqlite3_stmt* st=nullptr;
-    NSString* pid=nil;
-    if (_db && sqlite3_prepare_v2(_db,"SELECT id FROM photos WHERE path=?1",-1,&st,nullptr)==SQLITE_OK) {
-        sqlite3_bind_text(st,1,path.UTF8String,-1,SQLITE_TRANSIENT);
-        if (sqlite3_step(st)==SQLITE_ROW) pid=cf_col_text(st,0);
-    }
-    sqlite3_finalize(st);
-    return pid;
+    auto pid=_store.idForPath(path.UTF8String ?: "");
+    return pid.empty() ? nil : @(pid.c_str());
 }
 
 - (NSDictionary*)photoByPath:(NSString*)path {
@@ -942,14 +491,13 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     std::lock_guard<std::mutex> lock(_mu);
     if (!_db) return @"图库未打开。";
     if ([self idForPathLocked:path]) return @"这张照片已经在图库中，未覆盖任何记录。";
-    sqlite3_stmt* st=nullptr;
-    bool ok=false;
-    if (sqlite3_prepare_v2(_db,"UPDATE photos SET path=?1, folder=?2, filename=?3 WHERE id=?4 AND path=?5",-1,&st,nullptr)==SQLITE_OK) {
-        NSArray* values=@[path,path.stringByDeletingLastPathComponent,path.lastPathComponent,pid,row[@"path"]];
-        for (int i=0;i<5;i++) sqlite3_bind_text(st,i+1,[values[i] UTF8String],-1,SQLITE_TRANSIENT);
-        ok=sqlite3_step(st)==SQLITE_DONE && sqlite3_changes(_db)==1;
-    }
-    sqlite3_finalize(st);
+    auto original=_store.photo(pid.UTF8String);
+    if (!original || original->path!=[row[@"path"] UTF8String]) return @"原记录已变更，请刷新图库。";
+    koma::catalog::Photo target;
+    target.path=path.UTF8String; target.ext=path.pathExtension.lowercaseString.UTF8String;
+    target.filename=path.lastPathComponent.UTF8String; target.folder=path.stringByDeletingLastPathComponent.UTF8String;
+    target.width=w; target.height=h; target.camera=camera.UTF8String ?: "";
+    bool ok=_store.relink(*original,target);
     if (!ok) return @"图库写入失败，请检查磁盘空间和权限。";
     for (NSString* suffix in @[@"_orig.jpg",@"_graded.jpg"]) {
         [fm removeItemAtPath:[_thumbDir stringByAppendingPathComponent:[pid stringByAppendingString:suffix]] error:nil];
@@ -957,48 +505,77 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     return nil;
 }
 
-- (BOOL)saveEditJSON:(NSString*)jsonStr forPhotoId:(NSString*)photoId {
+- (BOOL)saveEditJSON:(NSString*)jsonStr forPhotoId:(NSString*)photoId
+             variant:(NSString*)variant request:(NSString*)request queued:(BOOL*)queued {
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || photoId.length == 0) return NO;
-    sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE photos SET edit_json=?1, edited=1 WHERE id=?2;";
-    BOOL ok = NO;
-    if (sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, (jsonStr ?: @"").UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, photoId.UTF8String, -1, SQLITE_TRANSIENT);
-        ok = (sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(_db)==1);
-        sqlite3_finalize(st);
-    }
-    return ok;
+    if (!_db || !photoId.length || !jsonStr.length) return NO;
+    auto status = _store.submit({photoId.UTF8String, variant.UTF8String ?: "",
+                                jsonStr.UTF8String, request.UTF8String ?: ""});
+    if (queued) *queued = status == koma::catalog::Save::pending;
+    return status == koma::catalog::Save::committed;
+}
+
+- (NSString*)pendingEditForPhoto:(NSString*)photoId {
+    std::lock_guard<std::mutex> lk(_mu);
+    if (!_db || !photoId.length) return nil;
+    auto json = _store.pendingJson(photoId.UTF8String);
+    return json.empty() ? nil : [NSString stringWithUTF8String:json.c_str()];
+}
+
+- (BOOL)retryPendingWrites {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _store.retry();
+}
+
+- (BOOL)hasPendingWrites {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _store.pending();
+}
+
+- (BOOL)recoveryDurable {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _store.durable();
+}
+
+- (NSInteger)recoveredEditCount {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _store.recovered();
+}
+
+- (NSString*)activeCopyForPhoto:(NSString*)photoId {
+    std::lock_guard<std::mutex> lk(_mu);
+    if (!photoId.length || !_db) return nil;
+    auto idStr = _store.activeCopy(photoId.UTF8String);
+    if (idStr.empty() && _store.revision(photoId.UTF8String)==0) return nil;
+    return [NSString stringWithUTF8String:idStr.c_str()];
+}
+
+- (int64_t)revisionForPhoto:(NSString*)photoId {
+    std::lock_guard<std::mutex> lk(_mu);
+    return photoId.length ? _store.revision(photoId.UTF8String) : -1;
 }
 
 // The caller holds _mu. Report success only after COMMIT. A busy database,
 // full volume or a missing target must not leave a half-applied selection.
-- (BOOL)writeRows:(NSArray*)ids sql:(const char*)sql bind:(void (^)(sqlite3_stmt*,NSString*))bind
-    allowUnchanged:(BOOL)allow {
-    if (!_db || !ids.count || sqlite3_exec(_db,"BEGIN IMMEDIATE",nullptr,nullptr,nullptr)!=SQLITE_OK) return NO;
-    sqlite3_stmt* st=nullptr;
-    bool ok=sqlite3_prepare_v2(_db,sql,-1,&st,nullptr)==SQLITE_OK;
-    for (NSString* pid in ids) {
-        if (!ok) break;
-        sqlite3_reset(st);
-        sqlite3_clear_bindings(st);
-        sqlite3_bind_text(st,1,pid.UTF8String,-1,SQLITE_TRANSIENT);
-        if (bind) bind(st,pid);
-        ok=sqlite3_step(st)==SQLITE_DONE && (allow || sqlite3_changes(_db)==1);
+static koma::catalog::Ids photoKeys(NSArray<NSString*>* input) {
+    koma::catalog::Ids result;
+    result.reserve(input.count);
+    for (NSString* key in input) {
+        if (![key isKindOfClass:NSString.class] || !key.length) return {};
+        result.emplace_back(key.UTF8String);
     }
-    sqlite3_finalize(st);
-    if (ok && sqlite3_exec(_db,"COMMIT",nullptr,nullptr,nullptr)==SQLITE_OK) return YES;
-    sqlite3_exec(_db,"ROLLBACK",nullptr,nullptr,nullptr);
-    return NO;
+    return result;
 }
 
 - (BOOL)saveEditBatch:(NSDictionary<NSString*,NSString*>*)edits {
     std::lock_guard<std::mutex> lock(_mu);
-    BOOL ok=[self writeRows:edits.allKeys sql:"UPDATE photos SET edit_json=?2, edited=1 WHERE id=?1"
-        bind:^(sqlite3_stmt* st,NSString* pid){
-            sqlite3_bind_text(st,2,edits[pid].UTF8String,-1,SQLITE_TRANSIENT);
-        } allowUnchanged:NO];
+    std::vector<koma::catalog::Change> batch;
+    batch.reserve(edits.count);
+    for (NSString* pid in edits) {
+        if (!pid.length || !edits[pid].length) return NO;
+        batch.push_back({pid.UTF8String, {}, edits[pid].UTF8String, {}});
+    }
+    BOOL ok = _store.batch(batch);
     if (ok) for (NSString* pid in edits) {
         NSString* path=[_thumbDir stringByAppendingPathComponent:[pid stringByAppendingString:@"_graded.jpg"]];
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
@@ -1017,69 +594,37 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
                      colorTag:(NSNumber*)colorTag
                      favorite:(NSNumber*)favorite {
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || photoIds.count == 0) return NO;
-    NSMutableArray<NSString*>* sets = [NSMutableArray array];
-    if (rating && ![rating isKindOfClass:[NSNull class]]) [sets addObject:[NSString stringWithFormat:@"rating=%d", std::clamp(rating.intValue, 0, 5)]];
-    if (colorTag && ![colorTag isKindOfClass:[NSNull class]]) [sets addObject:[NSString stringWithFormat:@"color_tag=%d", std::clamp(colorTag.intValue, 0, 7)]];
-    if (favorite && ![favorite isKindOfClass:[NSNull class]]) [sets addObject:[NSString stringWithFormat:@"favorite=%d", favorite.boolValue ? 1 : 0]];
-    if (sets.count == 0) return YES;
-
-    NSString* sql = [NSString stringWithFormat:@"UPDATE photos SET %@ WHERE id=?1;", [sets componentsJoinedByString:@", "]];
-    return [self writeRows:photoIds sql:sql.UTF8String bind:nil allowUnchanged:NO];
+    koma::catalog::Metadata change;
+    if ([rating isKindOfClass:NSNumber.class]) change.rating=rating.intValue;
+    if ([colorTag isKindOfClass:NSNumber.class]) change.colorTag=colorTag.intValue;
+    if ([favorite isKindOfClass:NSNumber.class]) change.favorite=favorite.boolValue;
+    return _store.updateMeta(photoKeys(photoIds),change);
 }
 
 - (NSDictionary*)createAlbumWithName:(NSString*)name {
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || name.length == 0) return nil;
-    int64_t ts = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
-    NSString* aid = cf_sha256_id([NSString stringWithFormat:@"alb_%@_%lld_%u", name, ts, arc4random()]);
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(_db, "INSERT INTO albums (id, name, created_at) VALUES (?1, ?2, ?3);", -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, aid.UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, name.UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 3, ts);
-        bool ok=sqlite3_step(st)==SQLITE_DONE;
-        sqlite3_finalize(st);
-        if (!ok) return nil;
-    } else return nil;
-    return @{@"id": aid, @"name": name, @"count": @0};
+    auto aid=_store.createAlbum(name.UTF8String ?: "");
+    return aid.empty() ? nil : @{@"id":@(aid.c_str()),@"name":name,@"count":@0};
 }
 
 - (BOOL)deleteAlbum:(NSString*)albumId {
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || albumId.length == 0) return NO;
-    sqlite3_stmt* st = nullptr;
-    BOOL ok = NO;
-    if (sqlite3_prepare_v2(_db, "DELETE FROM albums WHERE id=?1;", -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, albumId.UTF8String, -1, SQLITE_TRANSIENT);
-        ok = (sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(_db)==1);
-        sqlite3_finalize(st);
-    }
-    return ok;
+    return albumId.length && _store.deleteAlbum(albumId.UTF8String);
 }
 
 - (BOOL)addPhotoIds:(NSArray<NSString*>*)photoIds toAlbum:(NSString*)albumId {
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || albumId.length == 0 || photoIds.count == 0) return NO;
-    int64_t ts = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
-    return [self writeRows:photoIds sql:"INSERT OR IGNORE INTO album_photos(album_id,photo_id,added_at) VALUES(?2,?1,?3)"
-        bind:^(sqlite3_stmt* st,NSString* pid) {
-            sqlite3_bind_text(st,2,albumId.UTF8String,-1,SQLITE_TRANSIENT);
-            sqlite3_bind_int64(st,3,ts);
-        } allowUnchanged:YES];
+    return albumId.length && _store.membership(photoKeys(photoIds),albumId.UTF8String,true);
 }
 
 - (BOOL)removePhotoIds:(NSArray<NSString*>*)photoIds fromAlbum:(NSString*)albumId {
-    std::lock_guard<std::mutex> lock(_mu);
-    return [self writeRows:photoIds sql:"DELETE FROM album_photos WHERE album_id=?2 AND photo_id=?1"
-        bind:^(sqlite3_stmt* st,NSString* pid){
-            sqlite3_bind_text(st,2,albumId.UTF8String,-1,SQLITE_TRANSIENT);
-        } allowUnchanged:NO];
+    std::lock_guard<std::mutex> lk(_mu);
+    return albumId.length && _store.membership(photoKeys(photoIds),albumId.UTF8String,false);
 }
 
 - (BOOL)removePhotoIdsFromLibrary:(NSArray<NSString*>*)photoIds {
-    std::lock_guard<std::mutex> lock(_mu);
-    if (![self writeRows:photoIds sql:"DELETE FROM photos WHERE id=?1" bind:nil allowUnchanged:NO]) return NO;
+    std::lock_guard<std::mutex> lk(_mu);
+    if (!_store.removePhotos(photoKeys(photoIds))) return NO;
     for (NSString* pid in photoIds) {
         for (NSString* suffix in @[@"_orig.jpg",@"_graded.jpg"])
             [NSFileManager.defaultManager removeItemAtPath:[_thumbDir stringByAppendingPathComponent:[pid stringByAppendingString:suffix]] error:nil];
@@ -1145,9 +690,9 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
             const size_t pixelCount = size_t(w) * size_t(h);
             NSMutableData* bytes=[NSMutableData dataWithLength:pixelCount*4];
             auto* dst=static_cast<unsigned char*>(bytes.mutableBytes);
+            const auto weights = koma::luma_weights(koma::ColorSpace::SRGB);
             auto srgb8 = [](float x) -> unsigned char {
-                x = std::clamp(x, 0.f, 1.f);
-                const float v = (x <= 0.0031308f) ? (12.92f * x) : (1.055f * powf(x, 1.f / 2.4f) - 0.055f);
+                const float v = koma::oetf_channel(koma::ColorSpace::SRGB, koma::unit_sample(x));
                 return static_cast<unsigned char>(std::clamp(static_cast<int>(lroundf(255.f * v)), 0, 255));
             };
             for (size_t p=0; p<pixelCount; ++p) {
@@ -1160,7 +705,7 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
                 // koma_raw returns ExtendedLinearSRGB (negative channels possible for wide-gamut colors).
                 // Apply luminance-preserving gamut fit toward Rec.709 luma before sRGB OETF so powf
                 // never sees negative values and saturated colors stay smooth.
-                const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                const float y = koma::dot(weights, {r, g, b});
                 const float minC = std::min({r, g, b});
                 if (minC < 0.f) {
                     if (y <= 0.f) {
@@ -1209,105 +754,54 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     std::lock_guard<std::mutex> lk(_mu);
     NSMutableArray* list = [NSMutableArray array];
     if (!_db || !photoId.length) return list;
-    const char* sql = "SELECT id, name, edit_json, created_at, updated_at FROM variants WHERE photo_id=?1 ORDER BY created_at ASC;";
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, photoId.UTF8String, -1, SQLITE_TRANSIENT);
-        while (sqlite3_step(st) == SQLITE_ROW) {
-            NSString* vid = cf_col_text(st, 0);
-            NSString* name = cf_col_text(st, 1);
-            NSString* json = cf_col_text(st, 2);
-            id parsed = nil;
-            if (json.length > 0 && ![json isEqualToString:@"{}"]) {
-                id obj = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                if (valid_catalog_edit(obj)) parsed = obj;
-            }
-            [list addObject:@{
-                @"id": vid,
-                @"photoId": photoId,
-                @"name": name,
-                @"edit": parsed ?: @{},
-                @"createdAt": @(sqlite3_column_int64(st, 3)),
-                @"updatedAt": @(sqlite3_column_int64(st, 4)),
-            }];
-        }
-        sqlite3_finalize(st);
+    for (const auto& v : _store.variants(photoId.UTF8String)) {
+        NSData* data=[NSData dataWithBytes:v.json.data() length:v.json.size()];
+        id obj=data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        [list addObject:@{
+            @"id":@(v.id.c_str()), @"photoId":photoId, @"name":@(v.name.c_str()),
+            @"edit":valid_catalog_edit(obj) ? obj : @{},
+            @"createdAt":@(v.created), @"updatedAt":@(v.updated)
+        }];
     }
     return list;
 }
 
-- (NSDictionary*)createVariantForPhotoId:(NSString*)photoId name:(NSString*)name editJSON:(NSString*)jsonStr {
+- (NSDictionary*)createVariantForPhotoId:(NSString*)photoId name:(NSString*)name edit:(NSDictionary*)edit
+                             currentEdit:(NSDictionary*)current primaryName:(NSString*)primaryName {
+    if (!photoId.length || !valid_catalog_edit(edit) || (current && !valid_catalog_edit(current))) return nil;
+    auto serialize = [](NSDictionary* value) -> NSString* {
+        if (!value) return nil;
+        NSData* data = [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingSortedKeys error:nil];
+        return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    };
+    auto clean = [](NSString* s, NSString* fallback) -> NSString* {
+        NSString* v = [s isKindOfClass:NSString.class] ? [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
+        if (!v.length) return fallback;
+        return v.length <= 32 ? v : [v substringWithRange:[v rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,32)]];
+    };
+    NSString* primary = serialize(current);
+    NSString* json = serialize(edit);
+    if (!json.length || (current && !primary.length)) return nil;
+    NSString* title=clean(name,@"虚拟副本");
+    NSString* baseName=clean(primaryName,@"主方案");
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || !photoId.length) return nil;
-    NSString* trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (!trimmed.length) trimmed = @"虚拟副本";
-    if (trimmed.length > 32) trimmed = [trimmed substringToIndex:32];
-    int64_t now = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
-    NSString* seed = [NSString stringWithFormat:@"%@|%@|%lld|%@", photoId, trimmed, (long long)now, NSUUID.UUID.UUIDString];
-    NSString* vid = cf_sha256_id(seed);
-    const char* sql = "INSERT INTO variants(id, photo_id, name, edit_json, created_at, updated_at) VALUES(?1,?2,?3,?4,?5,?6);";
-    sqlite3_stmt* st = nullptr;
-    BOOL ok = NO;
-    if (sqlite3_prepare_v2(_db, sql, -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, vid.UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, photoId.UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 3, trimmed.UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 4, (jsonStr ?: @"").UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 5, now);
-        sqlite3_bind_int64(st, 6, now);
-        ok = (sqlite3_step(st) == SQLITE_DONE);
-        sqlite3_finalize(st);
-    }
-    if (!ok) return nil;
-    return @{@"id": vid, @"photoId": photoId, @"name": trimmed, @"createdAt": @(now), @"updatedAt": @(now)};
+    auto vid = koma::catalog::Store::newId();
+    if (!_store.createCopy({photoId.UTF8String,vid,json.UTF8String,{}},title.UTF8String,
+                           baseName.UTF8String,primary.UTF8String ?: "")) return nil;
+    return @{@"id":[NSString stringWithUTF8String:vid.c_str()], @"photoId":photoId, @"name":title};
 }
 
-- (BOOL)saveVariantEditJSON:(NSString*)jsonStr forVariantId:(NSString*)variantId {
+- (BOOL)renameVariantId:(NSString*)variantId photoId:(NSString*)photoId toName:(NSString*)name {
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || !variantId.length) return NO;
-    int64_t now = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
-    sqlite3_stmt* st = nullptr;
-    BOOL ok = NO;
-    if (sqlite3_prepare_v2(_db, "UPDATE variants SET edit_json=?1, updated_at=?2 WHERE id=?3;", -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, (jsonStr ?: @"").UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 2, now);
-        sqlite3_bind_text(st, 3, variantId.UTF8String, -1, SQLITE_TRANSIENT);
-        ok = (sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(_db) == 1);
-        sqlite3_finalize(st);
-    }
-    return ok;
+    NSString* trimmed=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!photoId.length || !variantId.length || !trimmed.length) return NO;
+    if (trimmed.length>32) trimmed=[trimmed substringWithRange:[trimmed rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,32)]];
+    return _store.renameCopy(photoId.UTF8String,variantId.UTF8String,trimmed.UTF8String);
 }
 
-- (BOOL)renameVariantId:(NSString*)variantId toName:(NSString*)name {
+- (BOOL)deleteVariantId:(NSString*)variantId photoId:(NSString*)photoId {
     std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || !variantId.length) return NO;
-    NSString* trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (!trimmed.length) return NO;
-    if (trimmed.length > 32) trimmed = [trimmed substringToIndex:32];
-    int64_t now = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
-    sqlite3_stmt* st = nullptr;
-    BOOL ok = NO;
-    if (sqlite3_prepare_v2(_db, "UPDATE variants SET name=?1, updated_at=?2 WHERE id=?3;", -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, trimmed.UTF8String, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 2, now);
-        sqlite3_bind_text(st, 3, variantId.UTF8String, -1, SQLITE_TRANSIENT);
-        ok = (sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(_db) == 1);
-        sqlite3_finalize(st);
-    }
-    return ok;
-}
-
-- (BOOL)deleteVariantId:(NSString*)variantId {
-    std::lock_guard<std::mutex> lk(_mu);
-    if (!_db || !variantId.length) return NO;
-    sqlite3_stmt* st = nullptr;
-    BOOL ok = NO;
-    if (sqlite3_prepare_v2(_db, "DELETE FROM variants WHERE id=?1;", -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, variantId.UTF8String, -1, SQLITE_TRANSIENT);
-        ok = (sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(_db) == 1);
-        sqlite3_finalize(st);
-    }
-    return ok;
+    return photoId.length && variantId.length && _store.deleteCopy(photoId.UTF8String,variantId.UTF8String);
 }
 
 - (NSData*)gradedThumbnailOnlyForPhotoId:(NSString*)photoId {
@@ -1366,7 +860,10 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
     {
         std::lock_guard<std::mutex> lk(_mu);
         if (!_db) return -1;
-        sqlite3_exec(_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+        if (sqlite3_exec(_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr)!=SQLITE_OK) {
+            for (NSDictionary* u in updates) [_exifBackfillVisited removeObject:u[@"id"]];
+            return -1;
+        }
         sqlite3_stmt* ust = nullptr;
         const char* usql =
             "UPDATE photos SET lens=?1, focal_mm=?2, aperture=?3, iso=?4, shutter=?5, "
@@ -1382,11 +879,16 @@ static NSString* cf_col_text(sqlite3_stmt* st, int col) {
                 sqlite3_bind_text(ust, 5, [u[@"shutter"] UTF8String], -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(ust, 6, [u[@"camera"] UTF8String], -1, SQLITE_TRANSIENT);
                 sqlite3_bind_text(ust, 7, [u[@"id"] UTF8String], -1, SQLITE_TRANSIENT);
-                if (sqlite3_step(ust) == SQLITE_DONE && sqlite3_changes(_db) > 0) updated++;
+                if (sqlite3_step(ust) != SQLITE_DONE || sqlite3_changes(_db)!=1) break;
+                updated++;
             }
             sqlite3_finalize(ust);
         }
-        sqlite3_exec(_db, "COMMIT;", nullptr, nullptr, nullptr);
+        if (updated!=(NSInteger)updates.count || sqlite3_exec(_db,"COMMIT",nullptr,nullptr,nullptr)!=SQLITE_OK) {
+            sqlite3_exec(_db,"ROLLBACK",nullptr,nullptr,nullptr);
+            for (NSDictionary* u in updates) [_exifBackfillVisited removeObject:u[@"id"]];
+            return -1;
+        }
     }
     return updated;
 }

@@ -110,7 +110,8 @@ def check(binary, root):
         film = {"recipeId": "portra400_documentary", "scannerHead": "portraScan1",
                 "grading": {"curveLight": [[0, 0], [.5, .6], [1, 1]], "hslSat": [0, .1] + [0] * 6}}
         first = call("preview", input=small.name, edit=film)
-        assert call("preview", input=small.name, edit=dict(film, recipeId="portra400_documentary_statusm1")) == first
+        assert call("preview", input=small.name, edit=dict(film, recipeId="ks04_portra400_documentary_statusm1")) == first
+        call("preview", "invalid_edit", input=small.name, edit={"recipeId": "portra400_documentary_statusm1"})
         call("preview", "invalid_edit", input=small.name, edit={"recipeId": "gold200_vintage_statusm1"})
         assert call("preview", input=small.name, edit=dict(film, userExposureEv=-1)) != first
         for name, fmt in (("film.tif", "TIFF"), ("film.jpeg", "JPEG")):

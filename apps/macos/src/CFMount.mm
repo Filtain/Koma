@@ -1,3 +1,4 @@
+#include "koma_layout.hpp"
 #import "CFFilmFrame.hpp"
 #import "KomaLensDB.hpp"
 #import <Cocoa/Cocoa.h>
@@ -42,7 +43,8 @@ NSDictionary* cf_photo_metadata(NSString* path) {
         data[@"aperture"] = [NSString stringWithFormat:@"f/%.1f", f];
         data[@"fNumber"] = @(f);
     }
-    data[@"lensProfile"] = KomaLensDB::match(data[@"camera"], data[@"lens"], mm, f);
+    double distM = [e[@"SubjectDistance"] doubleValue];
+    data[@"lensProfile"] = KomaLensDB::resolve(path, data[@"camera"], data[@"lens"], mm, f, distM > 0 ? distM : 1000.0);
     if (time > 0) data[@"shutter"] = time <= .25 && fabs(1/time-round(1/time)) < .05
         ? [NSString stringWithFormat:@"1/%.0fs", 1/time] : [NSString stringWithFormat:@"%.3gs", time];
     if ([iso integerValue] > 0) data[@"iso"] = [NSString stringWithFormat:@"ISO %ld", (long)[iso integerValue]];
@@ -57,11 +59,6 @@ NSDictionary* cf_photo_metadata(NSString* path) {
 namespace {
 using RGB = std::array<double,3>;
 double luma(RGB x) { return .2126*x[0]+.7152*x[1]+.0722*x[2]; }
-double distance2(RGB x, RGB y) {
-    double a=x[0]-y[0], b=x[1]-y[1], c=x[2]-y[2];
-    return a*a+b*b+c*c;
-}
-
 // Cluster the finished print, before adding the paper or lettering.
 std::array<RGB,5> palette(CGImageRef image) {
     constexpr int N = 64;
@@ -75,23 +72,7 @@ std::array<RGB,5> palette(CGImageRef image) {
     CGContextRelease(thumb);
     std::array<RGB,N*N> samples;
     for (int i=0;i<N*N;i++) for (int j=0;j<3;j++) samples[i][j]=bytes[4*i+j]/255.;
-    auto darker=[](RGB a,RGB b){return luma(a)<luma(b);};
-    std::sort(samples.begin(),samples.end(),darker);
-    std::array<RGB,5> colors{};
-    for (int i=0;i<5;i++) colors[i]=samples[(2*i+1)*N*N/10];
-    for (int pass=0;pass<10;pass++) {
-        std::array<RGB,5> sum{};
-        int count[5]{};
-        for (RGB pixel:samples) {
-            int k=0;
-            for (int i=1;i<5;i++) if (distance2(pixel,colors[i])<distance2(pixel,colors[k])) k=i;
-            count[k]++;
-            for (int j=0;j<3;j++) sum[k][j]+=pixel[j];
-        }
-        for (int i=0;i<5;i++) if (count[i]) for (int j=0;j<3;j++) colors[i][j]=sum[i][j]/count[i];
-    }
-    std::sort(colors.begin(),colors.end(),darker);
-    return colors;
+    return koma::layout::palette(samples);
 }
 
 // Blur at a bounded working size. Clamp edges so dark seams cannot bleed into the mat.
@@ -186,21 +167,10 @@ MountLayout mount_layout(double w,double h,const CFFilmFrameOptions& opt) {
     bool instant=[style isEqual:@"instant"], chips=[style isEqual:@"palette"];
     NSArray<NSString*>* rows=caption(opt);
     bool split=gear && rows.count>1 && [m[@"align"] ?: @"auto" isEqual:@"auto"];
-    double unit=std::min(w,h)/100.;
-    double pad=film?0:round(unit*mount_setting(m,@"width",blur?15:gear?0:instant?6:chips?5:8,0,30));
-    double size=unit*mount_setting(m,@"size",100,65,155)/100.;
-    double lineHeight=4.6*size;
-    double textHeight=rows.count ? (rows.count-split)*lineHeight+4.2*unit : 0;
-    double swatches=chips?10*unit:0;
-    double bottom=std::max(instant?22*unit:pad, textHeight+swatches+(blur && rows.count?4*unit:0));
-    if (chips) bottom=swatches+std::max(pad,textHeight);
-    if (gear && !rows.count && !pad) pad=bottom=round(unit*2);
-    double cw=w+2*pad, ch=h+pad+ceil(bottom);
-    double ratio=[@{@"1:1":@1,@"3:4":@.75,@"4:5":@.8,@"9:16":@.5625,@"original":@(w/h)}[m[@"ratio"] ?: @""] doubleValue];
-    if (ratio>0) {
-        if (cw/ch>ratio) ch=round(cw/ratio);
-        else cw=round(ch*ratio);
-    }
+    auto [unit,pad,size,lineHeight,textHeight,swatches,bottom,cw,ch]=koma::layout::mount(
+        w,h,clean(style).UTF8String,clean(m[@"ratio"]).UTF8String,
+        mount_setting(m,@"width",blur?15:gear?0:instant?6:chips?5:8,0,30),
+        mount_setting(m,@"size",100,65,155),int(rows.count),split);
     return {blur,film,gear,instant,chips,split,rows,unit,pad,size,lineHeight,textHeight,swatches,bottom,cw,ch};
 }
 } // namespace

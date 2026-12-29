@@ -305,8 +305,8 @@ window.KomaCompareGrid = {
       clusteringBusy = true;
       if (btnCluster) btnCluster.disabled = true;
       const count = Math.min(60, chosen.length);
-      showToast(t(`正在使用本机 Apple Vision 聚类分析 ${count} 张照片…`,
-                  `Clustering ${count} photos with on-device Apple Vision…`));
+      showToast(t(`正在本机分析 ${count} 张照片的相似度…`,
+                  `Comparing ${count} photos on this device…`));
       postNative("clusterBurstPhotos", {
         photoIds: chosen.slice(0, 60).map((p) => p.id),
         distanceThreshold: 0.55,
@@ -324,8 +324,9 @@ window.KomaCompareGrid = {
       const bursts = res.clusters.filter((c) => c.isBurst);
       const firstBurst = bursts[0] || res.clusters[0];
       const ids = (firstBurst.members || []).map((m) => m.photoId).filter(Boolean).slice(0, 4);
-      showToast(t(`Vision 聚类完成：${res.evaluatedCount} 张 → ${res.clusterCount} 组（含 ${bursts.length} 组连拍）`,
-                  `Vision clustering done: ${res.evaluatedCount} photos → ${res.clusterCount} groups (${bursts.length} bursts)`));
+      const algo = window.KomaBridge.platform === "windows" ? t("本地相似度", "Visual similarity") : "Vision";
+      showToast(t(`${algo}聚类完成：${res.evaluatedCount} 张 → ${res.clusterCount} 组（含 ${bursts.length} 组连拍）`,
+                  `${algo} clustering done: ${res.evaluatedCount} photos → ${res.clusterCount} groups (${bursts.length} bursts)`));
       open(ids.length ? ids : res.bestPicks.slice(0, 4).map((b) => b.photoId), res);
     }
 

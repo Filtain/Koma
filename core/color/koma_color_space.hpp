@@ -13,32 +13,35 @@ namespace koma {
 // Core Enums (stable ABI values shared across C++, Metal, WGSL, JNI & Swift)
 // ---------------------------------------------------------------------------
 
+// BEGIN GENERATED COLOR ABI
+// Generated from core/color/color_spec.json by scripts/gen_color_constants.py. Do not edit.
 enum class ColorSpace : uint32_t {
-    SRGB             = 0,
-    DisplayP3        = 1,
-    AdobeRGB         = 2,
-    ProPhotoRGB      = 3,
-    Rec2020          = 4,
+    SRGB = 0,
+    DisplayP3 = 1,
+    AdobeRGB = 2,
+    ProPhotoRGB = 3,
+    Rec2020 = 4,
     ExtendedLinearP3 = 5,
 };
 
 enum class SoftProofMode : uint32_t {
-    Off         = 0,
-    SRGB        = 1,
-    DisplayP3   = 2,
-    AdobeRGB    = 3,
+    Off = 0,
+    SRGB = 1,
+    DisplayP3 = 2,
+    AdobeRGB = 3,
     ProPhotoRGB = 4,
-    Rec2020     = 5,
-    CustomIcc   = 6,
+    Rec2020 = 5,
+    CustomIcc = 6,
 };
 
 enum class DisplayMode : uint32_t {
-    StandardSDR      = 0,
-    WideGamutP3      = 1,
+    StandardSDR = 0,
+    WideGamutP3 = 1,
     ExtendedLinearP3 = 2,
-    ScRgbFp16        = 3,
-    MonitorIccLut    = 4,
+    ScRgbFp16 = 3,
+    MonitorIccLut = 4,
 };
+// END GENERATED COLOR ABI
 
 // ---------------------------------------------------------------------------
 // Minimal Zero-Dependency Vector & Matrix Math
@@ -160,6 +163,7 @@ Mat3 xyz_d50_to_rgb_prophoto();  // XYZ D50 -> Native D50 ProPhoto (ROMM)
 Mat3 rgb_to_xyz_d65(ColorSpace cs);
 Mat3 xyz_d65_to_rgb(ColorSpace cs);
 Mat3 rgb_to_rgb_matrix(ColorSpace src, ColorSpace dst);
+Vec3 luma_weights(ColorSpace cs); // Y row in the native white point (D50 for ROMM)
 
 // ---------------------------------------------------------------------------
 // Exact Transfer Functions (OETF: linear -> encoded, EOTF: encoded -> linear)
@@ -186,7 +190,7 @@ Vec3 oklab_to_rgb(ColorSpace cs, const Vec3& lab);
 // RGB primaries [0, upper]. When softKnee == 1.0f, in-gamut colors are preserved
 // with zero distortion and out-of-gamut colors project smoothly along constant
 // OkLab (L, h) onto the destination gamut boundary. When softKnee < 1.0f (e.g.
-// 0.85f), chroma above softKnee * C_max rolls off smoothly via tanh toward C_max.
+// 0.85f), chroma above softKnee * C_max rolls off smoothly via a hyperbolic shoulder toward C_max.
 Vec3 gamut_compress_to_matrix(
     const Vec3& xyz_d65,
     const Mat3& xyz_d65_to_dst,
@@ -296,6 +300,11 @@ struct OutputTransformOptions {
     const DisplayLut33* monitorDisplayLut = nullptr; // used when displayMode == MonitorIccLut
 };
 
+// The film texture uses sRGB transfer with Rec.2020 primaries from v8 onward.
+OutputTransformOptions film_output_options(int renderVersion, ColorSpace target,
+                                          SoftProofMode proof = SoftProofMode::Off);
+// Check before dispatch. Unsupported transforms produce black instead of a false proof.
+bool output_transform_supported(const OutputTransformOptions& opt);
 Vec3 output_transform_pixel(const Vec3& workingRgb, const OutputTransformOptions& opt);
 
 // Transform an interleaved RGBA float32 buffer in-place or out-of-place (alpha preserved).

@@ -2,6 +2,7 @@
 // Zero-dependency live translator with exact original-text preservation and dynamic DOM observation.
 (() => {
   const ZH_TO_EN = {
+    "按画面相似度分组，根据清晰度和曝光推荐照片": "Group similar photos and suggest picks by sharpness and exposure",
     // Brand & Top Toolbar
     "Koma — 物理胶片暗房": "Koma — Physical Film Darkroom",
     "物理胶片暗房": "Physical Film Darkroom",
@@ -30,12 +31,7 @@
     "放大": "Zoom In",
     "放大 (⌘+)": "Zoom In (⌘+)",
     "点击切换 适应 / 100% (Z · ⌘0 复位)": "Click to Toggle Fit / 100% (Z · ⌘0 Reset)",
-    "广色域软打样预览 (仅影响预览，不改变保存参数)": "Wide-Gamut Soft Proofing (Preview only, non-destructive)",
-    "色彩软打样": "Soft Proofing",
-    "P3 原色": "Display P3 Native",
-    "sRGB 软打样": "sRGB Soft Proof",
-    "Adobe RGB 软打样": "Adobe RGB Proof",
-    "ProPhoto 软打样": "ProPhoto Proof",
+    "预览色域": "Preview Gamut",
     "切换中英文界面": "Switch Language (中文 / English)",
 
     // Library Sidebar & Filters
@@ -191,11 +187,12 @@
     "进入色彩微调": "Open Color Grading",
     "冲印出口": "Output Medium",
     "旧版 · 升级": "Legacy · Upgrade",
-    "保留当前滑杆设置，切换并保存新版渲染": "Keep current sliders and upgrade to v8 wide-gamut engine",
+    "保留当前滑杆设置，切换并保存新版渲染": "Keep current sliders and upgrade to the latest renderer",
     "JPG 优化": "JPG Adapt",
     "优化 · 开": "JPG Adapt · On",
     "优化 · 关": "JPG Adapt · Off",
     "优化 · 升级": "JPG Adapt · Upgrade",
+    "JPG 优化 · 升级": "JPG Adapt · Upgrade",
     "缓存实时": "Live Cache",
     "扫描风格": "Scanner Head",
     "81 波段 · 模拟": "81-Band · Spectral",
@@ -486,7 +483,6 @@
     "Baryta 哑光": "Baryta Matte",
     "2383 拷贝": "2383 Print",
     "正片透射": "Slide Trans.",
-    "升级至 v8": "Upgrade to v8",
     "JPG 优化 · 开": "JPG Opt · On",
     "JPG 优化 · 关": "JPG Opt · Off",
     "柔和过渡": "Soft Roll-Off",
@@ -541,9 +537,24 @@
     "关闭胶片模拟，直接在原片上调色": "Bypass film emulation and grade the original directly",
     "按住查看调色前的原片": "Hold to view ungraded original",
     "按住查看仅胶片效果": "Hold to view film-only render",
+    "AI 调色提案审阅": "AI Grading Proposal Review",
+    "AI 提案": "AI Proposal",
+    "AI 调色建议": "AI Grading Suggestion",
+    "分屏对比": "Split Compare",
+    "采纳应用": "Accept & Apply",
+    "存为新副本": "Save as Copy",
+    "放弃": "Reject",
+    "切换修改前与提案的实时分屏对比": "Toggle live Before / Proposal split comparison",
+    "采纳此 AI 方案并保存（支持 ⌘Z 一步撤销）": "Accept and save this AI proposal (single ⌘Z undo)",
+    "保留当前原编辑为主方案，并将此提案另存为新虚拟副本": "Keep your current edit as Primary and save this proposal as a new virtual copy",
+    "放弃此提案并恢复原编辑（Esc）": "Reject this proposal and restore your previous edit (Esc)",
+    "已采纳 AI 调色方案 · ⌘Z 可撤销": "Accepted AI proposal · ⌘Z to undo",
+    "已放弃 AI 提案，已恢复原编辑状态": "Rejected AI proposal and restored previous edit",
+    "修改前": "Before AI",
   };
 
   const PATTERNS = [
+    [/^升级至 v(\d+)$/, "Upgrade to v$1"],
     [/^(\d+)\s*款$/, "$1 stocks"],
     [/^(\d+)\s*款胶卷$/, "$1 film stocks"],
     [/^(\d+)\s*张照片$/, "$1 photos"],
@@ -579,6 +590,16 @@
   const origAttrs = new WeakMap();
   const ATTRS = ["title", "placeholder", "aria-label"];
 
+  function shortcuts(value) {
+    if (window.KomaBridge?.platform !== "windows" || typeof value !== "string") return value;
+    return value.replace(/⌘I/g, "Ctrl+O").replace(/⇧⌘/g, "Ctrl+Shift+").replace(/⌘/g, "Ctrl+");
+  }
+  if (window.KomaBridge?.platform === "windows") {
+    for (const [zh, en] of Object.entries(ZH_TO_EN)) {
+      if (zh.includes("⌘")) ZH_TO_EN[shortcuts(zh)] = shortcuts(en);
+    }
+  }
+
   let currentLang = (() => {
     try {
       const saved = localStorage.getItem("koma.lang");
@@ -603,9 +624,7 @@
   }
 
   function t(zh, enFallback) {
-    if (currentLang !== "en") return zh;
-    if (enFallback !== undefined) return enFallback;
-    return translateString(zh);
+    return shortcuts(currentLang !== "en" ? zh : enFallback !== undefined ? enFallback : translateString(zh));
   }
 
   function applyNode(node) {
@@ -623,10 +642,10 @@
           return;
         }
         const base = origText.get(node);
-        const translated = translateString(base);
+        const translated = shortcuts(translateString(base));
         if (translated !== cur) node.nodeValue = translated;
-      } else if (origText.has(node)) {
-        const base = origText.get(node);
+      } else if (origText.has(node) || cur.includes("⌘")) {
+        const base = shortcuts(origText.get(node) ?? cur);
         if (base !== cur) node.nodeValue = base;
       }
       return;
@@ -646,10 +665,11 @@
         } else if (!map || !(attr in map)) {
           continue;
         }
-        const tr = translateString(map[attr]);
+        const tr = shortcuts(translateString(map[attr]));
         if (tr !== val) el.setAttribute(attr, tr);
-      } else if (map && attr in map) {
-        if (map[attr] !== val) el.setAttribute(attr, map[attr]);
+      } else if ((map && attr in map) || val.includes("⌘")) {
+        const display = shortcuts(map?.[attr] ?? val);
+        if (display !== val) el.setAttribute(attr, display);
       }
     }
     for (let c = el.firstChild; c; c = c.nextSibling) {
@@ -780,6 +800,7 @@
     setLang,
     toggle(notifyNative = true) { return setLang(currentLang === "en" ? "zh" : "en", notifyNative); },
     t,
+    shortcuts,
     translateTree,
     stats() { return { ...perfStats }; },
     dict: ZH_TO_EN,

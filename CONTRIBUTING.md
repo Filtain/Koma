@@ -4,9 +4,14 @@ Thank you for your interest in contributing to **Koma**!
 
 ## Development Environment
 
-- **OS**: macOS 14.0+ (Sonoma or newer), Apple Silicon recommended (Metal GPU)
-- **Toolchain**: Xcode Command Line Tools (`clang++`, `xcrun metal`, `codesign`, `ditto`)
-- **Python**: Python 3.10+ (with `Pillow` and `mcp>=1.12,<2` for full agent/MCP test coverage; [`uv`](https://docs.astral.sh/uv/) makes isolated test runs effortless)
+The portable libraries require a C++17 compiler and CMake 3.20 or newer.
+For the macOS application use macOS 14 or later with the Xcode Command Line
+Tools and Python 3.10+ in a virtual environment. Install the build and test
+dependencies with `python3 -m pip install -r requirements.txt`. Xcode's offline
+Metal compiler is optional. The app can compile its packaged shaders at runtime.
+
+See [Developing Koma's renderer](docs/Rendering-and-Builds.md) for module
+ownership, cross-platform verification and the versioned output contract.
 
 ## Building Locally
 
@@ -14,7 +19,10 @@ Thank you for your interest in contributing to **Koma**!
 # Ensure optional external assets (SkySegmentation CoreML weights & LibRaw) are present and verified
 bash scripts/fetch_assets.sh
 
-# Build signed Koma.app
+# Reuse objects during development
+make -j4 macos-dev
+
+# Package a locally signed app at a path that does not exist yet
 bash apps/macos/scripts/build.sh build/Koma.app
 ```
 
@@ -35,7 +43,10 @@ uv run --no-project --with 'mcp>=1.12,<2' --with pillow python -B tests/macos/ag
 If you touch the cross-platform colorimetry or display management modules (`core/color/`, `platform/`), also run the root CMake/CTest verification suite:
 
 ```bash
+make verify-generated
 make core-test
+# On a Metal-capable Mac
+make macos-color-test
 # Or invoke CMake directly:
 cmake -S . -B build/cmake-core && cmake --build build/cmake-core --parallel && ctest --test-dir build/cmake-core --output-on-failure
 ```
@@ -43,7 +54,7 @@ cmake -S . -B build/cmake-core && cmake --build build/cmake-core --parallel && c
 ## Core Engineering Invariants
 
 1. **Non-destructive by default**: Never overwrite user source photographs or silently mutate legacy catalog edits.
-2. **Versioned render parity**: Render versions `v1`–`v7` are frozen for historical catalog compatibility. Any physical darkroom improvement must either preserve older render versions bit-for-bit or introduce a new `CF_RENDER_VERSION`.
+2. **Versioned render parity**: Preserve saved v1–v8 edits bit-for-bit. Introduce intentional changes under a new render version in [color_spec.json](core/color/color_spec.json). Run `make gen` after changing that file, recipe metadata or tuning. Review generated changes and the corresponding chart baselines.
 3. **Strict agent contract**: All new MCP/CLI tools must validate arguments against strict JSON schemas, respect revision optimistic concurrency in live editor mode, and include automated test coverage.
 
 ## Licensing of Contributions

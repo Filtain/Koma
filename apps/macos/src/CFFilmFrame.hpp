@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../core/recipes/koma_defaults.gen.hpp"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -17,7 +18,7 @@ struct CFFilmFrameOptions {
     std::string date_text;            // Custom override or formatted date string; empty = auto from captured_at
     std::string captured_at;          // Raw EXIF DateTimeOriginal / ISO timestamp
     int frame_number        = 24;     // 1..36 (or 1..12 for 120)
-    std::string recipe_id   = "portra400_documentary";
+    std::string recipe_id   = koma::recipes::defaultRecipe;
     std::string film_code   = "KODAK PORTRA 400";
 };
 

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <vector>
 #include "KomaRaster.hpp"
+#include "koma_selection.hpp"
 
 namespace KomaSelection {
 using Plane=std::vector<float>;
@@ -49,43 +50,6 @@ static std::vector<uint8_t> rgb(CGImageRef image,int w,int h) {
     return data;
 }
 
-// Constant-time box averages, then a guided filter using source luminance.
-// This anchors the low resolution sky boundary to roofs and branches.
-static Plane mean(const Plane& input,int w,int h,int r) {
-    Plane temp(w*h),output(w*h);
-    auto pass=[&](const Plane& in,Plane& out,int lines,int n,int row,int step) {
-        for(int i=0;i<lines;i++) {
-            double sum=0;
-            int lo=0,hi=0;
-            for(int j=0;j<n;j++) {
-                while(hi<n && hi<=j+r)sum+=in[i*row+hi++*step];
-                while(lo<j-r)sum-=in[i*row+lo++*step];
-                out[i*row+j*step]=sum/(hi-lo);
-            }
-        }
-    };
-    pass(input,temp,h,w,w,1);pass(temp,output,w,h,1,w);
-    return output;
-}
-
-static void refine(Plane& p,CGImageRef image,int w,int h) {
-    auto data=rgb(image,w,h);
-    if (data.empty()) return;
-    int n=w*h, r=std::max(2,std::max(w,h)/100);
-    Plane l(n),ll(n),lp(n);
-    for(int i=0;i<n;i++) {
-        l[i]=(.213f*data[4*i]+.715f*data[4*i+1]+.072f*data[4*i+2])/255.f;
-        ll[i]=l[i]*l[i];lp[i]=l[i]*p[i];
-    }
-    auto u=mean(l,w,h,r),v=mean(p,w,h,r),a=mean(lp,w,h,r),b=mean(ll,w,h,r);
-    for(int i=0;i<n;i++) {
-        a[i]=(a[i]-u[i]*v[i])/(std::max(0.f,b[i]-u[i]*u[i])+.0015f);
-        b[i]=v[i]-a[i]*u[i];
-    }
-    a=mean(a,w,h,r);b=mean(b,w,h,r);
-    for(int i=0;i<n;i++)p[i]=std::clamp((a[i]*l[i]+b[i]-.08f)/.84f,0.f,1.f);
-}
-
 static Plane sky(CGImageRef image,int w,int h,NSString* root,NSString** reason) {
     static MLModel* model=nil; // Accessed only by the serial selection queue.
     NSError* error=nil;
@@ -97,11 +61,12 @@ static Plane sky(CGImageRef image,int w,int h,NSString* root,NSString** reason) 
         *reason=@"天空模型未能载入，请使用含天空模型的版本和 macOS 15 或更高版本。";
         return {};
     }
-    constexpr int N=320;
+    constexpr int N=koma::selection::N;
     auto data=rgb(image,N,N);
     auto array=[[MLMultiArray alloc] initWithShape:@[@1,@3,@320,@320] dataType:MLMultiArrayDataTypeFloat32 error:&error];
     if (!array||data.empty())return {};
-    float avg[]={.485,.456,.406},sd[]={.229,.224,.225};
+    auto avg=koma::selection::average;
+    auto sd=koma::selection::deviation;
     float* dst=(float*)array.dataPointer;
     if (array.strides.count == 4) {
         const NSInteger sC = [array.strides[1] integerValue];
@@ -150,20 +115,9 @@ static Plane sky(CGImageRef image,int w,int h,NSString* root,NSString** reason) 
     } else {
         for (int i = 0; i < N * N; ++i) map[i] = [scores[i] floatValue];
     }
-    float hi=*std::max_element(map.begin(),map.end());
-    // Avoid per-image stretching on weak predictions in photos without sky.
-    if (hi<.40f)return {};
-    for(float& f:map)f=std::clamp((f-.06f)/.75f,0.f,1.f);
-    Plane p(w*h);
-    for(int y=0;y<h;y++)for(int x=0;x<w;x++) {
-        float px=std::clamp((x+.5f)*N/w-.5f,0.f,float(N-1));
-        float py=std::clamp((y+.5f)*N/h-.5f,0.f,float(N-1));
-        int i=int(px),j=int(py);
-        auto row=[&](int k){return map[k*N+i]*(1-(px-i))+map[k*N+std::min(i+1,N-1)]*(px-i);};
-        p[y*w+x]=row(j)*(1-(py-j))+row(std::min(j+1,N-1))*(py-j);
-    }
-    refine(p,image,w,h);
-    return p;
+    auto guidance=rgb(image,w,h);
+    if (guidance.empty()) return {};
+    return koma::selection::refineMask(std::move(map),guidance.data(),w,h,true);
 }
 
 static NSString* generate(NSData* jpeg,int kind,NSString* root,NSString** reason) {

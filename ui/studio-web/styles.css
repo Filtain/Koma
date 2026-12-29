@@ -246,6 +246,7 @@ html, body {
   flex-shrink: 0;
 }
 
+.xdr-btn[hidden] { display: none !important; }
 .xdr-btn {
   height: 30px;
   padding: 0 10px;
@@ -471,6 +472,17 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: var(--text-secondary);
 }
+
+/* Provisional pixels live outside the editor, zoom and comparison surfaces. */
+#switch-preview:not([hidden]) {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  pointer-events: none;
+}
+#switch-preview img, #switch-preview canvas { width: 100%; height: 100%; object-fit: contain; }
+#switch-preview:not([hidden]) ~ .photo-stage { display: none; }
+body.grid-mode #switch-preview, body.light-table-mode #switch-preview { display: none; }
 
 /* Photo Frame + Archival Museum Gallery Mat ("构图有留白") */
 .photo-stage {
@@ -985,13 +997,6 @@ body.lib-open .film-dock-wrap {
   border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
-.film-swatch.gold200 { background: linear-gradient(135deg, #f3bd53, #c9682f); }
-.film-swatch.pro400h { background: linear-gradient(135deg, #86e6da, #3fa29c); }
-.film-swatch.portra400 { background: linear-gradient(135deg, #e7a089, #b5685a); }
-.film-swatch.cine800t { background: linear-gradient(135deg, #3c6dd8, #e84e3c); }
-.film-swatch.velvia50 { background: linear-gradient(135deg, #ec5f92, #2f9e66 58%, #3c54b8 100%); }
-.film-swatch.trix400 { background: linear-gradient(135deg, #eceef2 0%, #5b6069 52%, #191b20 100%); }
-
 .film-meta {
   display: flex;
   flex-direction: column;
@@ -1398,6 +1403,30 @@ body.catalog-open .filmstrip-wrap {
 }
 
 /* Floating Refractive Toast (GlassToast) */
+#save-status {
+  position: fixed;
+  top: 55px;
+  left: 16px;
+  z-index: 62;
+  border: 1px solid #ffffff20;
+  border-radius: 7px;
+  background: rgba(25, 26, 27, .93);
+  color: #e2e6e8;
+  font-weight: 500;
+  line-height: 1.5;
+  font-family: inherit;
+  font-size: 11px;
+  padding: 4px 9px;
+  pointer-events: none;
+}
+#save-status[data-state="failed"] {
+  border-color: #efba8073;
+  color: #ffcf9d;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#save-status[hidden] { display: none; }
+
 .glass-toast {
   position: fixed;
   top: 62px;
@@ -2748,6 +2777,135 @@ html[lang="en"] .filmstrip-item.offline::after {
   color: #fff;
 }
 
+/* Native AI Proposal Review Bar (User-First Approval Loop) */
+.ai-proposal-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 112px;
+  transform: translateX(-50%);
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 360px;
+  max-width: min(640px, calc(100% - 48px));
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(20, 20, 24, 0.84);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  border: 1px solid color-mix(in srgb, var(--accent-active, #e28670) 38%, rgba(255, 255, 255, 0.16));
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--text-primary, #f5f5f7);
+}
+
+.ai-proposal-bar[hidden] {
+  display: none !important;
+}
+
+.ai-proposal-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-proposal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  background: color-mix(in srgb, var(--accent-active, #e28670) 24%, rgba(255, 255, 255, 0.06));
+  border: 1px solid color-mix(in srgb, var(--accent-active, #e28670) 55%, transparent);
+  color: #fff;
+}
+
+.ai-proposal-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-active, #e28670);
+  box-shadow: 0 0 8px var(--accent-active, #e28670);
+}
+
+.ai-proposal-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.ai-proposal-meta {
+  font-size: 11px;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.68));
+  margin-left: auto;
+}
+
+.ai-proposal-summary {
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.ai-proposal-summary[hidden] {
+  display: none !important;
+}
+
+.ai-proposal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-proposal-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.09);
+  color: #f5f5f7;
+  border-radius: 999px;
+  padding: 5px 13px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.ai-proposal-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.ai-proposal-btn:active {
+  transform: scale(0.97);
+}
+
+.ai-proposal-btn.primary {
+  background: var(--accent-active, #e28670);
+  border-color: transparent;
+  color: #121214;
+  font-weight: 600;
+}
+
+.ai-proposal-btn.primary:hover {
+  filter: brightness(1.08);
+}
+
+.ai-proposal-btn.subtle {
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.ai-proposal-btn.active {
+  background: color-mix(in srgb, var(--accent-active, #e28670) 24%, rgba(255, 255, 255, 0.06));
+  border-color: color-mix(in srgb, var(--accent-active, #e28670) 60%, rgba(255, 255, 255, 0.2));
+  color: #fff;
+}
+
 .variant-chip.active {
   background: color-mix(in srgb, var(--accent-active, #e28670) 26%, rgba(255,255,255,0.08));
   border-color: color-mix(in srgb, var(--accent-active, #e28670) 70%, rgba(255,255,255,0.22));
@@ -3327,4 +3485,48 @@ body.lib-open .light-table-view {
 .lib-exif-select:focus-visible {
   outline: 1.5px solid var(--accent-active, #e28670);
   outline-offset: 2px;
+}
+
+/* Windows draws the window controls outside the web surface. Keep enough room
+   for both action groups when DPI, language or the export label changes. */
+html[data-platform="windows"] .titlebar-drag { padding-left: 16px; }
+html[data-platform="windows"] .titlebar-left {
+  flex: 1 1 0;
+  container: studio-actions / inline-size;
+}
+html[data-platform="windows"] #gpu-badge {
+  max-width: 108px;
+  font-family: "Segoe UI", sans-serif;
+}
+@container studio-actions (max-width: 660px) {
+  .brand-wordmark { padding: 0 10px; min-width: 74px; }
+  .brand-sub { display: none; }
+  .toolbar-cluster .cluster-btn { padding-inline: 5px; }
+}
+@container studio-actions (max-width: 580px) {
+  html[lang="en"] .toolbar-cluster:last-child .cluster-btn { padding-inline: 9px; }
+  html[lang="en"] .toolbar-cluster:last-child .cluster-btn > span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+@container studio-actions (max-width: 490px) {
+  .toolbar-cluster .cluster-btn { padding-inline: 8px; }
+  .toolbar-cluster .cluster-btn > span:not(.btn-count-pill) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+@container studio-actions (max-width: 340px) {
+  .brand-wordmark { display: none; }
+}
+@media (max-width: 840px) {
+  html[data-platform="windows"] #gpu-badge { display: none; }
+  html[data-platform="windows"] .titlebar-drag { padding-inline: 8px; gap: 6px; }
 }

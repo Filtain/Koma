@@ -41,7 +41,7 @@ enum class WinDxgiFormat : uint32_t {
 // Mirrors DXGI_COLOR_SPACE_TYPE numeric values.
 enum class WinDxgiColorSpace : uint32_t {
     RGB_FULL_G22_NONE_P709 = 0,  // Standard SDR sRGB/Rec.709 gamma 2.2
-    RGB_FULL_G10_NONE_P709 = 12, // Linear scRGB (FP16) for Win11 ACM / HDR / WCG
+    RGB_FULL_G10_NONE_P709 = 1, // Linear scRGB (FP16) for Win11 ACM / HDR / WCG
 };
 
 struct WinMonitorState {
@@ -80,6 +80,8 @@ public:
         IccMatrixTrcProfile iccProfile;
         DisplayLut33 displayLut;
         uint64_t generation = 0;
+
+        bool matches(const WinMonitorState& current, ColorSpace workingSpace, bool workingIsLinear) const;
     };
 
     /// Invalidate all cached monitor entries & baked LUTs (call on WM_DISPLAYCHANGE or monitor move).

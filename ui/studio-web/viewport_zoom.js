@@ -85,7 +85,7 @@ window.KomaViewportZoom = {
           hdUpgradeTimer = null;
           if (state.photoId !== targetPid || state.zoom < 1.5 || state.hdPreviewReady || state.hdPreviewPending) return;
           state.hdPreviewPending = true;
-          postNative("upgradePreviewHD", { photoId: targetPid, maxEdge: 3200 });
+          postNative("upgradePreviewHD", { photoId: targetPid, maxEdge: 3200, requestId: ++state.hdPreviewRequestId });
         }, 180);
       } else if (z < 1.25 && hdUpgradeTimer) {
         clearTimeout(hdUpgradeTimer);
@@ -325,8 +325,11 @@ window.KomaViewportZoom = {
         origImg.style.width = "100%";
         origImg.style.height = "100%";
       }
+      if (state.spaceHeld || (state.splitCompare && !state.variantCompareId)) {
+        const url = window.KomaBridge.url("__original", { v: getCompareKey() });
+        if (origImg.src !== url) origImg.src = url;
+      }
       if (state.spaceHeld) {
-        if (state.variantCompareId) origImg.src = window.KomaBridge.url("__original", { v: getCompareKey() });
         syncSplitLeftTag();
         if (origClipWrap) origClipWrap.style.clipPath = "inset(0 0% 0 0)";
         splitHandle.classList.remove("active");
@@ -517,7 +520,8 @@ window.KomaViewportZoom = {
     });
 
     btnCompare?.addEventListener("click", () => {
-      if (state.inspectorTab === "photo") return;
+      // Photo tools suspend their handles during split view. Allow the same
+      // toggle here so both users and editor commands can resume editing.
       state.splitCompare = !state.splitCompare;
       if (!state.splitCompare && state.variantCompareId) {
         clearVariantCompareUI(true);

@@ -1,8 +1,8 @@
 # 用自己的 Agent 调用 Koma
 
-使用 [Koma 1.3.1](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
+使用 [Koma 1.3.2](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
 
-已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.1`、`build = 119`、`renderVersion = 8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
+已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.2`、`build = 120`。本分支源码构建的 `renderVersion` 为 `9`，已发布的 1.3.1 为 `8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
 ## 连接自己的 Agent（全面适配 Claude / Codex / Cursor / 腾讯 WorkBuddy / DeepSeek Harness / 豆包工作台）
 
@@ -104,7 +104,7 @@ KOMA="./build/release/Koma.app/Contents/MacOS/Koma"
 | `koma_editor_state` | 无参数。返回照片 ID、文件名、当前编辑、版本和可否撤销、重做。没有打开照片时 `photoId` 为 null |
 | `koma_editor_photos` | 当前筛选下的在线与离线照片，可选 `offset`，每页最多 100 张 |
 | `koma_editor_select` | 用 `photoId` 打开列表中的在线照片。返回 `loadingPhotoId` 时等待状态中的 ID 与目标一致 |
-| `koma_editor_apply` | `edit` 中只传要修改的字段。支持胶片、全局调色、`corrections` 修整、`mount` 装裱和 `dateBack` 日期。指定 `recipeId` 会启用该胶片，`filmDisabled: true` 切回原片。`grading.masks` 整组替换蒙版，省略则保留。可选顶层 `resetGrading: true` 先重置整个调色层及蒙版。一次请求记为一次编辑 |
+| `koma_editor_apply` | `edit` 中只传要修改的字段。支持 `mode: "propose"`（附带 `proposalTitle` / `proposalSummary`）在 Koma 画布中弹出原生「**AI 调色提案审阅条**」并自动开启修改前后实时分屏对比，由用户点击「**采纳应用 / 存为新副本 / 放弃**」拍板（菜单「文件 → Agent 调色先提案由我拍板」可强制所有应用操作均先走审阅条）；`mode: "commit"`（默认）直接单步可撤销保存。支持胶片、全局调色、`corrections` 修整、`mount` 装裱和 `dateBack` 日期 |
 | `koma_editor_mask` | `action` 可用 `add` 加 `mask`，`update` 加 `index` 和 `changes`，`remove` 加 `index`，或 `move` 加 `index` 和 `to`。索引从 0 开始。调整已有 AI 蒙版保留原选区。传 `strokes` 会替换该层全部笔触 |
 | `koma_editor_view` | 可指定 `panel` 为 film、global、local、presets、mount、crop、optics、repair。后三项打开修整面板，响应中的 `photoTool` 表示子工具。局部面板下用 `index` 和 `overlay` 选中并显示蒙版。`compare` 控制分屏，`split` 取 0.02 至 0.98。只改界面 |
 | `koma_editor_history` | `action` 为 `undo` 或 `redo`，与窗口共用历史。切换照片后历史重建 |
@@ -123,9 +123,9 @@ KOMA="./build/release/Koma.app/Contents/MacOS/Koma"
 
 ## 显影版本与 RAW 灰卡
 
-`koma_describe.renderVersion` 表示应用的当前版本（当前为 `8`），`koma_editor_state` 响应顶层的 `renderVersion` 表示照片正在使用的版本。旧照片重开后可以保持 v1–v7。要在窗口内切换到 v8 广色域光学暗房，传入 `edit.recipeId`，即使沿用同一款胶片也要显式传入。用同一款、同一配方升级显影会保留扫描风格，切换胶片或配方会恢复该片的默认扫描。也可以用 `edit.scannerHead` 显式指定。新文件调用默认使用 v8。
+`koma_describe.renderVersion` 表示应用的当前版本（以实际调用结果为准），`koma_editor_state` 响应顶层的 `renderVersion` 表示照片正在使用的版本。旧照片重开后保留 v1–v8。要在窗口内切换到新版广色域光学暗房，传入 `edit.recipeId`，即使沿用同一款胶片也要显式传入。用同一款、同一配方升级显影会保留扫描风格，切换胶片或配方会恢复该片的默认扫描。也可以用 `edit.scannerHead` 显式指定。新文件默认使用当前显影版本。
 
-启用胶片的 v7 / v8 RAW 支持 `edit.rawGray`。取样应来自同一幅未调色 RAW 中标准 18% 灰卡的线性 RGB，三通道依次排列，每项在 0.012 至 0.95 之间。可在窗口内取样后从状态中读取。不能用屏幕上的 sRGB 色值代替，也不要把读数直接跨相机、光源或曝光设置复用。窗口补丁省略此字段保留已有取样，传入空数组 `[]` 清除。仍在 v1–v6 的照片需要同时指定胶片才能写入新读数。
+启用胶片的 v7 及以上版本 RAW 支持 `edit.rawGray`。取样应来自同一幅未调色 RAW 中标准 18% 灰卡的线性 RGB，三通道依次排列，每项在 0.012 至 0.95 之间。可在窗口内取样后从状态中读取。不能用屏幕上的 sRGB 色值代替，也不要把读数直接跨相机、光源或曝光设置复用。窗口补丁省略此字段保留已有取样，传入空数组 `[]` 清除。仍在 v1–v6 的照片需要同时指定胶片才能写入新读数。
 
 ## 修整与导出参数
 
@@ -163,7 +163,7 @@ KOMA="./build/release/Koma.app/Contents/MacOS/Koma"
 
 成功时读取 `width`、`height`、`bitsPerChannel` 和 `colorSpace` 核对成片。导出从原片渲染。保持输入像素尺寸时，留意裁剪、旋转和装裱是否改变了画幅，省略缩放参数。预览尺寸与参考图尺寸都不决定成片尺寸。
 
-- `colorSpace` 可选 `sRGB`、`displayP3`、`adobeRGB`、`proPhotoRGB`。v8 直接从 Rec.2020 广色域工作空间经单次感知色域映射输出目标色彩空间，并写入标准 ICC 配置或色彩标记（不再经过 sRGB 中转）。
+- `colorSpace` 可选 `sRGB`、`displayP3`、`adobeRGB`、`proPhotoRGB`、`rec2020`。v8 及以上版本从 Rec.2020 广色域工作空间经单次感知色域映射输出目标色彩空间，并写入标准 ICC 配置或色彩标记（不再经过 sRGB 中转）。
 - `longEdge`、`shortEdge`、`percent` 和宽高限制四组只能选一组。`width` 与 `height` 可单独使用，同时给出时按矩形范围等比缩放，含装裱。像素为 1–32768 的整数，百分比为 1–400 的整数。
 - `allowUpscale` 默认为 false。`jpegQuality` 为 1–100 的整数，只影响 JPEG。文件重名时实际名称见响应中的 `output`。
 
@@ -239,7 +239,7 @@ JSON
 | --- | --- | --- |
 | `koma_describe` | 空对象 | 应用名、应用版本、构建号、接口与渲染版本、图像开关、`capabilities`（`diagnostics`/`referenceMatch`/`presets`/`batchSync`）以及 35 款胶片。以 `profiles` 的键作为 `recipeId`。命令行另附完整工具定义 |
 | `koma_list_photos` | 可选整数 `offset` | 按文件名排序，每页最多 100 个。若有 `nextOffset`，作为下页偏移。按扩展名筛选，不保证解码成功 |
-| `koma_analyze` | `input`，可选 `reference`（参考图文件名）和 `edit` | 返回完整定量画面诊断 `diagnostics`（影调分位、16 档直方图、三分区 OkLab 色偏、彩度、肤色、暗角/亮部占比与 5 色卡）；传入 `reference` 时额外返回 `referenceDiagnostics`、定量差值 `delta` 和 3 套可直接传给 `koma_preview`/`koma_editor_apply` 的 v8 仿色候选方案 `proposals` |
+| `koma_analyze` | `input`，可选 `reference`（参考图文件名）和 `edit` | 返回完整定量画面诊断 `diagnostics`（影调分位、16 档直方图、三分区 OkLab 色偏、彩度、肤色、暗角/亮部占比与 5 色卡）；传入 `reference` 时额外返回 `referenceDiagnostics`、定量差值 `delta` 和 3 套可直接传给 `koma_preview`/`koma_editor_apply` 的仿色候选方案 `proposals` |
 | `koma_preview` | `input`，可选 `edit`、`samples` 和 JPEG 文件名 `output` | 返回预览宽高、归一化平均亮度 `meanLuma`、暗部和高光截断百分比 `shadowClipPct`、`highlightClipPct` 与完整定量诊断 `diagnostics`。省略输出名不写文件。开启图像返回时，MCP 附带 JPEG 内容块，命令行附带 `jpegBase64` |
 | `koma_export` | `input`、`output`，可选 `edit` 和 `exportOptions` | 复用编辑器导出设置。扩展名可用 jpg、jpeg、png、tif、tiff，TIFF 为 16 位。返回实际文件名和编码格式 |
 

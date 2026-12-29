@@ -11,6 +11,7 @@ window.KomaAgentBridge = {
         setGridMode, selectPhotoById, applySplitVisual, historyStep, flushSaveEdit,
         finishCurrentEdit, rememberEdit, applySavedEditToUI, requestDevelop, renderVariantBar,
         startVariantCompare, clearVariantCompareUI,
+        stageProposal, getProposalState, clearProposalForCommit,
       } = ctx;
 
       const fail = (code, message) => ({ ok: false, error: { code, message } });
@@ -41,7 +42,13 @@ window.KomaAgentBridge = {
       if (name === "koma_editor_state") {
         const edit = serializeEdit();
         for (const mask of edit.grading.masks) delete mask.raster;
-        return { ...result(), edit };
+        const pstate = getProposalState ? getProposalState() : {};
+        return {
+          ...result(),
+          edit,
+          ...(pstate.pendingProposal ? { pendingProposal: pstate.pendingProposal } : {}),
+          ...(pstate.lastProposalDecision ? { lastProposalDecision: pstate.lastProposalDecision } : {}),
+        };
       }
       if (getActiveGesture() || typingText() || state.catalogOpen || state.spaceHeld) {
         return fail("editor_busy", "Finish the active gesture, text edit or film picker first.");
@@ -155,6 +162,7 @@ window.KomaAgentBridge = {
             intent: args.intent || "editorial_film",
             recipeId: args.recipeId || "",
             apply: args.apply !== false,
+            propose: !!args.propose,
             snapshot: serializeEdit(),
           },
         };
@@ -173,11 +181,12 @@ window.KomaAgentBridge = {
         }
         if (split !== undefined) state.splitPos = split;
         const showCompare = compare ?? (overlay ? false : state.splitCompare);
-        if (showCompare !== state.splitCompare) btnCompare.click();
-        if (["crop", "optics", "repair"].includes(panel)) {
-          photoUI.open(panel);
-          if (compare && !state.splitCompare) btnCompare.click();
-        } else if (panel) {
+        const photoPanel = ["crop", "optics", "repair"].includes(panel);
+        // Opening a photo tool exits the previous comparison. Apply an explicit
+        // compare request only once, after the tool has established its view.
+        if (photoPanel) photoUI.open(panel);
+        if ((!photoPanel || compare !== undefined) && showCompare !== state.splitCompare) btnCompare.click();
+        if (panel && !photoPanel) {
           const tab = panel === "film" || panel === "mount" ? panel : "color";
           document.querySelector('#tabs-inspector-mode [data-val="' + tab + '"]').click();
           if (tab === "color") document.getElementById("tab-" + panel).click();
@@ -386,7 +395,7 @@ window.KomaAgentBridge = {
         }
         Object.assign(next, patch);
         if (patch.rawGray?.length && (!state.isRaw || next.filmDisabled || next.renderVersion < 7)) {
-          return fail("invalid_edit", "Gray card requires a RAW photo with v7 film enabled.");
+          return fail("invalid_edit", "Gray card requires a RAW photo with film enabled and renderer v7 or newer.");
         }
         next.enableGrain = Number(next.enableGrain);
         if (patch.scannerHead && patch.scannerHead !== "stock") {
@@ -411,6 +420,15 @@ window.KomaAgentBridge = {
       }
       if (layers.length > 12 || points > 16000) return fail("invalid_mask", "Limit: 12 masks and 16000 points.");
       if (trial) return { ...result(), snapshot: next };
+      if (name === "koma_editor_apply" && args.mode === "propose" && stageProposal) {
+        const staged = stageProposal({
+          title: args.proposalTitle || "",
+          summary: args.proposalSummary || "",
+          nextEdit: next,
+        });
+        return { ...result(), proposed: true, pendingProposal: staged };
+      }
+      if (clearProposalForCommit) clearProposalForCommit();
       finishCurrentEdit();
       gradeUI.leave(false);
       applySavedEditToUI(next);

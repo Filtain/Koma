@@ -46,7 +46,7 @@ def check(app, root, raw=None, previous=None):
         desc, = run(app, root, root, [("describe", {})], editor)
         assert desc["appVersion"] == meta["CFBundleShortVersionString"]
         assert desc["build"] == meta["CFBundleVersion"] and desc["appName"] == meta["CFBundleName"]
-        assert desc["apiVersion"] == 1 and desc["renderVersion"] == 8
+        assert desc["apiVersion"] == 1 and desc["renderVersion"] == 9
         assert len(desc["profiles"]) == 35 and len(desc["tools"]) == count
         assert not desc["includeImages"] and desc["editor"] == editor
         assert desc["previewEdit"] == editor and desc["maxColorSamples"] == 0
