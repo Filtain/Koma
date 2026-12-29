@@ -114,6 +114,9 @@ jobs:
           make macos-color-test PYTHON="$PWD/.ci-venv/bin/python"
 
       - name: Verify bundle metadata & headless CLI
+        env:
+          # Snapshot timers start before a cold hosted WebKit process is ready.
+          KOMA_TEST_TIME_SCALE: "2.5"
         run: |
           APP="$PWD/build/release/Koma.app"
           codesign --verify --strict --deep "$APP"

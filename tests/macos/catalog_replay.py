@@ -10,6 +10,11 @@ import tempfile
 from PIL import Image
 
 
+# The app closes at the snapshot deadline. WebKit startup and the 1.8 s
+# post-ready command delay both count toward it on a cold runner.
+TIME_SCALE = max(1.0, float(os.environ.get("KOMA_TEST_TIME_SCALE", "1")))
+
+
 COMMAND = r"""
 (function check() {
   const photo = window.ChromaUI.getLibraryPhotos()[0];
@@ -61,10 +66,10 @@ def verify(app, root):
         snap = root / (tag + ".png")
         env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), KOMA_LANG="en",
                    CHROMAFILM_LIBRARY_DIR=str(store), CHROMAFILM_SNAPSHOT_OUT=str(snap),
-                   CHROMAFILM_WAIT_MS="5200", CHROMAFILM_UI_CMD=COMMAND.replace(
+                   CHROMAFILM_WAIT_MS=str(int(5200 * TIME_SCALE)), CHROMAFILM_UI_CMD=COMMAND.replace(
                        "UPGRADE", json.dumps(upgrade)).replace("RESELECT", json.dumps(reselect)))
         env.pop("CHROMAFILM_RECIPE", None)
-        run = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=40)
+        run = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=40 * TIME_SCALE)
         log = run.stdout + run.stderr
         replies = [line.split("JS_REPLAY: ", 1)[1] for line in log.splitlines() if "JS_REPLAY: " in line]
         assert run.returncode == 0 and snap.is_file() and len(replies) == 1 and "JS_error:" not in log, log

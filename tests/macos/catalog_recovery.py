@@ -11,6 +11,23 @@ import time
 
 from PIL import Image
 
+TIME_SCALE = max(1.0, float(os.environ.get("KOMA_TEST_TIME_SCALE", "1")))
+
+
+def when_editable(command):
+    # The WebView can signal ready before the first photo and edit arrive.
+    return """
+    (function waitForEdit() {
+      const ui = window.ChromaUI;
+      const photo = ui.getLibraryPhotos()[0];
+      if (!photo || !window.__chromaHistReady ||
+          !ui.agent({name:"koma_editor_state", photoId:photo.id, arguments:{}})?.edit)
+        return setTimeout(waitForEdit, 75);
+      %s
+    })();
+    """ % command
+
+
 EDIT = """
 (() => {
   const api = window.ChromaUI;
@@ -39,13 +56,13 @@ def verify(app, root):
     db = store / "library.sqlite"
     cmd = [str(app / "Contents/MacOS/Koma")]
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), KOMA_LANG="en",
-               CHROMAFILM_LIBRARY_DIR=str(store), CHROMAFILM_WAIT_MS="5500")
+               CHROMAFILM_LIBRARY_DIR=str(store), CHROMAFILM_WAIT_MS=str(int(5500 * TIME_SCALE)))
     env.pop("CHROMAFILM_RECIPE", None)
 
     def launch(tag, js, first=False):
         out = root / (tag + ".png")
-        run = subprocess.run(cmd + ([str(src)] if first else []), capture_output=True, timeout=40,
-                             text=True, env=dict(env, CHROMAFILM_UI_CMD=js, CHROMAFILM_SNAPSHOT_OUT=str(out)))
+        run = subprocess.run(cmd + ([str(src)] if first else []), capture_output=True, timeout=40 * TIME_SCALE,
+                             text=True, env=dict(env, CHROMAFILM_UI_CMD=when_editable(js), CHROMAFILM_SNAPSHOT_OUT=str(out)))
         assert run.returncode == 0 and out.is_file() and "JS_error:" not in run.stderr, run.stderr
         return run.stderr
 
@@ -63,7 +80,7 @@ def verify(app, root):
     log = root / "interrupted.log"
     with log.open("w") as output:
         child = subprocess.Popen(cmd, stdout=output, stderr=output,
-                                 env=dict(env, CHROMAFILM_UI_CMD=EDIT, CHROMAFILM_WAIT_MS="60000",
+                                 env=dict(env, CHROMAFILM_UI_CMD=when_editable(EDIT), CHROMAFILM_WAIT_MS="60000",
                                           CHROMAFILM_SNAPSHOT_OUT=str(root / "interrupted.png")))
         try:
             until = time.monotonic() + 30
