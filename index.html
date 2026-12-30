@@ -1,0 +1,2272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Koma — 你的 AI 数字暗房｜macOS 与 Windows 免费下载</title>
+  <meta name="description" content="Koma 是一款免费的数字暗房软件，内置 35 款胶片，支持 RAW 显影和左右原片对比。下载 macOS 或 Windows 版，在 Mac 上还可连接 AI 助手进行仿色。">
+  <meta name="theme-color" content="#08090b">
+  <link rel="canonical" href="https://filtain.github.io/Koma/">
+  <link rel="icon" href="favicon.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
+  <link rel="preload" as="image" href="assets/cassette.webp" media="(prefers-reduced-motion: no-preference) and (min-height: 570px)">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Koma">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:url" content="https://filtain.github.io/Koma/">
+  <meta property="og:title" content="Koma — 你的 AI 数字暗房｜macOS 与 Windows 免费下载">
+  <meta property="og:description" content="Koma 是一款免费的数字暗房软件，内置 35 款胶片，支持 RAW 显影和左右原片对比。下载 macOS 或 Windows 版，在 Mac 上还可连接 AI 助手进行仿色。">
+  <meta property="og:image" content="https://filtain.github.io/Koma/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Koma 数字暗房与琥珀色 35 毫米胶卷">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Koma — 你的 AI 数字暗房｜macOS 与 Windows 免费下载">
+  <meta name="twitter:description" content="Koma 是一款免费的数字暗房软件，内置 35 款胶片，支持 RAW 显影和左右原片对比。下载 macOS 或 Windows 版，在 Mac 上还可连接 AI 助手进行仿色。">
+  <meta name="twitter:image" content="https://filtain.github.io/Koma/assets/share.jpg">
+  <script type="application/ld+json">
+  {
+    "@context":"https://schema.org", "@type":"SoftwareApplication",
+    "name":"Koma", "url":"https://filtain.github.io/Koma/", "description":"Koma 是一款免费的数字暗房软件，内置 35 款胶片，支持 RAW 显影和左右原片对比。下载 macOS 或 Windows 版，在 Mac 上还可连接 AI 助手进行仿色。",
+    "image":"https://filtain.github.io/Koma/assets/share.jpg", "operatingSystem":["macOS", "Windows"],
+    "applicationCategory":"MultimediaApplication",
+    "offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"}
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #08090b;
+      --bg-elevated: #0f1013;
+      --bg-surface: #141519;
+      --ink: #f2efe9;
+      --ink-soft: rgba(242, 239, 233, 0.72);
+      --ink-muted: rgba(242, 239, 233, 0.65);
+      --ink-faint: rgba(242, 239, 233, 0.24);
+      --line: rgba(242, 239, 233, 0.11);
+      --line-strong: rgba(242, 239, 233, 0.22);
+      --accent: #d49b63;
+      --accent-soft: rgba(212, 155, 99, 0.14);
+      --accent-line: rgba(212, 155, 99, 0.36);
+
+      --font-sans: "PingFang SC", "Hiragino Sans GB", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+
+      --ease-film: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --max-w: 1320px;
+      --gutter: clamp(1.25rem, 4vw, 3.5rem);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.6;
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      overflow-x: hidden;
+      min-height: 100vh;
+    }
+
+    body.modal-open {
+      overflow: hidden;
+    }
+
+    /* Subtle darkroom film grain texture over UI chrome */
+    .film-grain {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 90;
+      opacity: 0.028;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      background-size: 180px 180px;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      cursor: pointer;
+    }
+
+    button:focus-visible,
+    a:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 1.5px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    img {
+      display: block;
+      max-width: 100%;
+    }
+
+    .container {
+      width: 100%;
+      max-width: calc(var(--max-w) + var(--gutter) * 2);
+      margin: 0 auto;
+      padding-inline: var(--gutter);
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ================= HEADER ================= */
+    .site-header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 60;
+      padding: 1.15rem var(--gutter);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.5rem;
+      transition: background-color 0.4s var(--ease-film), border-color 0.4s var(--ease-film), backdrop-filter 0.4s var(--ease-film), padding 0.35s var(--ease-film);
+      border-bottom: 1px solid transparent;
+    }
+
+    .site-header::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to bottom, rgba(8, 9, 11, 0.72), rgba(8, 9, 11, 0));
+      pointer-events: none;
+      transition: opacity 0.4s var(--ease-film);
+    }
+
+    .site-header.is-scrolled {
+      padding-block: 0.85rem;
+      background: rgba(8, 9, 11, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom-color: var(--line);
+    }
+
+    .site-header.is-scrolled::before {
+      opacity: 0;
+    }
+
+    .brand-link {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.85rem;
+    }
+
+    .koma-logo {
+      height: 24px;
+      width: auto;
+      color: var(--ink);
+      display: block;
+    }
+
+    .brand-ver {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.1em;
+      color: var(--ink-muted);
+      padding-left: 0.85rem;
+      border-left: 1px solid var(--line-strong);
+      line-height: 1;
+    }
+
+    .nav-group {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 2.25rem;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 2rem;
+      list-style: none;
+    }
+
+    .nav-links a {
+      font-size: 0.84rem;
+      letter-spacing: 0.06em;
+      color: var(--ink-soft);
+      transition: color 0.25s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--ink);
+    }
+
+    .nav-cta {
+      font-size: 0.8125rem;
+      letter-spacing: 0.06em;
+      color: var(--ink);
+      padding: 0.48rem 1rem;
+      border: 1px solid var(--line-strong);
+      border-radius: 2px;
+      background: rgba(8, 9, 11, 0.32);
+      transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+    }
+
+    .nav-cta:hover {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--bg);
+    }
+
+    /* ================= HERO (FIRST SCREEN) ================= */
+    .hero {
+      position: relative;
+      min-height: 640px;
+      min-height: max(640px, 100svh);
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      overflow: hidden;
+      background: #060709;
+    }
+
+    .hero-inner {
+      position: relative;
+      z-index: 4;
+      width: 100%;
+      max-width: calc(var(--max-w) + var(--gutter) * 2);
+      margin: 0 auto;
+      padding: 7rem var(--gutter) clamp(2.25rem, 5vh, 3.75rem);
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr);
+      align-items: end;
+      gap: 2.5rem 3rem;
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 1.15rem;
+    }
+
+    .hero-eyebrow::before {
+      content: "";
+      width: 22px;
+      height: 1px;
+      background: var(--accent);
+      opacity: 0.85;
+    }
+
+    .hero-title {
+      font-size: clamp(2.35rem, 5.1vw, 4.45rem);
+      font-weight: 500;
+      line-height: 1.14;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      margin-bottom: 1.15rem;
+      text-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .hero-title .dim-line {
+      color: rgba(242, 239, 233, 0.86);
+      font-weight: 300;
+    }
+
+    .hero-lead {
+      max-width: 34rem;
+      font-size: clamp(0.95rem, 1.25vw, 1.08rem);
+      line-height: 1.72;
+      color: var(--ink-soft);
+      margin-bottom: 2rem;
+      font-weight: 400;
+    }
+
+    /* Download CTA group */
+    .download-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: stretch;
+      gap: 0.85rem;
+      margin-bottom: 1.05rem;
+    }
+
+    .dl-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.85rem;
+      padding: 0.82rem 1.35rem;
+      border-radius: 2px;
+      text-align: left;
+      transition: transform 0.28s var(--ease-film), background-color 0.28s ease, border-color 0.28s ease, color 0.28s ease;
+      min-width: 218px;
+    }
+
+    .dl-btn:active {
+      transform: translateY(1px);
+    }
+
+    .dl-btn--primary {
+      background: var(--ink);
+      color: var(--bg);
+      border: 1px solid var(--ink);
+    }
+
+    .dl-btn--primary:hover {
+      background: #ffffff;
+      border-color: #ffffff;
+      transform: translateY(-1px);
+    }
+
+    .dl-btn--secondary {
+      background: rgba(12, 13, 16, 0.62);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .dl-btn--secondary:hover {
+      background: rgba(242, 239, 233, 0.12);
+      border-color: rgba(242, 239, 233, 0.5);
+      transform: translateY(-1px);
+    }
+
+    .dl-btn-icon {
+      width: 19px;
+      height: 19px;
+      flex-shrink: 0;
+      opacity: 0.92;
+    }
+
+    .dl-btn-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.25;
+    }
+
+    .dl-btn-label {
+      font-size: 0.92rem;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+    }
+
+    .dl-btn-meta {
+      font-family: var(--font-mono);
+      font-size: 0.69rem;
+      letter-spacing: 0.04em;
+      margin-top: 0.18rem;
+      opacity: 0.68;
+    }
+
+    /* ================= SECTION COMMON ================= */
+    .section {
+      padding: clamp(5.25rem, 10.5vw, 9.5rem) 0;
+      position: relative;
+    }
+
+    .section--bordered {
+      border-top: 1px solid var(--line);
+    }
+
+    .section-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 26rem);
+      align-items: end;
+      gap: 1.5rem 3rem;
+      margin-bottom: clamp(2.5rem, 5vw, 4rem);
+    }
+
+    .section-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 0.85rem;
+      display: block;
+    }
+
+    .section-title {
+      font-size: clamp(1.85rem, 3.4vw, 2.95rem);
+      font-weight: 500;
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .section-desc {
+      font-size: 0.96rem;
+      line-height: 1.75;
+      color: var(--ink-soft);
+      font-weight: 400;
+    }
+
+    /* ================= BEFORE / AFTER DARKROOM COMPARE ================= */
+    .compare-shell {
+      position: relative;
+    }
+
+    .compare-stage {
+      position: relative;
+      width: min(100%, calc(var(--photo-h) * var(--photo-ratio)));
+      aspect-ratio: var(--photo-ratio);
+      overflow: hidden;
+      background: var(--bg-elevated);
+      border: 1px solid var(--line);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: pan-y;
+      cursor: ew-resize;
+      --split: 50%;
+    }
+
+    .compare-stage.is-animating .compare-before-clip,
+    .compare-stage.is-animating .compare-divider {
+      transition: clip-path 0.35s var(--ease-film), left 0.35s var(--ease-film);
+    }
+
+    .compare-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center;
+      pointer-events: none;
+      -webkit-user-drag: none;
+      transition: opacity 0.35s ease;
+    }
+
+    .compare-stage.is-loading .compare-img {
+      opacity: 0.55;
+    }
+
+    .compare-before-clip {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0 calc(100% - var(--split)) 0 0);
+      will-change: clip-path;
+      z-index: 2;
+    }
+
+    .compare-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: var(--split);
+      width: 1px;
+      background: rgba(242, 239, 233, 0.85);
+      box-shadow: 0 0 18px rgba(0, 0, 0, 0.65);
+      z-index: 4;
+      pointer-events: none;
+      will-change: left;
+    }
+
+    .compare-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: rgba(8, 9, 11, 0.68);
+      border: 1px solid rgba(242, 239, 233, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: var(--ink);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+      transition: transform 0.2s var(--ease-film), border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .compare-stage.is-dragging .compare-handle {
+      transform: translate(-50%, -50%) scale(1.08);
+      border-color: var(--accent);
+      background: rgba(8, 9, 11, 0.88);
+    }
+
+    .compare-handle svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    /* Corner HUD tags inside comparison stage */
+    .compare-badge {
+      position: absolute;
+      top: 1.1rem;
+      z-index: 5;
+      pointer-events: none;
+      padding: 0.34rem 0.7rem;
+      background: rgba(8, 9, 11, 0.58);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(242, 239, 233, 0.16);
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: rgba(242, 239, 233, 0.9);
+      transition: opacity 0.22s ease;
+    }
+
+    .compare-badge--left {
+      left: 1.1rem;
+    }
+
+    .compare-badge--right {
+      right: 1.1rem;
+      border-color: var(--accent-line);
+      color: var(--ink);
+    }
+
+    .compare-badge--right em {
+      font-style: normal;
+      color: var(--accent);
+      margin-right: 0.4rem;
+    }
+
+    .compare-badge.is-hidden {
+      opacity: 0;
+    }
+
+    /* Meta strip below comparison frame */
+    .compare-meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem 2rem;
+      padding: 1.25rem 0 1.4rem;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .compare-note {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.45rem 1rem;
+    }
+
+    .compare-note-title {
+      font-size: 0.98rem;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .compare-note-copy {
+      font-size: 0.87rem;
+      color: var(--ink-muted);
+    }
+
+    .compare-tools {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+    }
+
+    .ghost-action {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.06em;
+      color: var(--ink-soft);
+      padding: 0.42rem 0.8rem;
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
+      user-select: none;
+    }
+
+    .ghost-action:hover,
+    .ghost-action.is-pressed {
+      border-color: var(--accent-line);
+      color: var(--ink);
+      background: var(--accent-soft);
+    }
+
+    /* Film stock switcher strip (clean hairline ledger, no boxy cards) */
+    .stock-rail {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      border-bottom: 1px solid var(--line);
+    }
+
+    .stock-tab {
+      position: relative;
+      text-align: left;
+      padding: 1.25rem 1.15rem 1.35rem;
+      border-right: 1px solid var(--line);
+      transition: background-color 0.28s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .stock-tab:last-child {
+      border-right: none;
+    }
+
+    .stock-tab::before {
+      display:none;
+      content: "";
+      position: absolute;
+      top: -1px;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--accent);
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 0.4s var(--ease-film);
+    }
+
+    .stock-tab:hover {
+      background: rgba(242, 239, 233, 0.025);
+    }
+
+    .stock-tab.is-active {
+      background: rgba(242, 239, 233, 0.045);
+    }
+
+
+
+    .stock-tab-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .stock-num {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.14em;
+      color: var(--ink-muted);
+    }
+
+    .stock-tab.is-active .stock-num {
+      color: var(--accent);
+    }
+
+    .stock-swatch {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      opacity: 0.78;
+    }
+
+    .stock-name {
+      font-size: 0.9rem;
+      font-weight: 500;
+      color: var(--ink-soft);
+      letter-spacing: 0.01em;
+      transition: color 0.25s ease;
+    }
+
+    .stock-tab.is-active .stock-name,
+    .stock-tab:hover .stock-name {
+      color: var(--ink);
+    }
+
+    .stock-scene {
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+    }
+
+    /* ================= CRAFT / CAPABILITIES & STUDIO ================= */
+    .studio-plate {
+      margin-bottom: clamp(3.25rem, 6vw, 5.25rem);
+    }
+
+    .studio-frame {
+      position: relative;
+      background: #0c0d10;
+      border: 1px solid var(--line);
+      padding: clamp(0.6rem, 1.4vw, 1.1rem);
+      box-shadow: 0 36px 90px -30px rgba(0, 0, 0, 0.85);
+    }
+
+    .studio-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 1px solid rgba(242, 239, 233, 0.06);
+      background: #0a0b0d;
+    }
+
+    .studio-caption {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding-top: 0.95rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.1em;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+    }
+
+    /* Open editorial 4-column hairline list (no heavy cards) */
+    .pillars-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 2.25rem 2.5rem;
+    }
+
+    .pillar {
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--line-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .pillar-index {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.16em;
+      color: var(--accent);
+    }
+
+    .pillar-title {
+      font-size: 1.18rem;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .pillar-desc {
+      font-size: 0.9rem;
+      line-height: 1.75;
+      color: var(--ink-soft);
+    }
+
+    /* ================= CLOSING CTA & FOOTER ================= */
+    .closing {
+      padding: clamp(5.5rem, 11vw, 9rem) 0 clamp(4.5rem, 8vw, 6.5rem);
+      border-top: 1px solid var(--line);
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .closing::before {
+      content: "";
+      position: absolute;
+      top: -120px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(760px, 90vw);
+      height: 320px;
+      background: radial-gradient(ellipse at center, rgba(212, 155, 99, 0.08), transparent 70%);
+      pointer-events: none;
+    }
+
+    .closing-inner {
+      position: relative;
+      z-index: 1;
+      max-width: 42rem;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .closing-logo {
+      height: 28px;
+      width: auto;
+      color: var(--ink);
+      margin-bottom: 1.75rem;
+      opacity: 0.92;
+    }
+
+    .closing-title {
+      font-size: clamp(1.9rem, 3.8vw, 3.1rem);
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      margin-bottom: 1rem;
+    }
+
+    .closing-sub {
+      font-size: 0.96rem;
+      color: var(--ink-soft);
+      margin-bottom: 2.25rem;
+      line-height: 1.7;
+    }
+
+    .closing .download-actions {
+      justify-content: center;
+      margin-bottom: 1.15rem;
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--line);
+      padding: 1.75rem 0 2.5rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem 2rem;
+      font-size: 0.8rem;
+      color: var(--ink-muted);
+    }
+
+    .footer-meta {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+    }
+
+    /* ================= DOWNLOAD MODAL ================= */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(4, 5, 7, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.25rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s var(--ease-film);
+    }
+
+    .modal-backdrop.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .modal-dialog {
+      width: 100%;
+      max-width: 540px;
+      max-height: calc(100svh - 2.5rem);
+      overflow-y: auto;
+      background: #101115;
+      border: 1px solid var(--line-strong);
+      border-radius: 3px;
+      box-shadow: 0 40px 100px rgba(0, 0, 0, 0.85);
+      transform: translateY(14px) scale(0.985);
+      transition: transform 0.34s var(--ease-film);
+    }
+
+    .modal-backdrop.is-open .modal-dialog {
+      transform: translateY(0) scale(1);
+    }
+
+    .modal-header {
+      padding: 1.45rem 1.65rem 1.2rem;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .modal-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.69rem;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 0.3rem;
+    }
+
+    .modal-title {
+      font-size: 1.28rem;
+      font-weight: 500;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+
+    .modal-close {
+      width: 34px;
+      height: 34px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      color: var(--ink-soft);
+      transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+      flex-shrink: 0;
+    }
+
+    .modal-close:hover {
+      color: var(--ink);
+      border-color: var(--line-strong);
+      background: rgba(242, 239, 233, 0.06);
+    }
+
+    .modal-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-bottom: 1px solid var(--line);
+      background: rgba(242, 239, 233, 0.015);
+    }
+
+    .modal-tab {
+      padding: 0.9rem 1rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.55rem;
+      font-size: 0.88rem;
+      color: var(--ink-muted);
+      border-bottom: 2px solid transparent;
+      transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .modal-tab:hover {
+      color: var(--ink-soft);
+    }
+
+    .modal-tab.is-active {
+      color: var(--ink);
+      border-bottom-color: var(--accent);
+      background: rgba(242, 239, 233, 0.03);
+    }
+
+    .modal-tab svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    .modal-body {
+      padding: 1.5rem 1.65rem 1.65rem;
+    }
+
+    .release-notice {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+      padding: 0.88rem 1rem;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-line);
+      border-radius: 2px;
+      margin-bottom: 1.35rem;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      color: #f3dcc1;
+    }
+
+    .release-notice-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      margin-top: 0.45rem;
+      flex-shrink: 0;
+    }
+
+    .spec-list {
+      border-top: 1px solid var(--line);
+      margin-bottom: 1.35rem;
+    }
+
+    .spec-row {
+      display: grid;
+      grid-template-columns: 5.5rem 1fr;
+      gap: 1rem;
+      padding: 0.78rem 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 0.87rem;
+    }
+
+    .spec-key {
+      color: var(--ink-muted);
+    }
+
+    .spec-val {
+      color: var(--ink);
+      font-weight: 400;
+    }
+
+    .install-block-title {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      margin-bottom: 0.7rem;
+    }
+
+    .install-steps {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .install-steps li {
+      position: relative;
+      padding-left: 1.65rem;
+      font-size: 0.88rem;
+      line-height: 1.65;
+      color: var(--ink-soft);
+    }
+
+    .install-steps li span.step-idx {
+      position: absolute;
+      left: 0;
+      top: 0.05rem;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--accent);
+    }
+
+    .install-steps code {
+      font-family: var(--font-mono);
+      font-size: 0.82em;
+      color: var(--ink);
+      background: rgba(242, 239, 233, 0.08);
+      padding: 0.1rem 0.38rem;
+      border-radius: 2px;
+    }
+
+    .req-note {
+      font-size: 0.82rem;
+      line-height: 1.65;
+      color: var(--ink-muted);
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--line);
+    }
+
+    .req-note strong {
+      color: var(--ink-soft);
+      font-weight: 500;
+    }
+
+    .modal-footer {
+      padding: 1.1rem 1.65rem 1.35rem;
+      border-top: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      background: rgba(242, 239, 233, 0.015);
+    }
+
+    .btn-modal-download {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      padding: 0.68rem 1.15rem;
+      border-radius: 2px;
+      border: 1px solid var(--line);
+      background: rgba(242, 239, 233, 0.04);
+      color: var(--ink-muted);
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+
+    .btn-modal-dismiss {
+      padding: 0.68rem 1.2rem;
+      border-radius: 2px;
+      border: 1px solid var(--line-strong);
+      color: var(--ink);
+      font-size: 0.84rem;
+      transition: background-color 0.2s ease;
+    }
+
+    .btn-modal-dismiss:hover {
+      background: rgba(242, 239, 233, 0.08);
+    }
+
+    /* ================= SCROLL REVEAL ================= */
+    .reveal {
+      opacity: 0;
+      transform: translateY(18px);
+      transition: opacity 0.8s var(--ease-film), transform 0.8s var(--ease-film);
+    }
+
+    .reveal.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* ================= RESPONSIVE ================= */
+    @media (max-width: 1080px) {
+      .hero-inner {
+        grid-template-columns: 1fr;
+        gap: 2rem;
+      }
+
+
+      .section-head {
+        grid-template-columns: 1fr;
+        gap: 1rem;
+      }
+
+      .pillars-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 2rem 2rem;
+      }
+
+      .stock-rail {
+        grid-template-columns: repeat(5, minmax(175px, 1fr));
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+      }
+
+      .stock-rail::-webkit-scrollbar {
+        display: none;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .brand-ver,
+      .nav-links {
+        display: none;
+      }
+
+      .hero {
+        min-height: 100svh;
+      }
+
+
+
+      .hero-inner {
+        padding-top: 5.5rem;
+        padding-bottom: 2rem;
+        gap: 1.65rem;
+      }
+
+      .hero-eyebrow {
+        font-size: 0.68rem;
+        margin-bottom: 0.85rem;
+      }
+
+      .hero-title {
+        font-size: clamp(2rem, 9.2vw, 2.65rem);
+        margin-bottom: 0.85rem;
+      }
+
+      .hero-lead {
+        font-size: 0.92rem;
+        margin-bottom: 1.4rem;
+      }
+
+      .download-actions {
+        flex-direction: column;
+        width: 100%;
+      }
+
+      .dl-btn {
+        width: 100%;
+        min-width: 0;
+        justify-content: flex-start;
+        padding: 0.82rem 1.15rem;
+      }
+
+
+
+
+
+
+      .compare-badge {
+        top: 0.7rem;
+        padding: 0.28rem 0.55rem;
+        font-size: 0.64rem;
+      }
+
+      .compare-badge--left { left: 0.7rem; }
+      .compare-badge--right { right: 0.7rem; }
+
+      .compare-handle {
+        width: 38px;
+        height: 38px;
+      }
+
+      .pillars-grid {
+        grid-template-columns: 1fr;
+        gap: 1.85rem;
+      }
+
+      .modal-backdrop {
+        align-items: flex-end;
+        padding: 0;
+      }
+
+      .modal-dialog {
+        max-width: 100%;
+        max-height: 90svh;
+        border-left: none;
+        border-right: none;
+        border-bottom: none;
+        border-radius: 10px 10px 0 0;
+      }
+
+      .modal-header,
+      .modal-body,
+      .modal-footer {
+        padding-inline: 1.25rem;
+      }
+
+      .spec-row {
+        grid-template-columns: 4.8rem 1fr;
+      }
+
+      .modal-footer {
+        flex-direction: column-reverse;
+        align-items: stretch;
+      }
+
+      .btn-modal-download,
+      .btn-modal-dismiss {
+        justify-content: center;
+        text-align: center;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .compare-meta-bar { flex-wrap: wrap; }
+      .compare-badge--right em { display: none; }
+      .studio-caption, .footer-inner { flex-wrap: wrap; gap: .5rem; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+
+
+
+      .reveal {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+    }
+    /* Koma Studio's glass material and rounded toolbar controls. */
+    :root {
+      --bg: #0b0c0f;
+      --ink: rgba(255,255,255,.96);
+      --accent: #ffc19e;
+      --glass-fill: rgba(26,28,34,.44);
+      --glass-rim: rgba(255,255,255,.18);
+      --glass-sheen: linear-gradient(165deg, rgba(255,255,255,.16), rgba(255,255,255,.03) 36%, transparent 68%, rgba(255,255,255,.07));
+      --glass-shadow: 0 18px 48px rgba(0,0,0,.33), inset 0 1px 0 rgba(255,255,255,.24), inset 0 -1px 0 rgba(255,255,255,.06);
+      --glass-ease: cubic-bezier(.2,.8,.2,1);
+    }
+    .site-header {padding-block:1.65rem;pointer-events:none}
+    .site-header > * {pointer-events:auto}
+    .site-header.is-scrolled {background:none;border:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+    .brand-link,.nav-group,.dl-btn,.reel-index,.compare-badge,.compare-handle,.ghost-action,.btn-modal-dismiss,.modal-close,.stock-rail,.modal-dialog {
+      border:1px solid var(--glass-rim);
+      border-radius:999px;
+      background:var(--glass-sheen),var(--glass-fill);
+      box-shadow:var(--glass-shadow);
+      backdrop-filter:blur(14px) saturate(165%);
+      -webkit-backdrop-filter:blur(14px) saturate(165%);
+    }
+    .brand-link {padding: .75rem 1.18rem}
+    .nav-group {gap:1.5rem;padding:.32rem .32rem .32rem 1.55rem}
+    .nav-links {gap:1.5rem}
+    .nav-links a {color:rgba(255,255,255,.86)}
+    .nav-cta,.modal-tab.is-active,.stock-tab.is-active {
+      border:1px solid rgba(255,255,255,.24);background:rgba(255,255,255,.15);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.19),0 3px 12px #09080d24;
+      border-radius:999px;
+    }
+    .nav-cta:hover,.dl-btn:hover,.ghost-action:hover,.btn-modal-dismiss:hover,.modal-close:hover{
+      color:white;background:var(--glass-sheen),rgba(64,60,65,.54);border-color:rgba(255,255,255,.48);
+    }
+    .hero-inner {padding-bottom:clamp(3rem,8svh,7rem)}
+    .hero-copy .download-actions {margin:0}
+    .hero-title {font-weight:550;line-height:1.18;letter-spacing:.01em}
+    .hero-title .dim-line {font-weight:300;color:var(--ink)}
+    .hero-eyebrow {font-family:var(--font-sans);font-size:.83rem;letter-spacing:.17em}
+    .hero-lead {color:rgba(255,255,255,.85)}
+    .dl-btn {padding:.9rem 1.65rem;gap:.9rem;transition:background-color .25s,transform .38s var(--glass-ease)}
+    .dl-btn--primary {color:#201c1c;background:var(--glass-sheen),rgba(255,248,242,.88);border-color:#fff9}
+    .dl-btn--primary:hover {color:#141116;background:#fffbf7}
+    .dl-btn:active {transform:scale(.975)}
+    .dl-btn-meta {opacity:.8}
+    .compare-stage,.studio-plate,.studio-frame,.studio-frame img,.modal-dialog {border-radius:26px}
+    .compare-meta-bar {border:0;gap:12px}
+    .stock-rail {padding:6px;gap:3px;border-radius:26px}
+    .stock-tab,.stock-tab.is-active {border-radius:21px;scroll-snap-align:start}
+    .stock-tab,.stock-tab:last-child {border:1px solid transparent}
+    .stock-tab.is-active {border:1px solid #fff3}
+    .stock-rail {scroll-snap-type:x proximity}
+    .modal-dialog {background:var(--glass-sheen),rgba(16,17,21,.85);backdrop-filter:blur(32px) saturate(185%);-webkit-backdrop-filter:blur(32px) saturate(185%)}
+    .modal-tabs {padding:4px;margin:16px 20px 0;border-radius:999px;border:1px solid var(--glass-rim);background:#09080a55}
+    .modal-tab {border:1px solid transparent;border-radius:999px;padding-block:.6rem}
+    .btn-modal-download {border-radius:999px}
+    .release-notice {border-radius:15px}
+    @media (max-width:1080px){
+      .hero-inner {gap:1.7rem}
+    }
+    @media (max-width:720px){
+      .site-header {padding-block:1.1rem}
+      .brand-link {padding:.6rem .95rem}
+      .koma-logo {height:21px}
+      .nav-group {padding:0}
+      .nav-cta {background:none;border-color:transparent;box-shadow:none;padding:.62rem 1rem}
+      .hero-inner {gap:1.4rem;padding-bottom:1.55rem}
+      .hero-title {font-size:clamp(2rem,10.5vw,3.4rem)}
+      .hero-lead {margin-bottom:1.25rem}
+      .hero-eyebrow {font-size:.7rem}
+      .download-actions {display:grid;grid-template-columns:1fr 1fr;gap:.55rem}
+      .dl-btn {padding:.78rem .2rem;gap:.42rem;justify-content:center}
+      .dl-btn-icon {width:16px;height:16px}
+      .dl-btn-label {font-size:.81rem;letter-spacing:0}
+      .dl-btn-meta {font-size:.62rem;letter-spacing:0}
+      .modal-dialog {border-radius:26px 26px 0 0}
+      .compare-stage,.studio-plate,.studio-frame,.studio-frame img {border-radius:18px}
+    }
+    @media(max-width:360px){
+      .dl-btn-icon {display:none}
+      .dl-btn-meta {font-size:.58rem}
+    }
+    .hero {
+      justify-content:center;isolation:isolate;
+      background:radial-gradient(ellipse 46% 80% at 92% 9%,#87432955,transparent 92%),
+        radial-gradient(ellipse 54% 65% at 61% 47%,#522e26 0%,#231b1c 49%,transparent 87%),
+        radial-gradient(ellipse 80% 50% at 15% 100%,#18202c,transparent 80%),#0a0a0e;
+    }
+    .light {
+      position:absolute;top:48%;left:72%;width:90%;aspect-ratio:1;
+      margin:-45% 0 0 -45%;pointer-events:none;
+      background:radial-gradient(closest-side,#ff834038,transparent 88%);
+      transition:transform 1.2s var(--glass-ease);
+    }
+    .roll {
+      position:absolute;top:50%;left:68%;width:max(80vw,min(142svh,98vw));max-width:none;
+      transform:translate(-28%,-50%);user-select:none;
+      filter:drop-shadow(-1vw 3vw 2.8vw #09050877);
+    }
+    .hero-inner {display:block;padding-block:8rem;pointer-events:none}
+    .hero-copy {width:max-content;max-width:48vw;pointer-events:auto;margin-left:2vw}
+    .hero-title {font:600 clamp(96px,11vw,184px)/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:-.077em;margin:0 0 .16em -.054em;color:#fff8ee}
+    .hero-lead {font-size:clamp(18px,1.6vw,26px);font-weight:400;margin-bottom:2.5rem;letter-spacing:.04em;color:#f3ebe3}
+    .hero-eyebrow {font:500 12px var(--font-mono);letter-spacing:.18em;margin:0 0 1.25rem}
+    .hero-copy .dl-btn {min-width:0; padding:1rem clamp(14px,1.45vw,26px)}
+    .hero-copy .dl-btn-label {letter-spacing:0}
+    .scroll-cue {position:absolute;bottom:5svh;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;color:#fffc;font-size:13px;letter-spacing:.08em}
+    .scroll-cue svg {width:32px;height:32px;padding:6px;border:1px solid var(--glass-rim);border-radius:50%;background:var(--glass-sheen);transition:transform .4s var(--glass-ease)}
+    .scroll-cue:hover svg {transform:translateY(4px)}
+    .compare-divider {width:2px;box-shadow:0 0 14px #000a}
+    .compare-handle {width:34px;height:34px;border:1.5px solid #ffffffb8;background:rgba(20,22,28,.52);box-shadow:0 8px 24px #0008,inset 0 1px 1px #fff9}
+    .compare-badge {font-family:var(--font-sans);font-weight:600;letter-spacing:.04em;text-transform:none;font-size:.78rem}
+    .compare-badge--right {max-width:62%}
+
+
+
+    #compare {padding:6.25rem 0 4rem}
+    #compare .section-head {margin-bottom:1.7rem}
+    #compare .section-kicker {display:none}
+    #compare .section-title {font-size:clamp(1.6rem,2.5vw,2.6rem)}
+
+    .stock-tab {padding:.85rem 1rem;flex-direction:row;align-items:center;gap:.7rem}
+    .stock-tab img {width:clamp(38px,3.8vw,64px);height:48px;object-fit:cover;border-radius:11px}
+    .stock-name,.stock-scene {display:block}
+    .stock-scene {margin-top:.25rem}
+    .stock-tab.is-active img {box-shadow:0 0 0 1px #fff9}
+    @media (max-width:1100px) {
+      .hero-copy .download-actions {gap:8px}
+      .hero-copy .dl-btn {gap:8px;padding:.86rem .9rem}
+      .hero-copy .dl-btn-label {font-size:.82rem}
+      .hero-copy .dl-btn-meta {font-size:.59rem}
+      .hero-copy .dl-btn-icon {width:16px;height:16px}
+      .stock-rail {grid-template-columns:repeat(5,minmax(205px,1fr));overflow-x:auto}
+    }
+    @media (max-width:900px), (max-aspect-ratio: 9/10) {
+      .hero {min-height:max(700px,100svh);justify-content:flex-end}
+      .hero-inner {padding:0 var(--gutter) max(100px,12svh)}
+      .hero-copy {text-align:center;max-width:100%;margin:auto}
+      .hero-title {font-size:clamp(76px,10svh,112px);margin:0 0 .12em}
+      .hero-lead {font-size:clamp(16px,2.2svh,24px);margin-bottom:1.5rem}
+      .hero-eyebrow {display:none}
+      .roll {left:49%;width:min(90svh,175vw);top:32%}
+      .light {left:52%;width:150%;margin:-75%;top:30%}
+      .scroll-cue {bottom:3svh}
+      .hero-copy .download-actions {justify-content:center}
+    }
+    @media (max-width:720px) {
+      .hero-copy {width:100%}
+      .hero-inner {padding-bottom: max(92px,12svh)}
+      .hero-copy .dl-btn {padding:.85rem 0;gap:.4rem}
+      .hero-copy .dl-btn-label {font-size:.78rem}
+      .hero-copy .dl-btn-meta {font-size:.6rem}
+
+      .compare-badge {font-size:.65rem}
+      #compare {padding:5.5rem 0 2.5rem}
+      #compare .section-head {gap:.55rem;margin-bottom:1.25rem}
+      #compare .section-desc {font-size:.85rem}
+      .stock-rail {grid-template-columns:repeat(5, minmax(0,1fr));padding:5px;gap:4px;border-radius:19px}
+      .stock-tab,.stock-tab.is-active {padding:2px;border-radius:14px;min-width:0}
+      .stock-tab img {width:100%;height:clamp(41px,12vw,66px)}
+      .stock-tab .stock-info {display:none}
+      .compare-note {gap:4px}
+      .compare-note-copy {font-size:.8rem}
+      .compare-meta-bar {padding:1rem 0}
+      .compare-tools {width:100%;justify-content:space-between}
+      .ghost-action {padding:.6rem 1.1rem}
+    }
+    @media (max-height:760px) and (max-width:900px) {
+      .roll {width:min(145vw,620px);top:30%}
+      .hero-title {font-size:68px}
+    }
+  </style>
+  <link rel="stylesheet" href="motion.css">
+  <style>
+    .release-notice a,.footer-inner a {text-decoration:underline;text-underline-offset:4px}
+    .footer-inner a:hover,.release-notice a:hover {color:#ffcf97}
+    .btn-modal-download {background:var(--glass-sheen),#f7eadd;color:#201c1c;font-weight:600}
+    .btn-modal-download:hover {background:#fff}
+    .modal-dialog {overscroll-behavior:contain}
+    .modal-footer {position:sticky;bottom:0;background:rgba(22,22,26,.96);backdrop-filter:blur(16px)}
+    @media (max-width:720px) {
+      .modal-footer {flex-direction:row;align-items:center;gap:8px;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+      .modal-footer .btn-modal-download {flex:1;padding:.8rem .35rem}
+      .modal-footer .btn-modal-dismiss {padding:.8rem 1rem}
+    }
+    .modal-tab,.btn-modal-download,.nav-cta {white-space:nowrap}
+  </style>
+  <noscript><style>
+    .reveal {opacity:1;transform:none}
+    .nav-cta,.stock-rail,.ghost-action,.example-tabs,.compare-handle,.ref-button {display:none!important}
+  </style></noscript>
+</head>
+<body>
+  <div class="film-grain" aria-hidden="true"></div>
+
+  <!-- Top Navigation -->
+  <header class="site-header" id="siteHeader">
+    <a href="#top" class="brand-link" aria-label="Koma 首页">
+      <svg class="koma-logo" viewBox="0 0 110 27" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <clipPath id="koma-k-clip">
+            <rect x="32" y="4.5" width="17" height="18"/>
+          </clipPath>
+        </defs>
+        <!-- 35mm cinema frame emblem -->
+        <rect x="1.2" y="5.5" width="20.6" height="15.5" rx="1.2" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.88"/>
+        <line x1="5.2" y1="5.5" x2="5.2" y2="21" stroke="currentColor" stroke-width="1" stroke-opacity="0.28"/>
+        <line x1="17.8" y1="5.5" x2="17.8" y2="21" stroke="currentColor" stroke-width="1" stroke-opacity="0.28"/>
+        <circle cx="11.5" cy="13.25" r="2.2" fill="#D49B63"/>
+        <!-- Bespoke Koma wordmark -->
+        <path d="M34 4.5V22.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="butt"/>
+        <g clip-path="url(#koma-k-clip)">
+          <path d="M45.8 4.2L34.7 14.3" stroke="currentColor" stroke-width="2.05" stroke-linecap="butt"/>
+          <path d="M38.2 11.2L46.3 23" stroke="currentColor" stroke-width="2.05" stroke-linecap="butt"/>
+        </g>
+        <rect x="51.5" y="10.5" width="12" height="11" rx="4.4" stroke="currentColor" stroke-width="2"/>
+        <path d="M70 9.5V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+        <path d="M70 15C70 11.4 72.3 10.5 74.8 10.5C77.5 10.5 79.3 12 79.3 15.2V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+        <path d="M79.3 15C79.3 11.4 81.6 10.5 84.1 10.5C86.8 10.5 88.6 12 88.6 15.2V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+        <circle cx="100.3" cy="16" r="5.5" stroke="currentColor" stroke-width="2"/>
+        <path d="M105.8 9.5V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+      </svg>
+      <span class="brand-ver"><span data-version>1.3.2</span></span>
+    </a>
+
+    <nav class="nav-group" aria-label="主导航">
+      <ul class="nav-links">
+        <li><a href="#compare">原片对比</a></li>
+        <li><a href="#agent">AI 仿色</a></li>
+        <li><a href="#craft">暗房工艺</a></li>
+      </ul>
+      <button type="button" class="nav-cta" data-open-download="auto" aria-haspopup="dialog" aria-controls="downloadModal">下载与安装</button>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- ================= ACT I: CINEMA HERO ================= -->
+    <div class="sequence">
+    <section class="hero" aria-label="Koma 你的 AI 数字暗房">
+      <div class="light" aria-hidden="true"></div>
+      <canvas class="film-canvas" aria-hidden="true"></canvas>
+      <div class="intertitle" aria-hidden="true"><span class="print-title">Contact Sheet</span>接触印样</div>
+      <div class="frame-counter" aria-hidden="true"><span>135 / 36</span><span class="film-ticks"><i></i></span><span class="count">01</span></div>
+      <img class="roll" src="assets/koma-400.webp" alt="印有 Koma 字样的 35 毫米胶卷，一段琥珀色底片从卷盒中展开" fetchpriority="high">
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <div class="hero-eyebrow">Digital Film Darkroom</div>
+          <h1 class="hero-title">Koma</h1>
+          <p class="hero-lead">你的 AI 数字暗房，内置 <b>35</b> 款胶片。</p>
+          <div class="download-actions">
+            <a class="dl-btn dl-btn--primary" data-download="macos" href="https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip">
+              <svg class="dl-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/>
+              </svg>
+              <span class="dl-btn-text">
+                <span class="dl-btn-label">免费下载 macOS 版</span>
+                <span class="dl-btn-meta">Apple Silicon · <span data-size="macos">110 MiB</span></span>
+              </span>
+            </a>
+
+            <a class="dl-btn dl-btn--secondary" data-download="windows" href="https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-Windows-x64.zip">
+              <svg class="dl-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 4.65 10.95 3.5v7.65H3V4.65zm8.95-1.3L21 2v9.15h-9.05V3.35zM3 12.15h7.95v7.65L3 18.65v-6.5zm8.95 0H21V21.3l-9.05-1.35v-7.8z"/>
+              </svg>
+              <span class="dl-btn-text">
+                <span class="dl-btn-label">免费下载 Windows 版</span>
+                <span class="dl-btn-meta">Windows x64 · <span data-size="windows">199 MiB</span></span>
+              </span>
+            </a>
+          </div>
+
+        </div>
+      </div>
+      <a class="scroll-cue" href="#compare">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5" aria-hidden="true"><path d="M12 3v17M5 13l7 7 7-7"/></svg>
+        查看原片对比
+      </a>
+    </section>
+
+    </div>
+    <!-- ================= ACT II: BEFORE / AFTER COMPARE ================= -->
+    <section class="section section--bordered" id="compare">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="section-kicker">01 / DARKROOM COMPARISON</span>
+            <h2 class="section-title">显影前后<em>Before &amp; After</em></h2>
+          </div>
+          <p class="section-desc">
+            左右拖动分界线，对比数码原图与胶片成片。
+          </p>
+        </div>
+
+        <div class="compare-shell reveal">
+          <div class="compare-mat">
+          <div
+            class="compare-stage"
+            id="compareStage"
+            tabindex="0"
+            role="slider"
+            aria-label="拖动对比数码原片与胶片显影效果"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="50"
+            style="--split: 50%; --photo-ratio: 1.77777778;"
+          >
+            <img class="compare-img compare-img--after" id="compareAfter" src="assets/02-after.webp" alt="Kodak Ektar 100 胶片显影效果" draggable="false">
+            <div class="compare-before-clip" id="compareClip">
+              <img class="compare-img compare-img--before" fetchpriority="low" id="compareBefore" src="assets/02-before.webp" alt="数码原片" draggable="false">
+            </div>
+
+            <div class="compare-divider" id="compareDivider" aria-hidden="true">
+              <div class="compare-handle">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 7l-5 5 5 5"/>
+                  <path d="M15 7l5 5-5 5"/>
+                </svg>
+              </div>
+            </div>
+
+            <div class="compare-badge compare-badge--left" id="badgeLeft">数码原图</div>
+            <div class="compare-badge compare-badge--right" id="badgeRight"><span id="badgeStock">Kodak Ektar 100</span></div>
+          </div>
+
+          </div>
+          <div class="compare-meta-bar">
+            <div class="compare-note">
+              <span class="compare-note-title" id="compareNoteTitle">落日海湾 · Kodak Ektar 100</span>
+              <span class="compare-note-copy" id="compareNoteCopy">夕阳下的屋顶更暖，海水也多了一层青蓝。</span>
+            </div>
+
+            <div class="compare-tools">
+              <button type="button" class="ghost-action" id="holdBeforeBtn">按住看原片</button>
+              <button type="button" class="ghost-action" id="resetSplitBtn">居中</button>
+            </div>
+          </div>
+
+          <div class="stock-rail" role="tablist" aria-label="选择对比样张与胶片">
+            <button type="button" class="stock-tab is-active" role="tab" aria-selected="true" data-compare-pick="0" aria-label="落日海湾 · Kodak Ektar 100">
+              <img src="assets/02-thumb.webp" alt="" loading="lazy">
+              <span class="stock-info"><span class="stock-name">Kodak Ektar 100</span><span class="stock-scene">落日海湾</span></span>
+            </button>
+
+            <button type="button" class="stock-tab" role="tab" aria-selected="false" data-compare-pick="1" aria-label="城市夜街 · CineStill 800T">
+              <img src="assets/01-thumb.webp" alt="" loading="lazy">
+              <span class="stock-info"><span class="stock-name">CineStill 800T</span><span class="stock-scene">城市夜街</span></span>
+            </button>
+
+            <button type="button" class="stock-tab" role="tab" aria-selected="false" data-compare-pick="2" aria-label="黑胶唱片店 · Kodak Portra 800">
+              <img src="assets/04-thumb.webp" alt="" loading="lazy">
+              <span class="stock-info"><span class="stock-name">Kodak Portra 800</span><span class="stock-scene">黑胶唱片店</span></span>
+            </button>
+
+            <button type="button" class="stock-tab" role="tab" aria-selected="false" data-compare-pick="3" aria-label="上海梧桐 · Kodak Gold 200">
+              <img src="assets/06-thumb.webp" alt="" loading="lazy">
+              <span class="stock-info"><span class="stock-name">Kodak Gold 200</span><span class="stock-scene">上海梧桐</span></span>
+            </button>
+
+            <button type="button" class="stock-tab" role="tab" aria-selected="false" data-compare-pick="4" aria-label="森林公路 · Fujifilm Eterna 250D">
+              <img src="assets/09-thumb.webp" alt="" loading="lazy">
+              <span class="stock-info"><span class="stock-name">Fujifilm Eterna 250D</span><span class="stock-scene">森林公路</span></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT III: Reference matching with a connected AI agent -->
+    <section id="agent" class="section section--bordered" aria-labelledby="agentTitle">
+      <div class="container agent-layout">
+        <div class="agent-copy">
+          <span class="section-kicker">02 / AI AGENT &nbsp; · &nbsp; macOS</span>
+          <h2 class="section-title" id="agentTitle">给 AI 一张参考图</h2>
+          <p class="section-desc">把喜欢的照片发给能看图的 AI 助手。它会拆解光影、色温和明暗对比，再调用 Koma 的胶片、曲线和蒙版工具，给你的原片调色。</p>
+          <div class="agent-instruction">
+            <button class="ref-button" type="button" aria-label="查看灯笼夜景参考图">
+              <img src="assets/lanterns.webp" alt="暖光下的居酒屋灯笼" loading="lazy">
+              <span>参考图</span>
+            </button>
+            <blockquote>“参考这张夜景的暖光，帮我调一下唱片店的人像。肤色自然一点，白裙别染黄。”</blockquote>
+          </div>
+          <p class="section-desc">你也可以直接描述想要的感觉。先看试调，再让 AI 继续改，或自己接手微调每一项参数。</p>
+          <details class="connect">
+            <summary>如何连接我的 AI 助手？</summary>
+            <p>在 Mac 上打开 Koma，选择「文件 → 连接 AI 助手」，选中你的客户端并按提示完成配置。需要分析照片时，选用支持图像输入的模型，按需开启预览图访问。</p>
+            <p>使用云端模型时，助手可能会把预览图发送给模型提供方。Windows 版暂不支持连接 Agent。</p>
+            <p><a style="color:var(--accent);text-decoration:underline" href="https://github.com/Filtain/Koma/blob/v1.3.2/docs/Agent.md">查看 Koma 1.3.2 的 Agent 配置指南 ↗</a></p>
+          </details>
+        </div>
+        <figure class="agent-example" aria-label="参考图仿色示例">
+          <div class="example-photos">
+            <img src="assets/lanterns.webp" alt="参考图，灯笼下的暖色夜景" loading="lazy">
+            <img src="assets/04-before.webp" alt="原片，唱片店内的人像" loading="lazy">
+            <img src="assets/04-after.webp" alt="试调示例，暖色光线和白色连衣裙" loading="lazy" class="selected">
+          </div>
+          <div class="example-tabs" role="group" aria-label="切换示例照片">
+            <button type="button" aria-pressed="false">参考图</button>
+            <button type="button" aria-pressed="false">人像原片</button>
+            <button type="button" aria-pressed="true">仿色示例</button>
+          </div>
+          <figcaption aria-live="polite">仿色效果示意。灯光和唱片墙偏暖，白裙和阴影里留了一点冷色。</figcaption>
+        </figure>
+        <div class="agent-support">
+          <p><b>原生 Agent 接口</b><span>MCP · CLI · Python SDK</span></p>
+          <p>macOS 版可连接 Claude、Codex、Cursor、腾讯 WorkBuddy、豆包工作台等 AI 助手。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACT IV: DARKROOM CRAFT & STUDIO ================= -->
+    <section class="section section--bordered" id="craft">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="section-kicker">03 / THE DARKROOM WORKFLOW</span>
+            <h2 class="section-title">从 RAW 到印相<em>In the Darkroom</em></h2>
+          </div>
+          <p class="section-desc">
+            选一卷胶片，调整曝光和局部光线，再挑一张相纸。每一步都可以回头修改，原片始终保留。
+          </p>
+        </div>
+
+        <figure class="studio-plate reveal">
+          <div class="studio-frame">
+            <img src="assets/studio.webp" alt="Koma 暗房软件界面实景" loading="lazy">
+          </div>
+          <figcaption class="studio-caption">
+            <span>KOMA DARKROOM WORKSPACE</span>
+            <span>RAW DEVELOP · FILM EMULSION · AI MASK · PRINT</span>
+          </figcaption>
+        </figure>
+
+        <div class="pillars-grid reveal">
+          <article class="pillar">
+            <span class="pillar-index">01</span>
+            <h3 class="pillar-title">35 款物理胶片</h3>
+            <p class="pillar-desc">从彩色负片、反转片、电影卷到黑白胶片，每款都有自己的感光曲线。</p>
+          </article>
+
+          <article class="pillar">
+            <span class="pillar-index">02</span>
+            <h3 class="pillar-title">原生 RAW 显影</h3>
+            <p class="pillar-desc">直接打开相机 RAW 文件，调整曝光和白平衡，找回高光里的细节。</p>
+          </article>
+
+          <article class="pillar">
+            <span class="pillar-index">03</span>
+            <h3 class="pillar-title">AI 局部蒙版</h3>
+            <p class="pillar-desc">自动选出主体或天空。压暗天空时，也能保留人物脸上的光。</p>
+          </article>
+
+          <article class="pillar">
+            <span class="pillar-index">04</span>
+            <h3 class="pillar-title">暗房印相工艺</h3>
+            <p class="pillar-desc">调整放大机曝光，比较光面、绒面和哑光相纸的成像效果。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACT V: QUIET CLOSING CTA ================= -->
+    <section class="closing" aria-label="下载 Koma">
+      <div class="container">
+        <div class="closing-inner reveal">
+          <svg class="closing-logo" viewBox="0 0 110 27" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <clipPath id="koma-k-clip-footer">
+                <rect x="32" y="4.5" width="17" height="18"/>
+              </clipPath>
+            </defs>
+            <rect x="1.2" y="5.5" width="20.6" height="15.5" rx="1.2" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.88"/>
+            <line x1="5.2" y1="5.5" x2="5.2" y2="21" stroke="currentColor" stroke-width="1" stroke-opacity="0.28"/>
+            <line x1="17.8" y1="5.5" x2="17.8" y2="21" stroke="currentColor" stroke-width="1" stroke-opacity="0.28"/>
+            <circle cx="11.5" cy="13.25" r="2.2" fill="#D49B63"/>
+            <path d="M34 4.5V22.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="butt"/>
+            <g clip-path="url(#koma-k-clip-footer)">
+              <path d="M45.8 4.2L34.7 14.3" stroke="currentColor" stroke-width="2.05" stroke-linecap="butt"/>
+              <path d="M38.2 11.2L46.3 23" stroke="currentColor" stroke-width="2.05" stroke-linecap="butt"/>
+            </g>
+            <rect x="51.5" y="10.5" width="12" height="11" rx="4.4" stroke="currentColor" stroke-width="2"/>
+            <path d="M70 9.5V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+            <path d="M70 15C70 11.4 72.3 10.5 74.8 10.5C77.5 10.5 79.3 12 79.3 15.2V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+            <path d="M79.3 15C79.3 11.4 81.6 10.5 84.1 10.5C86.8 10.5 88.6 12 88.6 15.2V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+            <circle cx="100.3" cy="16" r="5.5" stroke="currentColor" stroke-width="2"/>
+            <path d="M105.8 9.5V22.5" stroke="currentColor" stroke-width="2" stroke-linecap="butt"/>
+          </svg>
+
+          <h2 class="closing-title">你的桌面暗房。</h2>
+          <p class="closing-sub">
+            Koma <span data-version>1.3.2</span> · 免费提供给每一位摄影与胶片爱好者。<br>
+            支持 macOS 14+ Apple Silicon 与 Windows x64。
+          </p>
+
+          <div class="download-actions">
+            <a class="dl-btn dl-btn--primary" data-download="macos" href="https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip">
+              <svg class="dl-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/>
+              </svg>
+              <span class="dl-btn-text">
+                <span class="dl-btn-label">免费下载 macOS 版</span>
+                <span class="dl-btn-meta">Apple Silicon · <span data-size="macos">110 MiB</span></span>
+              </span>
+            </a>
+
+            <a class="dl-btn dl-btn--secondary" data-download="windows" href="https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-Windows-x64.zip">
+              <svg class="dl-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 4.65 10.95 3.5v7.65H3V4.65zm8.95-1.3L21 2v9.15h-9.05V3.35zM3 12.15h7.95v7.65L3 18.65v-6.5zm8.95 0H21V21.3l-9.05-1.35v-7.8z"/>
+              </svg>
+              <span class="dl-btn-text">
+                <span class="dl-btn-label">免费下载 Windows 版</span>
+                <span class="dl-btn-meta">Windows x64 · <span data-size="windows">199 MiB</span></span>
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-inner">
+        <span>Koma — 免费物理胶片暗房软件</span>
+        <span class="footer-meta"><a data-notes href="https://github.com/Filtain/Koma/releases/tag/v1.3.2">版本说明</a> · <a href="https://github.com/Filtain/Koma/releases">历史版本</a> · <a href="https://github.com/Filtain/Koma">GitHub</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ================= DOWNLOAD AND INSTALLATION ================= -->
+  <div class="modal-backdrop" id="downloadModal" inert aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <div>
+          <div class="modal-kicker">KOMA <span data-version>1.3.2</span> · 免费下载</div>
+          <h3 class="modal-title" id="modalTitle">获取 Koma 桌面暗房</h3>
+        </div>
+        <button type="button" class="modal-close" id="modalCloseBtn" aria-label="关闭下载对话框">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-tabs" role="tablist" aria-label="选择操作系统平台">
+        <button type="button" class="modal-tab is-active" role="tab" aria-selected="true" id="tabMacos" data-modal-os="macos" aria-controls="osPanelMacos">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/>
+          </svg>
+          <span>macOS</span>
+        </button>
+        <button type="button" class="modal-tab" role="tab" aria-selected="false" id="tabWindows" data-modal-os="windows" aria-controls="osPanelWindows">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3 4.65 10.95 3.5v7.65H3V4.65zm8.95-1.3L21 2v9.15h-9.05V3.35zM3 12.15h7.95v7.65L3 18.65v-6.5zm8.95 0H21V21.3l-9.05-1.35v-7.8z"/>
+          </svg>
+          <span>Windows</span>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="release-notice" role="status">
+          <span class="release-notice-dot" aria-hidden="true"></span>
+          <span>升级前请分别备份图库和原片。<br><a data-checksums href="https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS">SHA-256 校验文件</a> · <a data-notes href="https://github.com/Filtain/Koma/releases/tag/v1.3.2">版本说明</a></span>
+        </div>
+
+        <!-- macOS Panel -->
+        <div id="osPanelMacos" data-os-panel="macos" role="tabpanel" aria-labelledby="tabMacos">
+          <div class="spec-list">
+            <div class="spec-row">
+              <span class="spec-key">软件版本</span>
+              <span class="spec-val mono">Koma <span data-version>1.3.2</span>（免费）</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-key">适用平台</span>
+              <span class="spec-val">macOS 14+ · Apple Silicon（M 系列芯片）</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-key">安装包格式</span>
+              <span class="spec-val mono">ZIP 压缩包 · 约 <span data-size="macos">110 MiB</span></span>
+            </div>
+          </div>
+
+          <div class="install-block-title">安装说明</div>
+          <ol class="install-steps">
+            <li><span class="step-idx">01</span>双击解压下载得到的 ZIP 压缩包。</li>
+            <li><span class="step-idx">02</span>解压后直接打开 <code>Koma.app</code>，或将其移至「应用程序」文件夹后运行。</li>
+          </ol>
+
+          <p class="req-note">
+            <strong>系统要求：</strong>macOS 14 (Sonoma) 及以上版本，配备 Apple Silicon 处理器。<span data-signing>此版本采用本地签名，未经 Apple 公证。</span>
+          </p>
+        </div>
+
+        <!-- Windows Panel -->
+        <div id="osPanelWindows" data-os-panel="windows" role="tabpanel" aria-labelledby="tabWindows" hidden>
+          <div class="spec-list">
+            <div class="spec-row">
+              <span class="spec-key">软件版本</span>
+              <span class="spec-val mono">Koma <span data-version>1.3.2</span>（免费）</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-key">适用平台</span>
+              <span class="spec-val">Windows x64（64 位桌面系统）</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-key">安装包格式</span>
+              <span class="spec-val mono">ZIP 压缩包 · 约 <span data-size="windows">199 MiB</span></span>
+            </div>
+          </div>
+
+          <div class="install-block-title">安装说明</div>
+          <ol class="install-steps">
+            <li><span class="step-idx">01</span>将 ZIP 压缩包<strong>完整解压</strong>到本地目录（请勿在压缩包预览窗口内直接运行）。</li>
+            <li><span class="step-idx">02</span>进入解压后的目录，双击运行 <code>Koma.exe</code> 即可启动暗房。</li>
+          </ol>
+
+          <p class="req-note">
+            <strong>运行环境依赖：</strong>需已安装 <strong>WebView2</strong> 运行时、<strong>Visual C++ Redistributable (x64)</strong>，并具备支持 <strong>OpenCL 1.2</strong> 的显卡驱动。<span data-signing>此版本未做 Authenticode 签名。</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <a class="btn-modal-download" id="modalDownload" data-download="macos" href="https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip">下载 macOS 版 ZIP</a>
+        <button type="button" class="btn-modal-dismiss" id="modalDismissBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      /* ================= HEADER SCROLL STATE ================= */
+      const header = document.getElementById('siteHeader');
+      const syncHeader = () => {
+        header.classList.toggle('is-scrolled', window.scrollY > 36);
+      };
+      syncHeader();
+      window.addEventListener('scroll', syncHeader, { passive: true });
+
+      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!prefersReducedMotion && matchMedia('(pointer:fine)').matches) {
+        const hero = document.querySelector('.hero');
+        const light = hero.querySelector('.light');
+        hero.addEventListener('pointermove', e => {
+          const x = e.clientX / hero.clientWidth - .5;
+          const y = e.clientY / hero.clientHeight - .5;
+          light.style.transform = 'translate(' + x*36 + '%, ' + y*30 + '%)';
+        });
+        hero.addEventListener('pointerleave', () => {light.style.transform = ''});
+      }
+
+      /* ================= BEFORE / AFTER COMPARISON ================= */
+      const COMPARE_PAIRS = [
+        {
+          id: '02',
+          before: 'assets/02-before.webp',
+          after: 'assets/02-after.webp',
+          stock: 'Kodak Ektar 100',
+          title: '落日海湾 · Kodak Ektar 100',
+          copy: '夕阳下的屋顶更暖，海水也多了一层青蓝。'
+        },
+        {
+          id: '01',
+          before: 'assets/01-before.webp',
+          after: 'assets/01-after.webp',
+          stock: 'CineStill 800T',
+          title: '城市夜街 · CineStill 800T',
+          copy: '钨丝灯电影负片特性，暗夜青调与霓虹点光源的柔和红橙晕染。'
+        },
+        {
+          id: '04',
+          before: 'assets/04-before.webp',
+          after: 'assets/04-after.webp',
+          stock: 'Kodak Portra 800',
+          title: '黑胶唱片店 · Kodak Portra 800',
+          copy: '唱片墙映出暖色的光，阴影里还留着一点蓝。'
+        },
+        {
+          id: '06',
+          before: 'assets/06-before.webp',
+          after: 'assets/06-after.webp',
+          stock: 'Kodak Gold 200',
+          title: '上海秋日梧桐 · Kodak Gold 200',
+          copy: '经典日光彩色负片，金黄落叶与暖润肤色自然柔和地衔接。摄影 Louis D. Raymond / Unsplash。'
+        },
+        {
+          id: '09',
+          before: 'assets/09-before.webp',
+          after: 'assets/09-after.webp',
+          stock: 'Fujifilm Eterna 250D',
+          title: '森林公路 · Fujifilm Eterna 250D',
+          copy: '电影级宽容度与克制饱和，森林绿意与沥青暗部呈现银幕质感。'
+        }
+      ];
+
+      const compareStage = document.getElementById('compareStage');
+      const compareBefore = document.getElementById('compareBefore');
+      const compareAfter = document.getElementById('compareAfter');
+      const badgeLeft = document.getElementById('badgeLeft');
+      const badgeRight = document.getElementById('badgeRight');
+      const badgeStock = document.getElementById('badgeStock');
+      const compareNoteTitle = document.getElementById('compareNoteTitle');
+      const compareNoteCopy = document.getElementById('compareNoteCopy');
+      const stockTabs = Array.from(document.querySelectorAll('[data-compare-pick]'));
+      const holdBeforeBtn = document.getElementById('holdBeforeBtn');
+      const resetSplitBtn = document.getElementById('resetSplitBtn');
+
+      let splitPct = 50;
+      let savedSplitPct = 50;
+      let isDragging = false;
+      let activeCompareIndex = 0;
+      let swapToken = 0;
+
+      function applySplit(pct, animate) {
+        const clamped = Math.max(0, Math.min(100, pct));
+        splitPct = clamped;
+        if (animate && !prefersReducedMotion) {
+          compareStage.classList.add('is-animating');
+        } else {
+          compareStage.classList.remove('is-animating');
+        }
+        compareStage.style.setProperty('--split', clamped.toFixed(2) + '%');
+        compareStage.setAttribute('aria-valuenow', String(Math.round(clamped)));
+
+        badgeLeft.classList.toggle('is-hidden', clamped < 13);
+        badgeRight.classList.toggle('is-hidden', clamped > 87);
+      }
+
+      function updateSplitFromClientX(clientX, animate) {
+        const rect = compareStage.getBoundingClientRect();
+        if (!rect.width) return;
+        const pct = ((clientX - rect.left) / rect.width) * 100;
+        applySplit(pct, animate);
+      }
+
+      compareStage.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        isDragging = true;
+        compareStage.classList.add('is-dragging');
+        compareStage.setPointerCapture(e.pointerId);
+        updateSplitFromClientX(e.clientX, false);
+      });
+
+      compareStage.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        updateSplitFromClientX(e.clientX, false);
+      });
+
+      const endDrag = (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+        compareStage.classList.remove('is-dragging');
+        if (compareStage.hasPointerCapture(e.pointerId)) {
+          compareStage.releasePointerCapture(e.pointerId);
+        }
+      };
+
+      compareStage.addEventListener('pointerup', endDrag);
+      compareStage.addEventListener('pointercancel', endDrag);
+
+      compareStage.addEventListener('keydown', (e) => {
+        const step = e.shiftKey ? 10 : 3;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          applySplit(splitPct - step, false);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          applySplit(splitPct + step, false);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          applySplit(0, true);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          applySplit(100, true);
+        }
+      });
+
+      /* Hold to inspect original RAW */
+      holdBeforeBtn.addEventListener('blur', stopHoldBefore);
+      window.addEventListener('blur', stopHoldBefore);
+      function startHoldBefore() {
+        savedSplitPct = splitPct;
+        holdBeforeBtn.classList.add('is-pressed');
+        applySplit(100, true);
+      }
+
+      function stopHoldBefore() {
+        if (!holdBeforeBtn.classList.contains('is-pressed')) return;
+        holdBeforeBtn.classList.remove('is-pressed');
+        applySplit(savedSplitPct, true);
+      }
+
+      holdBeforeBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        holdBeforeBtn.setPointerCapture(e.pointerId);
+        startHoldBefore();
+      });
+      holdBeforeBtn.addEventListener('pointerup', stopHoldBefore);
+      holdBeforeBtn.addEventListener('pointercancel', stopHoldBefore);
+      holdBeforeBtn.addEventListener('keydown', (e) => {
+        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+          e.preventDefault();
+          startHoldBefore();
+        }
+      });
+      holdBeforeBtn.addEventListener('keyup', (e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          stopHoldBefore();
+        }
+      });
+
+      resetSplitBtn.addEventListener('click', () => {
+        applySplit(50, true);
+      });
+
+      function preload(src) {
+        const img = new Image();
+        img.src = src;
+        return img.decode().then(() => img);
+      }
+
+      async function selectComparePair(index) {
+        const pair = COMPARE_PAIRS[index];
+        if (!pair) return;
+        const currentToken = ++swapToken;
+        if (index === activeCompareIndex) {
+          compareStage.classList.remove('is-loading');
+          compareNoteCopy.textContent = pair.copy;
+          return;
+        }
+        compareStage.classList.add('is-loading');
+        try {
+          const [before, after] = await Promise.all([preload(pair.before), preload(pair.after)]);
+          if (currentToken !== swapToken) return;
+          compareStage.style.setProperty('--photo-ratio', before.naturalWidth / before.naturalHeight);
+          compareBefore.src = before.src;
+          compareAfter.src = after.src;
+          compareBefore.alt = pair.title + ' 数码原片';
+          compareAfter.alt = pair.title + ' 胶片显影成片';
+          activeCompareIndex = index;
+          stockTabs.forEach((tab, i) => {
+            tab.classList.toggle('is-active', i === index);
+            tab.setAttribute('aria-selected', String(i === index));
+          });
+          badgeStock.textContent = pair.stock;
+          compareNoteTitle.textContent = pair.title;
+          compareNoteCopy.textContent = pair.copy;
+          applySplit(50, false);
+        } catch {
+          if (currentToken === swapToken) compareNoteCopy.textContent = '样张未能载入，请重试。';
+        } finally {
+          if (currentToken === swapToken) compareStage.classList.remove('is-loading');
+        }
+      }
+
+      stockTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          selectComparePair(Number(tab.dataset.comparePick));
+        });
+      });
+
+      const examples = [...document.querySelectorAll('.example-photos img')];
+      const options = [...document.querySelectorAll('.example-tabs button')];
+      const captions = [
+        '灯笼是画面里最亮的部分。橙红的光落在木头上，暗处接近黑色。',
+        '原片里，窗外的冷光和室内的暖光同时落在人物身上。',
+        '仿色效果示意。灯光和唱片墙偏暖，白裙和阴影里留了一点冷色。'
+      ];
+      function showExample(index) {
+        examples.forEach((photo, i) => {
+          photo.classList.toggle('selected', i === index);
+          photo.setAttribute('aria-hidden', String(i !== index));
+          options[i].setAttribute('aria-pressed', String(i === index));
+        });
+        document.querySelector('.agent-example figcaption').textContent = captions[index];
+      }
+      options.forEach((option, i) => option.addEventListener('click', () => showExample(i)));
+      document.querySelector('.ref-button').addEventListener('click', () => {
+        showExample(0);
+        if (matchMedia('(max-width: 900px)').matches) {
+          document.querySelector('.agent-example').scrollIntoView({block:'center'});
+        }
+      });
+      showExample(2);
+
+      /* ================= DOWNLOAD MODAL ================= */
+      const modal = document.getElementById('downloadModal');
+      const modalCloseBtn = document.getElementById('modalCloseBtn');
+      const modalDismissBtn = document.getElementById('modalDismissBtn');
+      const modalTabs = Array.from(document.querySelectorAll('[data-modal-os]'));
+      const osPanels = Array.from(document.querySelectorAll('[data-os-panel]'));
+      const downloadTriggers = Array.from(document.querySelectorAll('[data-open-download]'));
+
+      let lastFocusedEl = null;
+
+      function setModalOS(os) {
+        const windows = os === 'windows' || (os === 'auto' && /Windows/i.test(navigator.userAgent));
+        const target = windows ? 'windows' : 'macos';
+        const link = document.getElementById('modalDownload');
+        link.dataset.download = target;
+        link.href = document.querySelector('main [data-download="' + target + '"]').href;
+        link.textContent = windows ? '下载 Windows 版 ZIP' : '下载 macOS 版 ZIP';
+        modalTabs.forEach((tab) => {
+          const active = tab.dataset.modalOs === target;
+          tab.tabIndex = active ? 0 : -1;
+          tab.classList.toggle('is-active', active);
+          tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        osPanels.forEach((panel) => {
+          panel.hidden = panel.dataset.osPanel !== target;
+        });
+      }
+
+      const background = document.querySelectorAll('body > header, body > main, body > footer');
+      function openModal(os) {
+        lastFocusedEl = document.activeElement;
+        background.forEach(el => el.inert = true);
+        setModalOS(os);
+        modal.querySelector('.modal-dialog').scrollTop = 0;
+        modal.inert = false;
+        modal.classList.add('is-open');
+        modal.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('modal-open');
+        modalCloseBtn.focus({preventScroll:true});
+      }
+
+      function closeModal() {
+        background.forEach(el => el.inert = false);
+        modal.inert = true;
+        modal.classList.remove('is-open');
+        modal.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('modal-open');
+        if (lastFocusedEl && typeof lastFocusedEl.focus === 'function') {
+          lastFocusedEl.focus();
+        }
+      }
+
+      downloadTriggers.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openModal(btn.dataset.openDownload || 'macos');
+        });
+      });
+
+      modalTabs.forEach((tab, index) => {
+        tab.addEventListener('keydown', (event) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          const next = modalTabs[event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - index];
+          setModalOS(next.dataset.modalOs);
+          next.focus();
+        });
+        tab.addEventListener('click', () => {
+          setModalOS(tab.dataset.modalOs);
+        });
+      });
+
+      modalCloseBtn.addEventListener('click', closeModal);
+      modalDismissBtn.addEventListener('click', closeModal);
+
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && modal.classList.contains('is-open')) {
+          closeModal();
+        }
+      });
+
+      /* ================= SUBTLE SCROLL REVEAL ================= */
+      const revealNodes = Array.from(document.querySelectorAll('.reveal'));
+      if ('IntersectionObserver' in window && !prefersReducedMotion) {
+        const io = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.isIntersecting) {
+                entry.target.classList.add('is-visible');
+                io.unobserve(entry.target);
+              }
+            });
+          },
+          { threshold: 0.12, rootMargin: '0px 0px -40px 0px' }
+        );
+        revealNodes.forEach((el) => io.observe(el));
+      } else {
+        revealNodes.forEach((el) => el.classList.add('is-visible'));
+      }
+    })();
+  </script>
+  <script src="motion.js"></script>
+  <script src="release.js" defer></script>
+</body>
+</html>
