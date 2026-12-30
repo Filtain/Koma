@@ -23,7 +23,7 @@
 | **Windows** · Intel / AMD 64 位 | [**下载 Windows 版 · x64**](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-Windows-x64.zip) | `Koma.exe` |
 | **Mac** · Apple 芯片 / Apple silicon · macOS 14+ | [**下载 Mac 版 · arm64**](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip) | `Koma.app` |
 
-[版本说明 / Release notes](https://github.com/Filtain/Koma/releases/tag/v1.3.2) · [文件校验 / SHA256SUMS](https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS) · [安装说明](#快速开始) · [Quick start](#quick-start)
+[官网 / Website](https://filtain.github.io/Koma/) · [版本说明 / Release notes](https://github.com/Filtain/Koma/releases/tag/v1.3.2) · [文件校验 / SHA256SUMS](https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS) · [安装说明](#快速开始) · [Quick start](#quick-start)
 
 <p align="center">
   <img src="docs/assets/koma-hero.png" alt="Koma — 物理光学胶片暗房 · AI 专业调色" width="84%" />
@@ -78,7 +78,7 @@ flowchart LR
 
 ### 日常胶片修图所需的功能，全部原生集成
 
-不用在 RAW 解码器、胶片插件、修图软件和加边框工具之间来回倒腾，Koma 在一个原生 macOS 应用内完整覆盖从导入到成片的全流程：
+Koma 可在本机完成 RAW 解码、胶片显影、调色和导出。以下以 macOS 为例。Windows x64 采用 OpenCL 和 SDR sRGB 画布，具体支持范围见 [Windows 版说明](apps/windows/README.md)。
 
 - **全部 35 款实测物理胶片（桌面端 + 引擎 + AI 全面开放）**：底部胶片坞常驻 6 款招牌卷直达（Gold 200 / Portra 400 / PRO 400H / CineStill 800T / Velvia 50 / Tri-X 400），一键打开**物理胶片库（快捷键 `F`）**即刻选用全部 35 款胶片——涵盖彩色负片（16）、电影卷（7）、反转片（4）与黑白胶片（8）。
 - **物理暗房与多核 RAW 管线**：多核并发 LibRaw 解码、显影前线性色温/色调（Kelvin/Tint）与 4 档高光重建、内置光学镜头库与线性暗角校正、底片曝光、推拉迫冲、18/36/56/120mm 画幅颗粒尺度、**独立颗粒强度（0–200%）与光学光晕（0–200%）滑杆**、放大机暖度与印相曝光、RAW 18% 灰卡白平衡，以及光学相纸 / 扫描仪输出切换。
@@ -97,22 +97,25 @@ flowchart LR
 
 Windows x64 与 Mac 均提供 9 个后台工具，另有 19 个编辑窗口工具。Windows 1.3.2 下载包已更新至 Agent Preview 6。若旧目录中没有 `koma.cmd`，请重新下载并完整解压到新目录，在「文件 → 连接 AI 助手」中配置客户端。[Windows 连接步骤和平台差异](apps/windows/README.md#windows-x64-agent)
 
-Koma 原生面向主流桌面与命令行 AI 生态（**Claude Desktop & Code CLI、Codex Desktop & CLI、Cursor、腾讯 WorkBuddy / CodeBuddy、DeepSeek Harness 桌面 & CLI、豆包工作台、Gemini CLI、OpenCode、Antigravity** 等）开放标准化工具接口（**MCP — `stdio` 与本地 `Streamable HTTP`**、独立 **`koma` CLI** 与零依赖 Python SDK），**软件本身无需任何模型密钥**，并同时兼容多模态视觉模型（GPT / Gemini / Claude / DeepSeek 视觉 / 豆包）与纯文本推理模型（DeepSeek-V3 / R1 定量数据模式）。
+Koma 通过 MCP（`stdio` 或本机 Streamable HTTP）、CLI 和 Python SDK 提供工具。安装向导支持 Claude、Codex、Cursor、WorkBuddy / CodeBuddy、DeepSeek Harness、豆包、Gemini CLI 和 OpenCode。Koma 无需模型密钥。使用云端模型时，客户端可能会把你允许读取的预览图发送给模型提供方。
 
-与让生成式模型直接重绘图像不同，在 Koma 中，AI 并不是凭空「改画」，而是**严格沿着专业调色软件的标准流程，通过调用真实暗房与调色工具来完成调整**——所有曝光、胶片化学、相纸曲线、HSL、色轮与蒙版都以非破坏数学管线实时运算在你的 RAW / 原片上。因此**绝不会发生像素破坏、图案错乱或 AI 幻觉**：照片的每一处光学细节都原样保留，且 AI 调出的每一步参数都透明可见、随时可手工微调或一键撤销。
+Agent 调用暗房工具调整曝光、胶片、相纸、曲线、HSL 和蒙版。原片保持只读。你可以查看试调效果、修改参数或撤销编辑。在 Windows 上，勾选「Agent 调色先提交提案」可先对比再决定是否采纳调色。星标、相册和蒙版等操作仍可直接生效。
 
-#### 当前已支持的完整 AI 操控能力（9 无头工具 / 28 窗口协同工具 · 5 条内置 MCP 斜杠工作流 · 完整 `koma` CLI）
+#### Agent 工具一览
+
+完整工具集在目录模式下提供 9 个工具和 3 条提示词，启用编辑窗口工具后共 28 个工具和 5 条提示词。下表中的 `koma` 命令在 Windows 解压目录的 PowerShell 中可写作 `.\koma.cmd`。
 
 | AI 操控场景 | 对应 MCP 工具 / CLI 命令 | 具体能做的事 |
 | :--- | :--- | :--- |
+| **查看能力与选择照片** | `koma_describe` / `koma_list_photos` / `koma_editor_photos` / `koma_editor_select` | 查询工具能力、列出输入目录或当前图库中的照片，并按 ID 切换编辑对象 |
 | **双路并行诊断（数据 + 实图）** | `koma_analyze` / `koma_preview` / `koma_editor_preview`<br>`koma analyze` · `koma preview` | **Track A 数据路**：13 点影调曲线、分通道 RGB 曲线与 16-bin 直方图、真 Display P3/Rec.2020 广色域与溢出、OkLab 三分区色偏、肤色亮度、锐度评分与异常标签；**Track B 视觉路**：实时成片（`current`）、前后对比（`compare`）、1:1 局部细节（`crop`）、示波器 HUD（`scopes`）及最多 8 点局部精准取色 |
-| **35 卷闭环参考图仿色** | `koma_analyze(input, reference)`<br>`koma analyze photo.arw --reference ref.jpg` | 返回 `TARGET \| REFERENCE` 并排对比图、精确影调/色偏差值，并在 Metal 81 波段引擎上迭代收敛出 **3 套可一键试渲的暗房方案** |
-| **GPU 闭环自动定调** | `koma_auto_grade` / `koma_editor_auto_grade`<br>`koma auto-grade photo.jpg --intent editorial_film -o out.jpg` | 面向 `natural` / `editorial_film` / `airy_jp` / `cinematic_night` / `vivid_slide` / `silver_bw` 6 种目标意图，在本地 Metal GPU 上跑最多 3 轮阻尼试渲收敛基线，支持先对比再应用或一键导出 |
-| **实时窗口非破坏精修 & AI 蒙版** | `koma_editor_state` / `koma_editor_apply` / `koma_editor_mask` / `koma_editor_view` / `koma_editor_history`<br>`koma editor state\|apply\|preview\|undo\|redo` | 实时查看/切换窗口照片，精确调节 35 款胶片、RA-4 相纸、独立颗粒/光晕、RAW 白平衡/高光重建、曲线/HSL/色轮/黑柔与 **7 类局部蒙版（含离线 Apple Vision 主体与 CoreML 天空分割）**，控制分屏与蒙版叠层，全程单步可撤销 |
-| **智能挑片 & 连拍聚类** | `koma_cull` / `koma_cluster` / `koma_editor_cull` / `koma_editor_cluster`<br>`koma cull` · `koma cluster` | 批量评估锐度/对焦/曝光/高光裁切并按 0–100 打分排序；基于本机离线 **Apple Vision 特征向量**自动把连拍分组并选出每组最佳成片 |
+| **35 卷闭环参考图仿色** | `koma_analyze(input, reference)`<br>`koma analyze photo.arw --reference ref.jpg` | 比较目标图和参考图的影调与色偏，给出 **3 套可试调方案**。开启图像预览后可查看并排对比图 |
+| **GPU 闭环自动定调** | `koma_auto_grade` / `koma_editor_auto_grade`<br>`koma auto-grade photo.jpg --intent editorial_film -o out.jpg` | 面向 `natural` / `editorial_film` / `airy_jp` / `cinematic_night` / `vivid_slide` / `silver_bw` 六种意图，在 Mac 上使用 Metal，在 Windows 上使用 OpenCL 进行最多 3 轮试渲 |
+| **实时窗口非破坏精修 & AI 蒙版** | `koma_editor_state` / `koma_editor_apply` / `koma_editor_mask` / `koma_editor_view` / `koma_editor_history`<br>`koma editor state\|apply\|preview\|undo\|redo` | 调整胶片、相纸、颗粒、光晕、RAW 白平衡、曲线及 **7 类蒙版**。主体和天空识别在 Mac 上使用 Vision 和 Core ML，在 Windows 上使用 ONNX。支持分屏对比、查看历史和撤销 |
+| **智能挑片 & 连拍聚类** | `koma_cull` / `koma_cluster` / `koma_editor_cull` / `koma_editor_cluster`<br>`koma cull` · `koma cluster` | 按锐度、曝光和裁切等指标打分并选出每组首选片。Mac 使用 Apple Vision，Windows 使用 HOG 和 OkLab。两端的分组和首选片可能不同 |
 | **预设、虚拟副本、EXIF 与批同步** | `koma_editor_presets` / `koma_editor_variant` / `koma_editor_exif` / `koma_editor_meta` / `koma_editor_sync`<br>`koma editor exif\|presets` | 读写预设库并按强度应用、管理非破坏虚拟副本与实时 A/B 分屏、读取 EXIF 与 `KomaLensDB` 光学镜头库、批量打星标/色标/建相册、将当前风格**原子批同步到整组照片（保留各自裁剪与污点修复）** |
-| **全链路交付与 3D LUT 烘焙** | `koma_export` / `koma_editor_export` / `koma_editor_batch_export` / `koma_export_lut` / `koma_editor_export_lut`<br>`koma grade` · `koma batch` · `koma lut` | 无损导出满分辨率 **JPG / PNG / 10-bit Display P3 HEIC（支持真场景线性 HDR Gain Map）/ 16-bit TIFF**（保留 EXIF 默认去 GPS，返回准确 `outputPath` 并防漏传 `edit` 告警）；烘焙 **17³/33³/65³ Adobe `.cube` 3D LUT** |
-| **内置暗房技能与斜杠工作流** | `prompts/list`（`darkroom_grade`、`reference_match`、`export_lut_and_hdr`、`cull_and_pick`、`batch_harmonize`）<br>[`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md) | 遵循「用户审美优先 → 诊断 → 选胶片与介质 → 全局平衡 → 局部蒙版 → 批同步交付」五步法，支持只读工具 `annotations` 自动审批提示与 `null` 参数宽容解析 |
+| **全链路交付与 3D LUT 烘焙** | `koma_export` / `koma_editor_export` / `koma_editor_batch_export` / `koma_export_lut` / `koma_editor_export_lut`<br>`koma grade` · `koma batch` · `koma lut` | 导出 JPEG、PNG、10 位 Display P3 HEIC 和 16 位 TIFF。JPEG 和 HEIC 可带 HDR 增益图。默认保留常用拍摄信息并去除 GPS。支持 **17³ / 33³ / 65³ `.cube` LUT** |
+| **内置暗房技能与斜杠工作流** | `prompts/list`（`darkroom_grade`、`reference_match`、`export_lut_and_hdr`、`cull_and_pick`、`batch_harmonize`）<br>[`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md) | 目录模式提供调色、参考图仿色和 LUT / HDR 导出提示词。编辑窗口模式还提供挑片和批量统一风格提示词 |
 
 **像这样直接指挥你的 AI：**
 
@@ -135,6 +138,12 @@ Koma 原生面向主流桌面与命令行 AI 生态（**Claude Desktop & Code CL
 - **Mac（Apple 芯片）** · 在 macOS 14 或更高版本上解压 [`Koma-1.3.2-macOS-arm64.zip`](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip)，打开 `Koma.app`。支持 M 系列芯片、P3/XDR 画布和本机 Agent。Intel Mac 暂无预编译包。
 
 Windows 版未做 Authenticode 签名，Mac 版采用本地签名，未经 Apple 公证。可下载 [`SHA256SUMS`](https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS) 核对文件。[使用与升级](docs/Release.md) · [图库备份、恢复与换机](docs/Catalog-Recovery.md)
+
+#### 在 Windows 上连接 Agent
+
+1. 双击 `Koma.exe`，在「文件 → 连接 AI 助手」选择客户端和输入输出目录。使用安装包自带的运行环境即可。只想复制配置时，选择「文件 → 复制 Agent 连接配置」。
+2. 需要操作图库时，选择完整工具集并开启编辑窗口工具，再确认「文件 → 允许 Agent 控制编辑窗口」。这会授权访问当前图库，包括输入目录以外的照片。再次点击同一菜单可撤销。
+3. 在解压目录打开 PowerShell，运行 `.\koma.cmd agents status` 查看连接配置，或运行 `.\koma.cmd --json doctor` 检查环境。
 
 #### 从源码编译 macOS 版
 
@@ -310,7 +319,7 @@ flowchart LR
 
 ### Everything You Need for Film Editing, Built In
 
-Instead of round-tripping between a RAW converter, a film plugin, a retouching app, and a border tool, Koma integrates the complete photographic workflow inside one fast native macOS app:
+Koma handles RAW decoding, film processing, editing and export locally. The examples below describe macOS. Windows x64 uses OpenCL and an SDR sRGB canvas. See the [Windows guide](apps/windows/README.md) for platform details.
 
 - **All 35 Authentic Physical Film Stocks (Desktop, Engine & AI)**: 6 flagship stocks pinned on the dock plus instant access to the full **35-Stock Film Vault (`F`)** — Color Negative (16), Cinema (7), Slide Reversal (4), and B&W (8).
 - **Physical Darkroom & Multi-Core RAW Pipeline**: Concurrent LibRaw decoding, linear pre-development RAW Kelvin/Tint & 4-mode highlight reconstruction, built-in optical LensDB & linear vignette correction, exposure, push/pull, 18/36/56/120mm grain scale, **independent Grain Strength (0–200%) & Optical Halation (0–200%) sliders**, dichroic enlarger warmth, and scanner / Endura RA-4 paper printing.
@@ -329,22 +338,25 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 
 Windows x64 and macOS provide 9 folder tools and 19 additional editor tools. The updated Windows 1.3.2 ZIP includes Agent Preview 6. If your installation lacks `koma.cmd`, download the ZIP again and extract it into a new directory. See the [Windows setup and verification guide](apps/windows/README.md#windows-x64-agent).
 
-Koma is built from day one to expose a **standardized professional tool interface** (**MCP over `stdio` & local `Streamable HTTP`**, standalone **`koma` CLI**, and zero-dependency Python SDK) directly to mainstream Desktop & CLI AI Agents (**Claude Desktop & Code CLI, Codex Desktop & CLI, Cursor, Tencent WorkBuddy / CodeBuddy, DeepSeek Harness Desktop & CLI, Doubao Workbench, Gemini CLI, OpenCode, Antigravity**, etc.) — with **zero API keys required inside Koma**, supporting both multimodal vision models and text-only reasoning models (via Track A quantitative telemetry).
+Koma exposes local tools over MCP (`stdio` or Streamable HTTP on localhost), the CLI and the Python SDK. The setup wizard supports Claude, Codex, Cursor, WorkBuddy / CodeBuddy, DeepSeek Harness, Doubao, Gemini CLI and OpenCode. Koma needs no model API key. If you enable image previews, a cloud client may send them to its model provider.
 
-Unlike generative image-editing models that overwrite and distort your image, your AI Agent operates Koma strictly through **standard color-grading tools and a disciplined darkroom workflow** — adjusting optical exposure, film stocks, RA-4 paper, curves, OkLCH HSL, and non-destructive masks on your original RAW/photo. That means **no pixel destruction, no texture warping, and no AI hallucinations**: every detail of your photograph remains optically intact, and every adjustment stays inspectable, undoable, and tweakable by hand.
+Agents use the darkroom controls for exposure, film stocks, paper, curves, HSL and masks. Your originals stay read-only. You can inspect a preview, adjust settings or undo an edit. On Windows, enable proposal review to compare and approve grades. Ratings, albums and masks can still change directly.
 
-#### Supported AI Operations (9 Headless / 28 Live Editor Tools · 5 MCP Prompts · Full `koma` CLI)
+#### Agent tools
+
+With the full toolset, folder mode offers 9 tools and 3 prompts. Editor mode brings the total to 28 tools and 5 prompts. In PowerShell, use `.\koma.cmd` in the extracted Windows folder wherever the table shows `koma`.
 
 | AI Operation | MCP Tools / CLI Commands | What Your Agent or CLI Can Do |
 | :--- | :--- | :--- |
+| **Capabilities and photo selection** | `koma_describe` / `koma_list_photos` / `koma_editor_photos` / `koma_editor_select` | Inspect capabilities, list photos in the input folder or current catalog and select a photo by ID |
 | **Dual-Track Inspection (Data + Vision)** | `koma_analyze` / `koma_preview` / `koma_editor_preview`<br>`koma analyze` · `koma preview` | **Track A Telemetry**: 13-point tone curve, per-channel RGB curves & 16-bin histograms, Display P3/Rec.2020 gamut & channel clipping, OkLab zone casts, skin luma, sharpness & anomaly flags; **Track B Vision**: live `current`, `compare` (Before\|After), 1:1 `crop`, `scopes` HUD, and up to 8 color sample probes |
-| **35-Stock Closed-Loop Reference Match** | `koma_analyze(input, reference)`<br>`koma analyze photo.arw --reference ref.jpg` | Returns a side-by-side `TARGET \| REFERENCE` proof, exact tonal/color deltas, and **3 iteratively converged darkroom proposals** across all 35 physical stocks on Metal |
-| **GPU Closed-Loop Auto-Grading** | `koma_auto_grade` / `koma_editor_auto_grade`<br>`koma auto-grade photo.jpg --intent editorial_film -o out.jpg` | Runs up to 3 damped Metal GPU render-verify rounds toward 6 intents (`natural`, `editorial_film`, `airy_jp`, `cinematic_night`, `vivid_slide`, `silver_bw`), ready to preview, apply, or export directly |
-| **Live Window Editing & 7-Type AI Masks** | `koma_editor_state` / `koma_editor_apply` / `koma_editor_mask` / `koma_editor_view` / `koma_editor_history`<br>`koma editor state\|apply\|preview\|undo\|redo` | Inspect/switch open library photos, control all 35 film stocks, RA-4 paper, independent grain/halation, RAW WB/highlights, curves/HSL/wheels/Black Mist, and **7 mask types (including offline Apple Vision Subject & CoreML Sky)** with single-step undo |
-| **Smart Culling & Vision Burst Clustering** | `koma_cull` / `koma_cluster` / `koma_editor_cull` / `koma_editor_cluster`<br>`koma cull` · `koma cluster` | Batch-rank sharpness, exposure, clipping & skin (0–100); group burst shots offline via **Apple Vision feature prints** and select the sharpest hero frame per stack |
+| **35-Stock Closed-Loop Reference Match** | `koma_analyze(input, reference)`<br>`koma analyze photo.arw --reference ref.jpg` | Compare tone and color with a reference and try **three proposed edits**. Enable image previews to see the photos side by side |
+| **GPU Closed-Loop Auto-Grading** | `koma_auto_grade` / `koma_editor_auto_grade`<br>`koma auto-grade photo.jpg --intent editorial_film -o out.jpg` | Runs up to 3 render passes using Metal on macOS or OpenCL on Windows for 6 intents (`natural`, `editorial_film`, `airy_jp`, `cinematic_night`, `vivid_slide`, `silver_bw`), ready to preview, apply, or export directly |
+| **Live editing and seven mask types** | `koma_editor_state` / `koma_editor_apply` / `koma_editor_mask` / `koma_editor_view` / `koma_editor_history`<br>`koma editor state\|apply\|preview\|undo\|redo` | Adjust film, paper, grain, halation, white balance, curves and masks. Subject and sky masks use Vision and Core ML on Mac and ONNX on Windows. Compare edits and undo changes |
+| **Culling and burst grouping** | `koma_cull` / `koma_cluster` / `koma_editor_cull` / `koma_editor_cluster`<br>`koma cull` · `koma cluster` | Rank by sharpness, exposure and clipping. Select a favorite from each group using Apple Vision on Mac or HOG and OkLab on Windows. Groups and picks can differ |
 | **Presets, Virtual Copies, EXIF & Sync** | `koma_editor_presets` / `koma_editor_variant` / `koma_editor_exif` / `koma_editor_meta` / `koma_editor_sync`<br>`koma editor exif\|presets` | List/apply/save presets, manage non-destructive Virtual Copies with live A/B split compare, read EXIF + `KomaLensDB` optics, manage ratings/color tags/albums, and **atomically sync looks across shoots while preserving each photo's crop & spot heals** |
-| **Full-Res Delivery & 3D LUT Baking** | `koma_export` / `koma_editor_export` / `koma_editor_batch_export` / `koma_export_lut` / `koma_editor_export_lut`<br>`koma grade` · `koma batch` · `koma lut` | Export full-resolution **JPG / PNG / 10-bit Display P3 HEIC (with scene-referred HDR Gain Map) / 16-bit TIFF** (EXIF kept, GPS stripped by default, explicit `outputPath` & ungraded-export guard); bake **17³/33³/65³ Adobe `.cube` 3D LUTs** |
-| **Darkroom Playbook & Slash Prompts** | `prompts/list` (`darkroom_grade`, `reference_match`, `export_lut_and_hdr`, `cull_and_pick`, `batch_harmonize`)<br>[`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md) | Teaches a user-first 5-stage darkroom workflow with read-only tool `annotations` (for smooth auto-approval) and permissive `null` argument handling |
+| **Full-Res Delivery & 3D LUT Baking** | `koma_export` / `koma_editor_export` / `koma_editor_batch_export` / `koma_export_lut` / `koma_editor_export_lut`<br>`koma grade` · `koma batch` · `koma lut` | Export JPEG, PNG, 10-bit Display P3 HEIC and 16-bit TIFF. JPEG and HEIC support HDR gain maps. Common EXIF fields are retained and GPS is removed by default. Bake **17³ / 33³ / 65³ `.cube` LUTs** |
+| **Darkroom Playbook & Slash Prompts** | `prompts/list` (`darkroom_grade`, `reference_match`, `export_lut_and_hdr`, `cull_and_pick`, `batch_harmonize`)<br>[`sdk/skills/koma-darkroom/SKILL.md`](sdk/skills/koma-darkroom/SKILL.md) | Folder mode includes grading, matching and LUT / HDR prompts. Editor mode adds culling and batch harmonization |
 
 **What talking to your AI looks like:**
 
@@ -367,6 +379,12 @@ Choose your system on [GitHub Releases](https://github.com/Filtain/Koma/releases
 - **Mac with Apple silicon** · On macOS 14 or later, unzip [`Koma-1.3.2-macOS-arm64.zip`](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-macOS-arm64.zip) and open `Koma.app`. The M-series build supports P3/XDR and the local agent service. An Intel Mac build is currently unavailable.
 
 The Windows build is unsigned. The Mac build is ad-hoc signed and has no Apple notarization. Verify your ZIP against [`SHA256SUMS`](https://github.com/Filtain/Koma/releases/download/v1.3.2/SHA256SUMS). [Upgrade guide](docs/Release.md) · [Catalog backup and migration](docs/Catalog-Recovery.md)
+
+#### Connect an agent on Windows
+
+1. Open `Koma.exe`, then choose **File → Connect AI Assistant** and select a client and input and output folders. The ZIP includes the runtime. The File menu can also copy a configuration for manual setup.
+2. To control the catalog, select the full toolset and enable editor tools. Approve editor access separately in the same Koma window. This grants access to the current catalog, including photos outside the input folder. Use the same menu to revoke access.
+3. From PowerShell in the extracted directory, run `.\koma.cmd agents status` to inspect the configuration or `.\koma.cmd --json doctor` to check the environment.
 
 #### Build the macOS app from source
 
