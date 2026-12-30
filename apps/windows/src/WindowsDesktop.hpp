@@ -8,13 +8,19 @@
 #endif
 
 namespace koma::windows {
-enum Command : UINT { Import=21,Folder,OpenCatalog,DefaultCatalog,RestoreCatalog,Backup,Save,Exit,Export,Undo,Redo,History,Language,WriteXmp,External };
+enum Command : UINT { Import=21,Folder,OpenCatalog,DefaultCatalog,RestoreCatalog,Backup,Save,Exit,Export,Undo,Redo,History,Language,WriteXmp,External,AgentInstall,AgentAllow,AgentReview,AgentConfig };
 enum class Test { Off, First, Reopen, Interrupt, Recover, Confirm, Tools };
 inline std::string encoded(const Json& value) {
     return value.dump(-1,' ',false,Json::error_handler_t::replace);
 }
 class Desktop {
 public:
+#ifdef KOMA_AGENT
+    void requestEditor(std::vector<Path> files) {
+        requestControl_=true;
+        startupPhotos_=std::move(files);
+    }
+#endif
     int run(HINSTANCE instance,int show,Test test,bool portable);
     LRESULT handle(HWND window,UINT event,WPARAM wp,LPARAM lp);
     void problem(const std::string& why);
@@ -41,6 +47,23 @@ private:
     void testTools(const std::string& method,const Json& payload);
     std::ofstream testLog_;
     ULONGLONG started_=0;
+#endif
+#ifdef KOMA_AGENT
+    std::vector<Path> startupPhotos_;
+    bool requestControl_=false;
+    HANDLE agentPipe_=INVALID_HANDLE_VALUE;
+    bool agentReview_=false,agentPending_=false,agentRemembered_=false;
+    std::string agentInput_,agentOutput_;
+    size_t agentSent_=0;
+    ULONGLONG agentDeadline_=0;
+    uint64_t agentSerial_=0;
+    void agentRestore();
+    void agentConnect(bool enable);
+    void agentPreferences(bool allow,bool review);
+    void agentToggle(bool temporary=false);
+    void agentTick();
+    void agentReset();
+    void agentDispatch(Json request);
 #endif
     void post(Task task);
     void drain();

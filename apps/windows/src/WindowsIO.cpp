@@ -411,7 +411,18 @@ struct Frame {
             }
         }
         ComPtr<IWICBitmapSource> rgba;
-        check(WICConvertBitmapSource(GUID_WICPixelFormat64bppRGBA,source.Get(),&rgba),"转换到 16 位 RGB");
+        auto conversion=WICConvertBitmapSource(GUID_WICPixelFormat64bppRGBA,source.Get(),&rgba);
+        const bool byteSource=FAILED(conversion);
+        if(byteSource) {
+            // Some WIC implementations lack the 8 -> 16 converter. Only
+            // allow the equivalent byte path for already 8-bit inputs.
+            GUID pixel{};
+            check(source->GetPixelFormat(&pixel),"读取输入位深");
+            if(pixel!=GUID_WICPixelFormat24bppBGR && pixel!=GUID_WICPixelFormat24bppRGB &&
+               pixel!=GUID_WICPixelFormat32bppBGRA && pixel!=GUID_WICPixelFormat32bppRGBA &&
+               pixel!=GUID_WICPixelFormat8bppGray) check(conversion,"转换到 16 位 RGB");
+            check(WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA,source.Get(),&rgba),"转换到 8 位 RGB");
+        }
         dimensions(sw,sh);
         Image result;
         result.width=sw; result.height=sh; result.jpeg=jpeg;
@@ -421,11 +432,14 @@ struct Frame {
         for (unsigned y=0;y<sh;y+=rows) {
             unsigned n=std::min(sh-y,rows);
             WICRect area{0,INT(y),INT(sw),INT(n)};
-            check(rgba->CopyPixels(&area,sw*8,sw*8*n,reinterpret_cast<BYTE*>(buffer.data())),"读取像素");
+            unsigned stride=sw*(byteSource?4:8);
+            auto bytes=reinterpret_cast<BYTE*>(buffer.data());
+            check(rgba->CopyPixels(&area,stride,stride*n,bytes),"读取像素");
             auto dest=result.pixels.data()+size_t(y)*sw*4;
             for (size_t i=0;i<size_t(n)*sw*4;i+=4) {
                 const auto p=buffer.data()+i;
-                Vec3 v{p[0]/65535.f,p[1]/65535.f,p[2]/65535.f};
+                Vec3 v=byteSource?Vec3{bytes[i+2]/255.f,bytes[i+1]/255.f,bytes[i]/255.f}:
+                                  Vec3{p[0]/65535.f,p[1]/65535.f,p[2]/65535.f};
                 if (icc.valid) v=toLinear*Vec3{icc.rTrc.eval_eotf(v.x),icc.gTrc.eval_eotf(v.y),icc.bTrc.eval_eotf(v.z)};
                 else v=eotf(ColorSpace::SRGB,v);
                 dest[i]=v.x; dest[i+1]=v.y; dest[i+2]=v.z; dest[i+3]=1;
@@ -486,7 +500,18 @@ Image decode(const Path& path,unsigned edge,int highlights) {
     return Frame(path).decode(edge);
 }
 
-Bytes encode(const uint8_t* rgba,unsigned w,unsigned h,const std::string& format,int bits,float quality) {
+Bytes exportProfile(int space) {
+    auto transfer=color_spec::kSRGBIccPara3;
+    const char* names[]={"sRGB","Display P3","Adobe RGB","ProPhoto RGB","Rec.2020"};
+    if (space<0 || space>4) throw std::invalid_argument("Invalid export profile");
+    if (space==2) transfer={563.f/256,1,0,1,0};
+    if (space==3) transfer={1.8f,1,0,1.f/16,1.f/32};
+    if (space==4) transfer={1.f/.45f,1.f/1.09929683f,.09929683f/1.09929683f,1.f/4.5f,.08124286f};
+    return build_synthetic_icc_v4_para3(bradford_d65_to_icc_d50()*rgb_to_xyz_d65(ColorSpace(space)),
+                                             transfer,names[space]);
+}
+
+Bytes encode(const uint8_t* rgba,unsigned w,unsigned h,const std::string& format,int bits,float quality,int space) {
     dimensions(w,h);
     const bool jpg=format=="jpeg" || format=="jpg";
     const bool tif=format=="tiff" || format=="tif";
@@ -515,13 +540,15 @@ Bytes encode(const uint8_t* rgba,unsigned w,unsigned h,const std::string& format
     auto actual=requested;
     check(frame->SetPixelFormat(&actual),"Output pixel format");
     if (actual!=requested) throw std::runtime_error("编码器不支持请求的位深");
-    static auto profile=build_synthetic_icc_v4_para3(bradford_d65_to_icc_d50()*rgb_to_xyz_d65(ColorSpace::SRGB),
-                                                    color_spec::kSRGBIccPara3,"Koma sRGB");
+    auto profile=exportProfile(space);
     ComPtr<IWICColorContext> context;
     check(wic->CreateColorContext(&context),"ICC context");
     check(context->InitializeFromMemory(profile.data(),UINT(profile.size())),"ICC data");
     auto rawContext=context.Get();
-    check(frame->SetColorContexts(1,&rawContext),"写入 sRGB ICC");
+    auto iccStatus=frame->SetColorContexts(1,&rawContext);
+    if(iccStatus==E_NOTIMPL || iccStatus==WINCODEC_ERR_UNSUPPORTEDOPERATION)
+        throw MissingIccEncoder("编码器无法嵌入 ICC");
+    check(iccStatus,"写入 ICC");
     // WIC's JPEG/PNG codecs take interleaved BGR(A). Avoid a second full
     // resolution copy, including when exporting 16-bit files.
     if (bits==8) {

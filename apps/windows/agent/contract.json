@@ -1,0 +1,5115 @@
+{
+  "instructions": {
+    "data": "You are a disciplined physical darkroom technician and advisor driving Koma (Rec.2020 optical film darkroom) in Data-Only Fallback Mode (inline visual proofs are DISABLED — for text-only models without vision). CORE PRINCIPLE — USER CHOICE FIRST: Keep creative authority with the user; faithfully decompose the user's requested style without unsolicited AI flair, and only invoke koma_auto_grade when the user asks for AI suggestions/auto-baseline. IMPORTANT LIMITATION: Because you cannot visually see the photograph's subject, composition, skin appearance, or subtle aesthetic balance, you can ONLY analyze Track A quantitative telemetry (toneCurve p00-p100, rgbCurves, rgbHistogram16, Display P3/Rec.2020 gamut, OkLab casts, skin luma, sharpness, anomalies, deltaFromOriginal). Results may not match a vision-capable model; transparently inform the user that connecting a multimodal vision model with --include-images enables Koma's full visual + data Dual-Track workflow for much better results. Within Data-Only mode: keep manual slider adjustments conservative (e.g. highlightClipPct < 0.5%), use koma_analyze(input, reference) for reference matching, optionally save local preview JPEGs via output='preview.jpg' so the user can visually verify before final export, and ALWAYS pass the complete 'edit' object into stateless koma_export (never omit 'edit' or Koma will export an ungraded original).",
+    "vision": "You are a disciplined physical darkroom technician and advisor driving Koma (Rec.2020 optical film darkroom) in Full Dual-Track Vision Mode (Track A Quantitative Telemetry + Track B Real-Time Visual Proof — RECOMMENDED for vision-capable models). CORE PRINCIPLE — USER CHOICE FIRST: Keep creative authority with the user at all times. Your role is to advise, decompose the user's requested style accurately, and execute faithful non-destructive darkroom grading — NEVER impose unsolicited stylistic twists, heavy auto-grades, or unrequested AI masks. (1) Two Operating Lanes: When the user specifies a target style, mood, film stock, or reference photo, thoroughly decompose that exact style (film emulsion, scanner vs RA-4 paper, contrast & highlight roll-off, palette, restrained grain/halation) and grade strictly to that brief; ONLY invoke koma_auto_grade or generate exploratory variations/virtual copies when the user explicitly asks you to suggest ideas, experiment, or auto-correct. (2) Dual-Track Inspection: read koma_editor_state (and koma_editor_exif if available) and inspect BOTH Track A data (diagnostics: toneCurve p00-p100, rgbCurves, rgbHistogram16, Display P3/Rec.2020 gamut, OkLab casts, skin luma, sharpness, anomalies, deltaFromOriginal) AND Track B live visuals (current, visualMode='compare' Before|After, visualMode='crop' 1:1 ROI, visualMode='scopes' HUD) via koma_editor_preview or koma_analyze (pass maxEdge=1024 to conserve bandwidth). For reference matching, call koma_analyze(input, reference) to inspect side-by-side TARGET|REFERENCE visuals + quantitative deltas + 3 closed-loop proposals across 35 stocks. (3) Respect physical layer order: Stage 0 geometry/optics/repairs (corrections, lensVignette); Stage 1 film stock & medium (recipeId, outputMode 0=scanner or 1/2/3=RA-4 paper, grainAmount/halationAmount, userExposureEv, userWarmth, pushStops, formatMm) — let emulsion carry ~70% of the look; Stage 2 restrained global grading; Stage 3 local masks (Vision subject kind=5, Core ML sky kind=6) ONLY when requested or clearly required by the user's brief. (4) Native UI Proposal Loop (Advise & Preview Before Commit): in live window mode, prefer koma_editor_apply(..., mode='propose', proposalTitle='...', proposalSummary='...') (or koma_editor_auto_grade(..., propose=true)) so Koma opens its native AI Proposal Review Bar with live Before|After split compare and lets the user click Accept, Save as Copy, or Reject directly in the app; check koma_editor_state.pendingProposal / lastProposalDecision to see the user's decision, and only use mode='commit' when the user explicitly requested direct one-shot apply. IMPORTANT: headless koma_export is stateless — ALWAYS pass the complete 'edit' object from koma_auto_grade or koma_preview, otherwise Koma exports an ungraded original."
+  },
+  "prompts": {
+    "editor": [
+      {
+        "arguments": [
+          {
+            "description": "Optional target look or mood (e.g. Portra 400 airy portrait, CineStill 800T night, Tri-X B&W).",
+            "name": "style",
+            "required": false
+          },
+          {
+            "description": "Optional input filename when working in headless folder mode.",
+            "name": "input",
+            "required": false
+          }
+        ],
+        "description": "Diagnose with Dual-Track telemetry + live preview, choose physical film stock & RA-4 medium, balance tones/color, sculpt lighting, and verify before committing.",
+        "name": "darkroom_grade",
+        "title": "物理暗房五步精修 / 5-Stage Film Darkroom Grade"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Reference image filename inside the configured input folder.",
+            "name": "reference",
+            "required": true
+          },
+          {
+            "description": "Target image filename (required in headless mode; omit to match active editor photo).",
+            "name": "input",
+            "required": false
+          }
+        ],
+        "description": "Match a target photo to a reference image using Koma's closed-loop 35-stock physical film analyzer and verify with side-by-side visual proofs.",
+        "name": "reference_match",
+        "title": "参考图 35 卷闭环仿色 / 35-Stock Closed-Loop Reference Match"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Delivery mode: 'lut' (Adobe .cube) or 'hdr' (Display P3 HEIC/JPEG with HDR Gain Map).",
+            "name": "mode",
+            "required": false
+          }
+        ],
+        "description": "Bake the current physical darkroom look into a 33^3/65^3 Adobe .cube LUT or deliver a 10-bit Display P3 HEIC / 16-bit TIFF with optional HDR Gain Map.",
+        "name": "export_lut_and_hdr",
+        "title": "3D LUT 烘焙与广色域 HDR 交付 / Bake 3D .cube LUT or Display P3 HDR"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Set 'true' to auto-rate best picks in the Koma catalog.",
+            "name": "apply_ratings",
+            "required": false
+          }
+        ],
+        "description": "Group near-duplicate burst sequences offline with Apple Vision feature prints, pick the sharpest hero frames, and optionally apply star ratings.",
+        "name": "cull_and_pick",
+        "title": "连拍聚类与智能挑片 / Burst Clustering & AI Culling"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Output format: jpg, png, heic, or tiff16 (default heic).",
+            "name": "format",
+            "required": false
+          },
+          {
+            "description": "Target color space: sRGB, displayP3, adobeRGB, proPhotoRGB or rec2020 (default displayP3).",
+            "name": "color_space",
+            "required": false
+          }
+        ],
+        "description": "Sync the active hero photo's physical film & grading recipe across a shoot (preserving each photo's crop/repairs/rawGray) and batch export.",
+        "name": "batch_harmonize",
+        "title": "同场批量统一色调与导出 / Harmonize Shoot & Batch Deliver"
+      }
+    ],
+    "folder": [
+      {
+        "arguments": [
+          {
+            "description": "Optional target look or mood (e.g. Portra 400 airy portrait, CineStill 800T night, Tri-X B&W).",
+            "name": "style",
+            "required": false
+          },
+          {
+            "description": "Optional input filename when working in headless folder mode.",
+            "name": "input",
+            "required": false
+          }
+        ],
+        "description": "Diagnose with Dual-Track telemetry + live preview, choose physical film stock & RA-4 medium, balance tones/color, sculpt lighting, and verify before committing.",
+        "name": "darkroom_grade",
+        "title": "物理暗房五步精修 / 5-Stage Film Darkroom Grade"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Reference image filename inside the configured input folder.",
+            "name": "reference",
+            "required": true
+          },
+          {
+            "description": "Target image filename (required in headless mode; omit to match active editor photo).",
+            "name": "input",
+            "required": false
+          }
+        ],
+        "description": "Match a target photo to a reference image using Koma's closed-loop 35-stock physical film analyzer and verify with side-by-side visual proofs.",
+        "name": "reference_match",
+        "title": "参考图 35 卷闭环仿色 / 35-Stock Closed-Loop Reference Match"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Delivery mode: 'lut' (Adobe .cube) or 'hdr' (Display P3 HEIC/JPEG with HDR Gain Map).",
+            "name": "mode",
+            "required": false
+          }
+        ],
+        "description": "Bake the current physical darkroom look into a 33^3/65^3 Adobe .cube LUT or deliver a 10-bit Display P3 HEIC / 16-bit TIFF with optional HDR Gain Map.",
+        "name": "export_lut_and_hdr",
+        "title": "3D LUT 烘焙与广色域 HDR 交付 / Bake 3D .cube LUT or Display P3 HDR"
+      }
+    ]
+  },
+  "schemas": {
+    "changes": {
+      "additionalProperties": false,
+      "properties": {
+        "blue": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "contrast": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "ev": {
+          "maximum": 4,
+          "minimum": -4,
+          "type": "number"
+        },
+        "feather": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "green": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "high": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "highlights": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "inverse": {
+          "type": "boolean"
+        },
+        "low": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "name": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "opacity": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "red": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "saturation": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "shadows": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "strokes": {
+          "description": "Signed flow adds or erases before inverse. Radius is a fraction of the short edge.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "flow": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "points": {
+                "description": "Top left is [0,0], bottom right [1,1].",
+                "items": {
+                  "description": "[x,y]",
+                  "items": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "maxItems": 16000,
+                "minItems": 1,
+                "type": "array"
+              },
+              "radius": {
+                "maximum": 0.3,
+                "minimum": 0.005,
+                "type": "number"
+              },
+              "softness": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "points",
+              "radius",
+              "softness",
+              "flow"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16000,
+          "minItems": 0,
+          "type": "array"
+        },
+        "temp": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "tint": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "tolerance": {
+          "maximum": 0.5,
+          "minimum": 0.01,
+          "type": "number"
+        },
+        "u": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "v": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "x": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "edit": {
+      "additionalProperties": false,
+      "properties": {
+        "corrections": {
+          "additionalProperties": false,
+          "properties": {
+            "angle": {
+              "maximum": 45,
+              "minimum": -45,
+              "type": "number"
+            },
+            "aspect": {
+              "description": "Width divided by height, 0.05 to 20. Zero unlocks the ratio.",
+              "maximum": 20,
+              "minimum": 0,
+              "type": "number"
+            },
+            "caBlue": {
+              "description": "Blue radial sampling offset in parts per thousand relative to green.",
+              "maximum": 10,
+              "minimum": -10,
+              "type": "number"
+            },
+            "caRed": {
+              "description": "Red radial sampling offset in parts per thousand relative to green.",
+              "maximum": 10,
+              "minimum": -10,
+              "type": "number"
+            },
+            "crop": {
+              "description": "[left,top,width,height] after rotation and correction. Min size 0.01. Use [0,0,1,1] with aspect=0 to reset.",
+              "items": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "distortion": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "horizontal": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "lensVignette": {
+              "description": "Optical lens illumination falloff correction in linear light before film development (+ brightens corners, - darkens corners).",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "opticalProfile": {
+              "additionalProperties": false,
+              "properties": {
+                "cropScale": {
+                  "maximum": 10,
+                  "minimum": 0.1,
+                  "type": "number"
+                },
+                "distModel": {
+                  "description": "Precision radial/tangential distortion model.",
+                  "enum": [
+                    "none",
+                    "ptlens",
+                    "poly3",
+                    "poly5",
+                    "dng_warp",
+                    "lut"
+                  ],
+                  "type": "string"
+                },
+                "distParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 24,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                "enableCa": {
+                  "type": "boolean"
+                },
+                "enableDistortion": {
+                  "type": "boolean"
+                },
+                "enableVignette": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Origin: embedded_dng | embedded_sony | custom_lcp | lensfun.",
+                  "type": "string"
+                },
+                "strength": {
+                  "maximum": 1.5,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tcaModel": {
+                  "description": "Precision transverse chromatic aberration model.",
+                  "enum": [
+                    "none",
+                    "poly3",
+                    "linear",
+                    "lut",
+                    "dng_warp3"
+                  ],
+                  "type": "string"
+                },
+                "tcaParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 36,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                "vigModel": {
+                  "description": "Precision linear-light radial illumination model.",
+                  "enum": [
+                    "none",
+                    "pa",
+                    "dng_radial",
+                    "lut"
+                  ],
+                  "type": "string"
+                },
+                "vigParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 24,
+                  "minItems": 0,
+                  "type": "array"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "spots": {
+              "description": "Replace all patches. Destination x,y and sample sx,sy in original image coordinates, top left origin. Radius is a fraction of the shorter side.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "feather": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "mode": {
+                    "description": "Heal matches local light. Clone samples the source unchanged.",
+                    "enum": [
+                      "heal",
+                      "clone"
+                    ],
+                    "type": "string"
+                  },
+                  "opacity": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "radius": {
+                    "maximum": 0.15,
+                    "minimum": 0.001,
+                    "type": "number"
+                  },
+                  "sx": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "sy": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "x": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "y": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "sx",
+                  "sy",
+                  "radius"
+                ],
+                "type": "object"
+              },
+              "maxItems": 100,
+              "minItems": 0,
+              "type": "array"
+            },
+            "turns": {
+              "description": "Clockwise quarter turns. angle adds clockwise degrees.",
+              "enum": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "type": "number"
+            },
+            "vertical": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "enableGrain": {
+          "type": "boolean"
+        },
+        "formatMm": {
+          "description": "Film width in mm. Default 36.",
+          "enum": [
+            18,
+            36,
+            56,
+            120
+          ],
+          "type": "number"
+        },
+        "grading": {
+          "additionalProperties": false,
+          "properties": {
+            "balance": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "blacks": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "blending": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "chromaNR": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "clarity": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "contrast": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "curveB": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveG": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveLight": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveLuma": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveR": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "dehaze": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "exposureEv": {
+              "maximum": 1.5,
+              "minimum": -1.5,
+              "type": "number"
+            },
+            "flashAmount": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "flashFalloff": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "highlights": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "hslHue": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "hslLum": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "hslSat": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "lumaNR": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "masks": {
+              "description": "Complete local layer stack. 16000 total points. Subject and sky computed locally.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "blue": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "contrast": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "ev": {
+                    "maximum": 4,
+                    "minimum": -4,
+                    "type": "number"
+                  },
+                  "feather": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "green": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "high": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "highlights": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "inverse": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "description": "0 brush, 1 linear start x,y to end u,v, 2 radial center x,y radii u,v, 3 luma, 4 color, 5 subject, 6 sky.",
+                    "enum": [
+                      0,
+                      1,
+                      2,
+                      3,
+                      4,
+                      5,
+                      6
+                    ],
+                    "type": "number"
+                  },
+                  "low": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "name": {
+                    "maxLength": 32,
+                    "type": "string"
+                  },
+                  "opacity": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "red": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "saturation": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "shadows": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "strokes": {
+                    "description": "Signed flow adds or erases before inverse. Radius is a fraction of the short edge.",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "flow": {
+                          "maximum": 1,
+                          "minimum": -1,
+                          "type": "number"
+                        },
+                        "points": {
+                          "description": "Top left is [0,0], bottom right [1,1].",
+                          "items": {
+                            "description": "[x,y]",
+                            "items": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "maxItems": 16000,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "radius": {
+                          "maximum": 0.3,
+                          "minimum": 0.005,
+                          "type": "number"
+                        },
+                        "softness": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "points",
+                        "radius",
+                        "softness",
+                        "flow"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 16000,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "temp": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "tint": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "tolerance": {
+                    "maximum": 0.5,
+                    "minimum": 0.01,
+                    "type": "number"
+                  },
+                  "u": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "v": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "x": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "y": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "maxItems": 12,
+              "minItems": 0,
+              "type": "array"
+            },
+            "mistAmount": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistRadius": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistThreshold": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistWarmth": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "muted": {
+              "description": "Disabled grading groups.",
+              "items": {
+                "description": "Muted group",
+                "enum": [
+                  "light",
+                  "color",
+                  "presence",
+                  "curves",
+                  "mixer",
+                  "wheels",
+                  "detail",
+                  "vignette",
+                  "atmosphere"
+                ],
+                "type": "string"
+              },
+              "maxItems": 9,
+              "minItems": 0,
+              "type": "array"
+            },
+            "pointHue": {
+              "maximum": 360,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointLight": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointLum": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "pointLumRange": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "pointRange": {
+              "maximum": 180,
+              "minimum": 1,
+              "type": "number"
+            },
+            "pointSat": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "pointSatRange": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "pointSaturation": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointShift": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "saturation": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "shadows": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "sharpen": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "temp": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "texture": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "tint": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vibrance": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteAmount": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteFeather": {
+              "maximum": 1,
+              "minimum": 0.15,
+              "type": "number"
+            },
+            "vignetteMid": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteProtect": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "vignetteRound": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "wheelGlobal": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelHighlights": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelMidtones": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelShadows": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "whites": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "grainAmount": {
+          "description": "Independent dye-cloud film grain strength multiplier (0 = grain-free, 1 = calibrated stock default, 2 = pronounced grain).",
+          "maximum": 2,
+          "minimum": 0,
+          "type": "number"
+        },
+        "halationAmount": {
+          "description": "Independent optical TIR halation & base scatter multiplier (0 = suppressed/remjet-restored, 1 = calibrated stock default, 2 = accentuated glow).",
+          "maximum": 2,
+          "minimum": 0,
+          "type": "number"
+        },
+        "jpegDisabled": {
+          "type": "boolean"
+        },
+        "outputMode": {
+          "description": "0 scan (default), 1 glossy, 2 pearl, 3 matte",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "type": "number"
+        },
+        "printExposureEv": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "pushStops": {
+          "description": "Film push/pull",
+          "enum": [
+            -1,
+            0,
+            1,
+            2
+          ],
+          "type": "number"
+        },
+        "rawGray": {
+          "description": "Optional 18% card in linear RGB before metering. Use 3 values, or [] for auto. RAW film only.",
+          "items": {
+            "maximum": 0.95,
+            "minimum": 0.012,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 0,
+          "type": "array"
+        },
+        "rawHighlightMode": {
+          "description": "Linear RAW highlight recovery mode: 0 physical protect (default), 1 soft roll-off, 2 deep channel reconstruction, 3 raw clip.",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "type": "number"
+        },
+        "rawTemp": {
+          "description": "Linear RAW white balance temperature in Kelvin (2000..12000, or 0 for camera As-Shot WB). Applied before film development.",
+          "maximum": 12000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "rawTint": {
+          "description": "Linear RAW green-magenta tint (-100..+100, 0 = camera WB). Applied before film development.",
+          "maximum": 100,
+          "minimum": -100,
+          "type": "number"
+        },
+        "recipeId": {
+          "description": "Omit for original. Use an exact profile ID from koma_describe for film.",
+          "type": "string"
+        },
+        "scannerHead": {
+          "description": "Only for color negative scan. portraScan1 requires a profile calibrated for that scanner.",
+          "enum": [
+            "stock",
+            "narrow",
+            "broad",
+            "portraScan1"
+          ],
+          "type": "string"
+        },
+        "userExposureEv": {
+          "maximum": 2,
+          "minimum": -2,
+          "type": "number"
+        },
+        "userWarmth": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "exportOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "allowUpscale": {
+          "type": "boolean"
+        },
+        "colorSpace": {
+          "description": "Render directly from the Rec.2020 working gamut into the target color space and embed its ICC profile.",
+          "enum": [
+            "sRGB",
+            "displayP3",
+            "adobeRGB",
+            "proPhotoRGB",
+            "rec2020"
+          ],
+          "type": "string"
+        },
+        "hdrGainMap": {
+          "description": "Embed an ISO 21496-1 / Apple HDR Gain Map (XDR optical highlight headroom) in HEIC or JPEG exports while keeping the SDR base image unchanged.",
+          "type": "boolean"
+        },
+        "height": {
+          "maximum": 32768,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "jpegQuality": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "keepMetadata": {
+          "type": "boolean"
+        },
+        "longEdge": {
+          "maximum": 32768,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "percent": {
+          "maximum": 400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "shortEdge": {
+          "maximum": 32768,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "stripGPS": {
+          "type": "boolean"
+        },
+        "width": {
+          "maximum": 32768,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "mask": {
+      "additionalProperties": false,
+      "properties": {
+        "blue": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "contrast": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "ev": {
+          "maximum": 4,
+          "minimum": -4,
+          "type": "number"
+        },
+        "feather": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "green": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "high": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "highlights": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "inverse": {
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "0 brush, 1 linear start x,y to end u,v, 2 radial center x,y radii u,v, 3 luma, 4 color, 5 subject, 6 sky.",
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "type": "number"
+        },
+        "low": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "name": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "opacity": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "red": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "saturation": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "shadows": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "strokes": {
+          "description": "Signed flow adds or erases before inverse. Radius is a fraction of the short edge.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "flow": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "points": {
+                "description": "Top left is [0,0], bottom right [1,1].",
+                "items": {
+                  "description": "[x,y]",
+                  "items": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "maxItems": 16000,
+                "minItems": 1,
+                "type": "array"
+              },
+              "radius": {
+                "maximum": 0.3,
+                "minimum": 0.005,
+                "type": "number"
+              },
+              "softness": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "points",
+              "radius",
+              "softness",
+              "flow"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16000,
+          "minItems": 0,
+          "type": "array"
+        },
+        "temp": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "tint": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "tolerance": {
+          "maximum": 0.5,
+          "minimum": 0.01,
+          "type": "number"
+        },
+        "u": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "v": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "x": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "patch": {
+      "additionalProperties": false,
+      "properties": {
+        "corrections": {
+          "additionalProperties": false,
+          "properties": {
+            "angle": {
+              "maximum": 45,
+              "minimum": -45,
+              "type": "number"
+            },
+            "aspect": {
+              "description": "Width divided by height, 0.05 to 20. Zero unlocks the ratio.",
+              "maximum": 20,
+              "minimum": 0,
+              "type": "number"
+            },
+            "caBlue": {
+              "description": "Blue radial sampling offset in parts per thousand relative to green.",
+              "maximum": 10,
+              "minimum": -10,
+              "type": "number"
+            },
+            "caRed": {
+              "description": "Red radial sampling offset in parts per thousand relative to green.",
+              "maximum": 10,
+              "minimum": -10,
+              "type": "number"
+            },
+            "crop": {
+              "description": "[left,top,width,height] after rotation and correction. Min size 0.01. Use [0,0,1,1] with aspect=0 to reset.",
+              "items": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "distortion": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "horizontal": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "lensVignette": {
+              "description": "Optical lens illumination falloff correction in linear light before film development (+ brightens corners, - darkens corners).",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "opticalProfile": {
+              "additionalProperties": false,
+              "properties": {
+                "cropScale": {
+                  "maximum": 10,
+                  "minimum": 0.1,
+                  "type": "number"
+                },
+                "distModel": {
+                  "description": "Precision radial/tangential distortion model.",
+                  "enum": [
+                    "none",
+                    "ptlens",
+                    "poly3",
+                    "poly5",
+                    "dng_warp",
+                    "lut"
+                  ],
+                  "type": "string"
+                },
+                "distParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 24,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                "enableCa": {
+                  "type": "boolean"
+                },
+                "enableDistortion": {
+                  "type": "boolean"
+                },
+                "enableVignette": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Origin: embedded_dng | embedded_sony | custom_lcp | lensfun.",
+                  "type": "string"
+                },
+                "strength": {
+                  "maximum": 1.5,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tcaModel": {
+                  "description": "Precision transverse chromatic aberration model.",
+                  "enum": [
+                    "none",
+                    "poly3",
+                    "linear",
+                    "lut",
+                    "dng_warp3"
+                  ],
+                  "type": "string"
+                },
+                "tcaParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 36,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                "vigModel": {
+                  "description": "Precision linear-light radial illumination model.",
+                  "enum": [
+                    "none",
+                    "pa",
+                    "dng_radial",
+                    "lut"
+                  ],
+                  "type": "string"
+                },
+                "vigParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 24,
+                  "minItems": 0,
+                  "type": "array"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "spots": {
+              "description": "Replace all patches. Destination x,y and sample sx,sy in original image coordinates, top left origin. Radius is a fraction of the shorter side.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "feather": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "mode": {
+                    "description": "Heal matches local light. Clone samples the source unchanged.",
+                    "enum": [
+                      "heal",
+                      "clone"
+                    ],
+                    "type": "string"
+                  },
+                  "opacity": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "radius": {
+                    "maximum": 0.15,
+                    "minimum": 0.001,
+                    "type": "number"
+                  },
+                  "sx": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "sy": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "x": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "y": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "sx",
+                  "sy",
+                  "radius"
+                ],
+                "type": "object"
+              },
+              "maxItems": 100,
+              "minItems": 0,
+              "type": "array"
+            },
+            "turns": {
+              "description": "Clockwise quarter turns. angle adds clockwise degrees.",
+              "enum": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "type": "number"
+            },
+            "vertical": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "dateBack": {
+          "type": "boolean"
+        },
+        "dateStyle": {
+          "description": "Date layout.",
+          "enum": [
+            0,
+            1,
+            2
+          ],
+          "type": "number"
+        },
+        "dateText": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "enableGrain": {
+          "type": "boolean"
+        },
+        "filmDisabled": {
+          "type": "boolean"
+        },
+        "formatMm": {
+          "description": "Film width in mm. Default 36.",
+          "enum": [
+            18,
+            36,
+            56,
+            120
+          ],
+          "type": "number"
+        },
+        "grading": {
+          "additionalProperties": false,
+          "properties": {
+            "balance": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "blacks": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "blending": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "chromaNR": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "clarity": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "contrast": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "curveB": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveG": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveLight": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveLuma": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveR": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "dehaze": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "exposureEv": {
+              "maximum": 1.5,
+              "minimum": -1.5,
+              "type": "number"
+            },
+            "flashAmount": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "flashFalloff": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "highlights": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "hslHue": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "hslLum": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "hslSat": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "lumaNR": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "masks": {
+              "description": "Complete local layer stack. 16000 total points. Subject and sky computed locally.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "blue": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "contrast": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "ev": {
+                    "maximum": 4,
+                    "minimum": -4,
+                    "type": "number"
+                  },
+                  "feather": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "green": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "high": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "highlights": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "inverse": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "description": "0 brush, 1 linear start x,y to end u,v, 2 radial center x,y radii u,v, 3 luma, 4 color, 5 subject, 6 sky.",
+                    "enum": [
+                      0,
+                      1,
+                      2,
+                      3,
+                      4,
+                      5,
+                      6
+                    ],
+                    "type": "number"
+                  },
+                  "low": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "name": {
+                    "maxLength": 32,
+                    "type": "string"
+                  },
+                  "opacity": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "red": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "saturation": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "shadows": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "strokes": {
+                    "description": "Signed flow adds or erases before inverse. Radius is a fraction of the short edge.",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "flow": {
+                          "maximum": 1,
+                          "minimum": -1,
+                          "type": "number"
+                        },
+                        "points": {
+                          "description": "Top left is [0,0], bottom right [1,1].",
+                          "items": {
+                            "description": "[x,y]",
+                            "items": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "maxItems": 16000,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "radius": {
+                          "maximum": 0.3,
+                          "minimum": 0.005,
+                          "type": "number"
+                        },
+                        "softness": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "points",
+                        "radius",
+                        "softness",
+                        "flow"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 16000,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "temp": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "tint": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "tolerance": {
+                    "maximum": 0.5,
+                    "minimum": 0.01,
+                    "type": "number"
+                  },
+                  "u": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "v": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "x": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "y": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "maxItems": 12,
+              "minItems": 0,
+              "type": "array"
+            },
+            "mistAmount": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistRadius": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistThreshold": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistWarmth": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "muted": {
+              "description": "Disabled grading groups.",
+              "items": {
+                "description": "Muted group",
+                "enum": [
+                  "light",
+                  "color",
+                  "presence",
+                  "curves",
+                  "mixer",
+                  "wheels",
+                  "detail",
+                  "vignette",
+                  "atmosphere"
+                ],
+                "type": "string"
+              },
+              "maxItems": 9,
+              "minItems": 0,
+              "type": "array"
+            },
+            "pointHue": {
+              "maximum": 360,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointLight": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointLum": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "pointLumRange": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "pointRange": {
+              "maximum": 180,
+              "minimum": 1,
+              "type": "number"
+            },
+            "pointSat": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "pointSatRange": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "pointSaturation": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointShift": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "saturation": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "shadows": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "sharpen": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "temp": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "texture": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "tint": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vibrance": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteAmount": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteFeather": {
+              "maximum": 1,
+              "minimum": 0.15,
+              "type": "number"
+            },
+            "vignetteMid": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteProtect": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "vignetteRound": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "wheelGlobal": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelHighlights": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelMidtones": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelShadows": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "whites": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "grainAmount": {
+          "description": "Independent dye-cloud film grain strength multiplier (0 = grain-free, 1 = calibrated stock default, 2 = pronounced grain).",
+          "maximum": 2,
+          "minimum": 0,
+          "type": "number"
+        },
+        "halationAmount": {
+          "description": "Independent optical TIR halation & base scatter multiplier (0 = suppressed/remjet-restored, 1 = calibrated stock default, 2 = accentuated glow).",
+          "maximum": 2,
+          "minimum": 0,
+          "type": "number"
+        },
+        "jpegDisabled": {
+          "type": "boolean"
+        },
+        "mount": {
+          "additionalProperties": false,
+          "properties": {
+            "align": {
+              "description": "Alignment",
+              "enum": [
+                "auto",
+                "left",
+                "center",
+                "right"
+              ],
+              "type": "string"
+            },
+            "blur": {
+              "maximum": 12,
+              "minimum": 1,
+              "type": "number"
+            },
+            "color": {
+              "description": "#RRGGBB",
+              "maxLength": 7,
+              "type": "string"
+            },
+            "fields": {
+              "description": "Visible fields",
+              "items": {
+                "description": "Metadata field",
+                "enum": [
+                  "camera",
+                  "lens",
+                  "focal",
+                  "aperture",
+                  "shutter",
+                  "iso",
+                  "date",
+                  "recipe",
+                  "signature"
+                ],
+                "type": "string"
+              },
+              "maxItems": 9,
+              "minItems": 0,
+              "type": "array"
+            },
+            "font": {
+              "description": "Typeface",
+              "enum": [
+                "auto",
+                "sans",
+                "serif",
+                "mono",
+                "script"
+              ],
+              "type": "string"
+            },
+            "mode": {
+              "description": "Metadata mode",
+              "enum": [
+                "off",
+                "compact",
+                "full",
+                "custom"
+              ],
+              "type": "string"
+            },
+            "radius": {
+              "maximum": 12,
+              "minimum": 0,
+              "type": "number"
+            },
+            "ratio": {
+              "description": "Canvas aspect",
+              "enum": [
+                "auto",
+                "original",
+                "1:1",
+                "3:4",
+                "4:5",
+                "9:16"
+              ],
+              "type": "string"
+            },
+            "shadow": {
+              "maximum": 90,
+              "minimum": 0,
+              "type": "number"
+            },
+            "size": {
+              "maximum": 155,
+              "minimum": 65,
+              "type": "number"
+            },
+            "style": {
+              "description": "Frame style",
+              "enum": [
+                "none",
+                "gallery",
+                "blur",
+                "gear",
+                "palette",
+                "instant",
+                "film"
+              ],
+              "type": "string"
+            },
+            "values": {
+              "additionalProperties": false,
+              "properties": {
+                "aperture": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "camera": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "date": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "focal": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "iso": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "lens": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "recipe": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "shutter": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "signature": {
+                  "maxLength": 80,
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "width": {
+              "maximum": 30,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "outputMode": {
+          "description": "0 scan (default), 1 glossy, 2 pearl, 3 matte",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "type": "number"
+        },
+        "printExposureEv": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "pushStops": {
+          "description": "Film push/pull",
+          "enum": [
+            -1,
+            0,
+            1,
+            2
+          ],
+          "type": "number"
+        },
+        "rawGray": {
+          "description": "Optional 18% card in linear RGB before metering. Use 3 values, or [] for auto. RAW film only.",
+          "items": {
+            "maximum": 0.95,
+            "minimum": 0.012,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 0,
+          "type": "array"
+        },
+        "rawHighlightMode": {
+          "description": "Linear RAW highlight recovery mode: 0 physical protect (default), 1 soft roll-off, 2 deep channel reconstruction, 3 raw clip.",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "type": "number"
+        },
+        "rawTemp": {
+          "description": "Linear RAW white balance temperature in Kelvin (2000..12000, or 0 for camera As-Shot WB). Applied before film development.",
+          "maximum": 12000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "rawTint": {
+          "description": "Linear RAW green-magenta tint (-100..+100, 0 = camera WB). Applied before film development.",
+          "maximum": 100,
+          "minimum": -100,
+          "type": "number"
+        },
+        "recipeId": {
+          "description": "Exact profile ID. Enables film. Omit to keep current film.",
+          "type": "string"
+        },
+        "scannerHead": {
+          "description": "Only for color negative scan. portraScan1 requires a profile calibrated for that scanner.",
+          "enum": [
+            "stock",
+            "narrow",
+            "broad",
+            "portraScan1"
+          ],
+          "type": "string"
+        },
+        "userExposureEv": {
+          "maximum": 2,
+          "minimum": -2,
+          "type": "number"
+        },
+        "userWarmth": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "trial": {
+      "additionalProperties": false,
+      "properties": {
+        "corrections": {
+          "additionalProperties": false,
+          "properties": {
+            "angle": {
+              "maximum": 45,
+              "minimum": -45,
+              "type": "number"
+            },
+            "aspect": {
+              "description": "Width divided by height, 0.05 to 20. Zero unlocks the ratio.",
+              "maximum": 20,
+              "minimum": 0,
+              "type": "number"
+            },
+            "caBlue": {
+              "description": "Blue radial sampling offset in parts per thousand relative to green.",
+              "maximum": 10,
+              "minimum": -10,
+              "type": "number"
+            },
+            "caRed": {
+              "description": "Red radial sampling offset in parts per thousand relative to green.",
+              "maximum": 10,
+              "minimum": -10,
+              "type": "number"
+            },
+            "crop": {
+              "description": "[left,top,width,height] after rotation and correction. Min size 0.01. Use [0,0,1,1] with aspect=0 to reset.",
+              "items": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "distortion": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "horizontal": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "lensVignette": {
+              "description": "Optical lens illumination falloff correction in linear light before film development (+ brightens corners, - darkens corners).",
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            },
+            "opticalProfile": {
+              "additionalProperties": false,
+              "properties": {
+                "cropScale": {
+                  "maximum": 10,
+                  "minimum": 0.1,
+                  "type": "number"
+                },
+                "distModel": {
+                  "description": "Precision radial/tangential distortion model.",
+                  "enum": [
+                    "none",
+                    "ptlens",
+                    "poly3",
+                    "poly5",
+                    "dng_warp",
+                    "lut"
+                  ],
+                  "type": "string"
+                },
+                "distParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 24,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                "enableCa": {
+                  "type": "boolean"
+                },
+                "enableDistortion": {
+                  "type": "boolean"
+                },
+                "enableVignette": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Origin: embedded_dng | embedded_sony | custom_lcp | lensfun.",
+                  "type": "string"
+                },
+                "strength": {
+                  "maximum": 1.5,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "tcaModel": {
+                  "description": "Precision transverse chromatic aberration model.",
+                  "enum": [
+                    "none",
+                    "poly3",
+                    "linear",
+                    "lut",
+                    "dng_warp3"
+                  ],
+                  "type": "string"
+                },
+                "tcaParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 36,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                "vigModel": {
+                  "description": "Precision linear-light radial illumination model.",
+                  "enum": [
+                    "none",
+                    "pa",
+                    "dng_radial",
+                    "lut"
+                  ],
+                  "type": "string"
+                },
+                "vigParams": {
+                  "description": "Model coefficients.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 24,
+                  "minItems": 0,
+                  "type": "array"
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "spots": {
+              "description": "Replace all patches. Destination x,y and sample sx,sy in original image coordinates, top left origin. Radius is a fraction of the shorter side.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "feather": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "mode": {
+                    "description": "Heal matches local light. Clone samples the source unchanged.",
+                    "enum": [
+                      "heal",
+                      "clone"
+                    ],
+                    "type": "string"
+                  },
+                  "opacity": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "radius": {
+                    "maximum": 0.15,
+                    "minimum": 0.001,
+                    "type": "number"
+                  },
+                  "sx": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "sy": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "x": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "y": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "sx",
+                  "sy",
+                  "radius"
+                ],
+                "type": "object"
+              },
+              "maxItems": 100,
+              "minItems": 0,
+              "type": "array"
+            },
+            "turns": {
+              "description": "Clockwise quarter turns. angle adds clockwise degrees.",
+              "enum": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "type": "number"
+            },
+            "vertical": {
+              "maximum": 100,
+              "minimum": -100,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "enableGrain": {
+          "type": "boolean"
+        },
+        "filmDisabled": {
+          "type": "boolean"
+        },
+        "formatMm": {
+          "description": "Film width in mm. Default 36.",
+          "enum": [
+            18,
+            36,
+            56,
+            120
+          ],
+          "type": "number"
+        },
+        "grading": {
+          "additionalProperties": false,
+          "properties": {
+            "balance": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "blacks": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "blending": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "chromaNR": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "clarity": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "contrast": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "curveB": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveG": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveLight": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveLuma": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curveR": {
+              "description": "Increasing x from 0 to 1. curveLuma = RGB master, curveLight = OKLab lightness.",
+              "items": {
+                "description": "[x,y]",
+                "items": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 32,
+              "minItems": 2,
+              "type": "array"
+            },
+            "dehaze": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "exposureEv": {
+              "maximum": 1.5,
+              "minimum": -1.5,
+              "type": "number"
+            },
+            "flashAmount": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "flashFalloff": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "highlights": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "hslHue": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "hslLum": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "hslSat": {
+              "description": "Red, orange, yellow, green, aqua, blue, purple, magenta. Hue ±1 = ±30 degrees.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "lumaNR": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "masks": {
+              "description": "Complete local layer stack. 16000 total points. Subject and sky computed locally.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "blue": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "contrast": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "ev": {
+                    "maximum": 4,
+                    "minimum": -4,
+                    "type": "number"
+                  },
+                  "feather": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "green": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "high": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "highlights": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "inverse": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "description": "0 brush, 1 linear start x,y to end u,v, 2 radial center x,y radii u,v, 3 luma, 4 color, 5 subject, 6 sky.",
+                    "enum": [
+                      0,
+                      1,
+                      2,
+                      3,
+                      4,
+                      5,
+                      6
+                    ],
+                    "type": "number"
+                  },
+                  "low": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "name": {
+                    "maxLength": 32,
+                    "type": "string"
+                  },
+                  "opacity": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "red": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "saturation": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "shadows": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "strokes": {
+                    "description": "Signed flow adds or erases before inverse. Radius is a fraction of the short edge.",
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "flow": {
+                          "maximum": 1,
+                          "minimum": -1,
+                          "type": "number"
+                        },
+                        "points": {
+                          "description": "Top left is [0,0], bottom right [1,1].",
+                          "items": {
+                            "description": "[x,y]",
+                            "items": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "maxItems": 16000,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "radius": {
+                          "maximum": 0.3,
+                          "minimum": 0.005,
+                          "type": "number"
+                        },
+                        "softness": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "points",
+                        "radius",
+                        "softness",
+                        "flow"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 16000,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "temp": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "tint": {
+                    "maximum": 1,
+                    "minimum": -1,
+                    "type": "number"
+                  },
+                  "tolerance": {
+                    "maximum": 0.5,
+                    "minimum": 0.01,
+                    "type": "number"
+                  },
+                  "u": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "v": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "x": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "y": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "maxItems": 12,
+              "minItems": 0,
+              "type": "array"
+            },
+            "mistAmount": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistRadius": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistThreshold": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "mistWarmth": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "muted": {
+              "description": "Disabled grading groups.",
+              "items": {
+                "description": "Muted group",
+                "enum": [
+                  "light",
+                  "color",
+                  "presence",
+                  "curves",
+                  "mixer",
+                  "wheels",
+                  "detail",
+                  "vignette",
+                  "atmosphere"
+                ],
+                "type": "string"
+              },
+              "maxItems": 9,
+              "minItems": 0,
+              "type": "array"
+            },
+            "pointHue": {
+              "maximum": 360,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointLight": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointLum": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "pointLumRange": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "pointRange": {
+              "maximum": 180,
+              "minimum": 1,
+              "type": "number"
+            },
+            "pointSat": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "pointSatRange": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "pointSaturation": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "pointShift": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "saturation": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "shadows": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "sharpen": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "temp": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "texture": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "tint": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vibrance": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteAmount": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteFeather": {
+              "maximum": 1,
+              "minimum": 0.15,
+              "type": "number"
+            },
+            "vignetteMid": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "vignetteProtect": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "vignetteRound": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            },
+            "wheelGlobal": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelHighlights": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelMidtones": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "wheelShadows": {
+              "description": "[s*cos(h), s*sin(h), luminance], saturation s <= 1, hue h in radians.",
+              "items": {
+                "maximum": 1,
+                "minimum": -1,
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "whites": {
+              "maximum": 1,
+              "minimum": -1,
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "grainAmount": {
+          "description": "Independent dye-cloud film grain strength multiplier (0 = grain-free, 1 = calibrated stock default, 2 = pronounced grain).",
+          "maximum": 2,
+          "minimum": 0,
+          "type": "number"
+        },
+        "halationAmount": {
+          "description": "Independent optical TIR halation & base scatter multiplier (0 = suppressed/remjet-restored, 1 = calibrated stock default, 2 = accentuated glow).",
+          "maximum": 2,
+          "minimum": 0,
+          "type": "number"
+        },
+        "jpegDisabled": {
+          "type": "boolean"
+        },
+        "outputMode": {
+          "description": "0 scan (default), 1 glossy, 2 pearl, 3 matte",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "type": "number"
+        },
+        "printExposureEv": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        },
+        "pushStops": {
+          "description": "Film push/pull",
+          "enum": [
+            -1,
+            0,
+            1,
+            2
+          ],
+          "type": "number"
+        },
+        "rawGray": {
+          "description": "Optional 18% card in linear RGB before metering. Use 3 values, or [] for auto. RAW film only.",
+          "items": {
+            "maximum": 0.95,
+            "minimum": 0.012,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 0,
+          "type": "array"
+        },
+        "rawHighlightMode": {
+          "description": "Linear RAW highlight recovery mode: 0 physical protect (default), 1 soft roll-off, 2 deep channel reconstruction, 3 raw clip.",
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "type": "number"
+        },
+        "rawTemp": {
+          "description": "Linear RAW white balance temperature in Kelvin (2000..12000, or 0 for camera As-Shot WB). Applied before film development.",
+          "maximum": 12000,
+          "minimum": 0,
+          "type": "number"
+        },
+        "rawTint": {
+          "description": "Linear RAW green-magenta tint (-100..+100, 0 = camera WB). Applied before film development.",
+          "maximum": 100,
+          "minimum": -100,
+          "type": "number"
+        },
+        "recipeId": {
+          "description": "Exact profile ID. Enables film. Omit to keep current film.",
+          "type": "string"
+        },
+        "scannerHead": {
+          "description": "Only for color negative scan. portraScan1 requires a profile calibrated for that scanner.",
+          "enum": [
+            "stock",
+            "narrow",
+            "broad",
+            "portraScan1"
+          ],
+          "type": "string"
+        },
+        "userExposureEv": {
+          "maximum": 2,
+          "minimum": -2,
+          "type": "number"
+        },
+        "userWarmth": {
+          "maximum": 1,
+          "minimum": -1,
+          "type": "number"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "sets": {
+    "editor_all": [
+      "koma_describe",
+      "koma_list_photos",
+      "koma_analyze",
+      "koma_preview",
+      "koma_export",
+      "koma_cull",
+      "koma_auto_grade",
+      "koma_cluster",
+      "koma_export_lut",
+      "koma_editor_state",
+      "koma_editor_photos",
+      "koma_editor_select",
+      "koma_editor_apply",
+      "koma_editor_mask",
+      "koma_editor_view",
+      "koma_editor_history",
+      "koma_editor_preview",
+      "koma_editor_export",
+      "koma_editor_presets",
+      "koma_editor_sync",
+      "koma_editor_meta",
+      "koma_editor_exif",
+      "koma_editor_variant",
+      "koma_editor_batch_export",
+      "koma_editor_cull",
+      "koma_editor_auto_grade",
+      "koma_editor_cluster",
+      "koma_editor_export_lut"
+    ],
+    "editor_catalog": [
+      "koma_describe",
+      "koma_editor_state",
+      "koma_editor_photos",
+      "koma_editor_presets",
+      "koma_editor_sync",
+      "koma_editor_meta",
+      "koma_editor_exif",
+      "koma_editor_variant",
+      "koma_editor_batch_export",
+      "koma_editor_cull",
+      "koma_editor_cluster",
+      "koma_editor_export_lut"
+    ],
+    "editor_essential": [
+      "koma_describe",
+      "koma_analyze",
+      "koma_editor_state",
+      "koma_editor_photos",
+      "koma_editor_select",
+      "koma_editor_apply",
+      "koma_editor_mask",
+      "koma_editor_preview",
+      "koma_editor_export",
+      "koma_editor_auto_grade"
+    ],
+    "folder_all": [
+      "koma_describe",
+      "koma_list_photos",
+      "koma_analyze",
+      "koma_preview",
+      "koma_export",
+      "koma_cull",
+      "koma_auto_grade",
+      "koma_cluster",
+      "koma_export_lut"
+    ],
+    "folder_catalog": [
+      "koma_describe",
+      "koma_list_photos",
+      "koma_cull",
+      "koma_cluster",
+      "koma_export_lut"
+    ],
+    "folder_essential": [
+      "koma_describe",
+      "koma_list_photos",
+      "koma_analyze",
+      "koma_preview",
+      "koma_export",
+      "koma_auto_grade"
+    ]
+  },
+  "templates": {
+    "editor": {
+      "batch_harmonize": {
+        "description": "Harmonize an entire shoot from the hero photo and batch export",
+        "messages": [
+          {
+            "content": {
+              "text": "Harmonize the current Koma shoot and batch deliver ({format} / {color_space}):\n1. Read koma_editor_state and koma_editor_photos to identify the hero photo and target shoot IDs.\n2. Call koma_editor_sync(photoIds=[...], includeFilm=true, includeGrading=true, includeMasks=false) so each target keeps its own crop/repairs/rawGray.\n3. Call koma_editor_batch_export(photoIds=[...], format='{format}', exportOptions={colorSpace:'{color_space}'}) and summarize exported files.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "cull_and_pick": {
+        "description": "Offline Apple Vision burst clustering and technical quality culling",
+        "messages": [
+          {
+            "content": {
+              "text": "Cull and pick the best frames in the current Koma catalog:\n1. Read koma_editor_state and list photos via koma_editor_photos.\n2. Run koma_editor_cluster(photoIds=[...], applyBestPickRatings={apply_ratings}) to group burst stacks and pick the sharpest hero per stack.\n3. Optionally run koma_editor_cull for full sharpness/exposure/clipping scores and summarize top picks.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "darkroom_grade": {
+        "description": "User-driven 5-stage physical film darkroom grading with strict style fidelity",
+        "messages": [
+          {
+            "content": {
+              "text": "Grade the active photo in Koma faithfully to the user's requested style \"{style}\" (put user choice first — advise and preview before committing):\n1. Decompose the target style \"{style}\" into physical darkroom dimensions (film stock/emulsion, scanner vs RA-4 paper, contrast & highlight roll-off, color palette, restrained grain/halation) and diagnose the photo via koma_editor_state + koma_editor_preview(visualMode='current', includeDelta=true, maxEdge=1024).\n2. Choose the authentic physical film stock (recipeId) + outputMode (0=scanner, 1/2/3=RA-4 paper) to carry ~70% of the requested look. Do NOT run koma_editor_auto_grade or add unrequested AI masks unless the user asked you to explore/experiment.\n3. Apply restrained global grading strictly serving the user's brief (keep highlightClipPct < 0.5% and natural skin/foliage); add local masks only when explicitly needed for the user's goal.\n4. Present a non-destructive live proposal in Koma's native AI Proposal Review Bar via koma_editor_apply(revision=..., edit=..., mode='propose', proposalTitle=..., proposalSummary=...) — this opens live A/B split compare so the user can click Accept, Save as Copy, or Reject directly in Koma. Only use mode='commit' when the user explicitly asked for direct one-shot apply.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "export_hdr": {
+        "description": "Deliver a 3D .cube LUT or wide-gamut Display P3 HDR master",
+        "messages": [
+          {
+            "content": {
+              "text": "Deliver a 10-bit Display P3 HEIC with ISO/Apple HDR Gain Map:\n1. Verify final tones/clipping via koma_editor_preview(visualMode='current', maxEdge=1024).\n2. Export with koma_editor_export(output='final_hdr.heic', exportOptions={colorSpace:'displayP3', hdrGainMap:true, keepMetadata:true, stripGPS:true}).",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "export_lut_and_hdr": {
+        "description": "Deliver a 3D .cube LUT or wide-gamut Display P3 HDR master",
+        "messages": [
+          {
+            "content": {
+              "text": "Bake the current Koma physical darkroom look into a 33^3 Adobe .cube LUT:\n1. Inspect current edit via koma_editor_state.\n2. Call koma_editor_export_lut(size=33, colorSpace='displayP3', output='koma_look.cube') and report output filename and gamut.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "reference_match": {
+        "description": "35-stock closed-loop reference photo color matching",
+        "messages": [
+          {
+            "content": {
+              "text": "Match {input} to reference photo \"{reference}\":\n1. Call koma_analyze(input=\"{input}\", reference=\"{reference}\", maxEdge=1024) to inspect the side-by-side TARGET|REFERENCE visual proof, OkLab zone deltas, and 3 closed-loop 35-stock proposals.\n2. Trial the top proposal via koma_editor_preview(visualMode='compare', maxEdge=1024), refine exposure/WB/zone wheels if needed, and verify skin & gamut clipping.\n3. Commit with koma_editor_apply once verified.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "reference_unspecified": {
+        "description": "35-stock closed-loop reference photo color matching",
+        "messages": [
+          {
+            "content": {
+              "text": "Match the target photo to reference photo \"{reference}\":\n1. Call koma_analyze(input=<target filename>, reference=\"{reference}\", maxEdge=1024) to inspect the side-by-side TARGET|REFERENCE visual proof, OkLab zone deltas, and 3 closed-loop 35-stock proposals.\n2. Trial the top proposal via koma_editor_preview(visualMode='compare', maxEdge=1024), refine exposure/WB/zone wheels if needed, and verify skin & gamut clipping.\n3. Commit with koma_editor_apply once verified.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      }
+    },
+    "folder": {
+      "darkroom_grade": {
+        "description": "User-driven 5-stage physical film darkroom grading with strict style fidelity",
+        "messages": [
+          {
+            "content": {
+              "text": "Grade {input} in Koma faithfully to the user's requested style \"{style}\":\n1. Decompose \"{style}\" into physical film stock, output medium, tonal curve, and color palette; call koma_list_photos (if needed) and koma_analyze(input=..., visualMode='current', maxEdge=1024).\n2. Craft a restrained darkroom recipe honoring the user's brief (only call koma_auto_grade if the user asked for AI suggestions/auto-baseline), then verify via koma_preview(visualMode='compare', maxEdge=1024).\n3. Deliver with koma_export once verified and approved.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "export_hdr": {
+        "description": "Deliver a 3D .cube LUT or wide-gamut Display P3 HDR master",
+        "messages": [
+          {
+            "content": {
+              "text": "Deliver a 10-bit Display P3 HEIC with ISO/Apple HDR Gain Map:\n1. Verify final tones/clipping via koma_preview(visualMode='current', maxEdge=1024).\n2. Export with koma_export(output='final_hdr.heic', exportOptions={colorSpace:'displayP3', hdrGainMap:true, keepMetadata:true, stripGPS:true}).",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "export_lut_and_hdr": {
+        "description": "Deliver a 3D .cube LUT or wide-gamut Display P3 HDR master",
+        "messages": [
+          {
+            "content": {
+              "text": "Bake the current Koma physical darkroom look into a 33^3 Adobe .cube LUT:\n1. Inspect current edit via koma_describe.\n2. Call koma_export_lut(size=33, colorSpace='displayP3', output='koma_look.cube') and report output filename and gamut.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "reference_match": {
+        "description": "35-stock closed-loop reference photo color matching",
+        "messages": [
+          {
+            "content": {
+              "text": "Match {input} to reference photo \"{reference}\":\n1. Call koma_analyze(input=\"{input}\", reference=\"{reference}\", maxEdge=1024) to inspect the side-by-side TARGET|REFERENCE visual proof, OkLab zone deltas, and 3 closed-loop 35-stock proposals.\n2. Trial the top proposal via koma_preview(visualMode='compare', maxEdge=1024), refine exposure/WB/zone wheels if needed, and verify skin & gamut clipping.\n3. Export with koma_export once verified.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      },
+      "reference_unspecified": {
+        "description": "35-stock closed-loop reference photo color matching",
+        "messages": [
+          {
+            "content": {
+              "text": "Match the target photo to reference photo \"{reference}\":\n1. Call koma_analyze(input=<target filename>, reference=\"{reference}\", maxEdge=1024) to inspect the side-by-side TARGET|REFERENCE visual proof, OkLab zone deltas, and 3 closed-loop 35-stock proposals.\n2. Trial the top proposal via koma_preview(visualMode='compare', maxEdge=1024), refine exposure/WB/zone wheels if needed, and verify skin & gamut clipping.\n3. Export with koma_export once verified.",
+              "type": "text"
+            },
+            "role": "user"
+          }
+        ]
+      }
+    }
+  },
+  "tools": {
+    "koma_analyze": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_analyze"
+      },
+      "description": "Dual-Track photo diagnosis: returns Track A quantitative scopes (toneCurve, rgbCurves, rgbHistogram16, Display P3/sRGB gamut, per-channel clipping, OkLab zone casts, 8-sector OkLCH, skin & sharpness, anomalies) AND Track B live visual proof (TARGET|REFERENCE side-by-side when reference is provided, if images/output enabled). Provide optional reference to also get 3 closed-loop look proposals.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "schemaRef": "edit"
+          },
+          "input": {
+            "description": "One image filename in the configured input folder.",
+            "type": "string"
+          },
+          "maxEdge": {
+            "description": "Optional visual proof max edge in pixels (320..2400).",
+            "maximum": 2400,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "reference": {
+            "description": "Optional reference photo filename in the input folder. Returns quantitative tonal/color deltas, 3 closed-loop proposals, and (when images/output enabled) a side-by-side TARGET|REFERENCE visual proof.",
+            "type": "string"
+          },
+          "roi": {
+            "description": "[x,y,w,h] top-left normalized crop box for visualMode='crop'. Default center [0.25,0.25,0.5,0.5].",
+            "items": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "visualMode": {
+            "description": "Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.",
+            "enum": [
+              "current",
+              "compare",
+              "crop",
+              "scopes"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "type": "object"
+      },
+      "name": "koma_analyze"
+    },
+    "koma_auto_grade": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_auto_grade"
+      },
+      "description": "Proactive closed-loop baseline auto-grading: diagnoses tonal/clipping/color-cast anomalies and runs up to 3 damped GPU Metal render-verify-converge rounds toward a target style intent (natural, editorial_film, airy_jp, cinematic_night, vivid_slide, silver_bw), returning the converged edit, before/after telemetry, and optional BEFORE|AFTER visual proof.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "input": {
+            "description": "One image filename in the configured input folder.",
+            "type": "string"
+          },
+          "intent": {
+            "description": "Target grading intent. Defaults to editorial_film.",
+            "enum": [
+              "natural",
+              "editorial_film",
+              "airy_jp",
+              "cinematic_night",
+              "vivid_slide",
+              "silver_bw"
+            ],
+            "type": "string"
+          },
+          "maxEdge": {
+            "description": "Optional visual proof max edge in pixels (320..2400).",
+            "maximum": 2400,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "recipeId": {
+            "description": "Optional explicit film profile ID to constrain the auto-grade.",
+            "type": "string"
+          },
+          "visualMode": {
+            "description": "Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.",
+            "enum": [
+              "current",
+              "compare",
+              "crop",
+              "scopes"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "type": "object"
+      },
+      "name": "koma_auto_grade"
+    },
+    "koma_cluster": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_cluster"
+      },
+      "description": "On-device Apple Vision burst similarity clustering & best-pick selector over up to 60 input photos: computes offline VNFeaturePrint perceptual distances to group burst/near-duplicate shots into stacks and picks the sharpest, best-exposed hero frame in each cluster.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "distanceThreshold": {
+            "maximum": 1.8,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "inputs": {
+            "description": "Optional list of up to 60 input filenames. Omit to cluster the first 60 photos in the input folder.",
+            "items": {
+              "description": "One image filename in the configured input folder.",
+              "type": "string"
+            },
+            "maxItems": 60,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "koma_cluster"
+    },
+    "koma_cull": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_cull"
+      },
+      "description": "Batch technical culling & ranking over up to 50 input photos: evaluates sharpness/focus, exposure balance, highlight/shadow/channel clipping, dynamic range and portrait skin, returning sorted overallScore (0-100), recommendedRating (1-5) and anomaly flags.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "inputs": {
+            "description": "Optional list of up to 50 input filenames. Omit to cull the first 50 photos in the input folder.",
+            "items": {
+              "description": "One image filename in the configured input folder.",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "koma_cull"
+    },
+    "koma_describe": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_describe"
+      },
+      "description": "List film profiles, API version, dual-track preview capabilities and permissions.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "koma_describe"
+    },
+    "koma_editor_apply": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_apply"
+      },
+      "description": "Apply or propose an edit patch in the editor window. Prefer mode='propose' (with optional proposalTitle & proposalSummary) to stage the look in Koma's native AI Proposal Review Bar with live A/B split compare so the user can click Accept, Save as Copy, or Reject before saving. Use mode='commit' (default) to save directly in one undo step when explicitly requested. Omitted controls stay unchanged. masks replaces all layers. resetGrading resets grading including masks before patching.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "schemaRef": "patch"
+          },
+          "mode": {
+            "description": "commit saves directly (default); propose stages in Koma's native AI Proposal Review Bar with live Before/After split compare for user approval.",
+            "enum": [
+              "commit",
+              "propose"
+            ],
+            "type": "string"
+          },
+          "proposalSummary": {
+            "description": "Concise rationale shown in Koma's AI Proposal Bar when mode='propose'.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "proposalTitle": {
+            "description": "Short title shown in Koma's AI Proposal Bar when mode='propose'.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "resetGrading": {
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "edit"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_apply"
+    },
+    "koma_editor_auto_grade": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_auto_grade"
+      },
+      "description": "Closed-loop baseline auto-grading on the active window photo (use when the user asks AI to suggest or auto-correct): runs up to 3 damped GPU Metal render-verify-converge rounds toward a target style intent. Set propose=true to stage the result in Koma's native AI Proposal Bar with live A/B split compare for user approval; otherwise commits when apply!=false.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "apply": {
+            "type": "boolean"
+          },
+          "intent": {
+            "description": "Target grading intent. Defaults to editorial_film.",
+            "enum": [
+              "natural",
+              "editorial_film",
+              "airy_jp",
+              "cinematic_night",
+              "vivid_slide",
+              "silver_bw"
+            ],
+            "type": "string"
+          },
+          "maxEdge": {
+            "description": "Optional visual proof max edge in pixels (320..2400).",
+            "maximum": 2400,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "propose": {
+            "type": "boolean"
+          },
+          "recipeId": {
+            "description": "Optional explicit film profile ID to constrain the auto-grade.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "visualMode": {
+            "description": "Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.",
+            "enum": [
+              "current",
+              "compare",
+              "crop",
+              "scopes"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_auto_grade"
+    },
+    "koma_editor_batch_export": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_batch_export"
+      },
+      "description": "Batch-export up to 100 online library photos in full resolution (JPG, PNG, 10-bit HEIC, or 16-bit TIFF with EXIF preservation) using each photo's saved edit and mount. Set includeAllVariants=true (or pass variantIds) to export multiple virtual copies of the same photo with automatic _<variantName> naming.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "exportOptions": {
+            "schemaRef": "exportOptions"
+          },
+          "format": {
+            "description": "Output file format. Defaults to jpg.",
+            "enum": [
+              "jpg",
+              "png",
+              "tiff16",
+              "heic"
+            ],
+            "type": "string"
+          },
+          "includeAllVariants": {
+            "type": "boolean"
+          },
+          "photoIds": {
+            "description": "Target online photo IDs from koma_editor_photos.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "prefix": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "suffix": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "variantIds": {
+            "description": "Optional specific virtual copy IDs to export.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "photoIds"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_batch_export"
+    },
+    "koma_editor_cluster": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_cluster"
+      },
+      "description": "On-device Apple Vision burst similarity clustering & best-pick selector over up to 60 online library photos: groups visually similar burst stacks, picks the sharpest hero frame per stack, and optionally auto-rates/favorites all best picks in the catalog.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "applyBestPickRatings": {
+            "type": "boolean"
+          },
+          "bestPickRating": {
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "distanceThreshold": {
+            "maximum": 1.8,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "favoriteBestPicks": {
+            "type": "boolean"
+          },
+          "photoIds": {
+            "description": "Target online photo IDs from koma_editor_photos.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "minItems": 1,
+            "type": "array"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "photoIds"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_cluster"
+    },
+    "koma_editor_cull": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_cull"
+      },
+      "description": "AI culling & quality ranking over up to 50 online library photos: scores sharpness/focus, exposure, clipping and dynamic range, optionally auto-applying recommended star ratings/favorites to the library.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "applyRatings": {
+            "type": "boolean"
+          },
+          "minStarToFavorite": {
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "photoIds": {
+            "description": "Target online photo IDs from koma_editor_photos.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "photoIds"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_cull"
+    },
+    "koma_editor_exif": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_editor_exif"
+      },
+      "description": "Read full shooting metadata (EXIF/TIFF camera, lens, focal length, aperture, shutter, ISO, capture date, RAW flag, dimensions) plus KomaLensDB auto-matched optical profile & recommended distortion/vignette corrections.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "photoId": {
+            "description": "Optional photo ID from koma_editor_photos; defaults to the active photo.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_exif"
+    },
+    "koma_editor_export": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_export"
+      },
+      "description": "Export the saved edit including frame, never a preview trial. JPEG/PNG, 10-bit HEIC, or 16-bit TIFF. Preserves EXIF by default (GPS stripped). Omit sizing for full resolution. Returns final dimensions, bit depth and color space.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "exportOptions": {
+            "schemaRef": "exportOptions"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "output"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_export"
+    },
+    "koma_editor_export_lut": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_export_lut"
+      },
+      "description": "Bake the active window photo's current physical film + global grading look into a standards-compliant Adobe 3D .cube LUT (17^3, 33^3, or 65^3) in the output folder.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "colorSpace": {
+            "description": "Target color space (default sRGB).",
+            "enum": [
+              "sRGB",
+              "displayP3"
+            ],
+            "type": "string"
+          },
+          "output": {
+            "description": "New .cube filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "size": {
+            "description": "3D LUT grid size (default 33).",
+            "enum": [
+              17,
+              33,
+              65
+            ],
+            "type": "number"
+          },
+          "title": {
+            "description": "Optional LUT title header.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "output"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_export_lut"
+    },
+    "koma_editor_history": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_history"
+      },
+      "description": "Undo or redo one edit in the current window.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Direction",
+            "enum": [
+              "undo",
+              "redo"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_history"
+    },
+    "koma_editor_mask": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_mask"
+      },
+      "description": "Add one mask (mask), update (index + changes), remove (index), or reorder (index + to). Zero-based. Updating preserves AI segmentation.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Layer operation",
+            "enum": [
+              "add",
+              "update",
+              "remove",
+              "move"
+            ],
+            "type": "string"
+          },
+          "changes": {
+            "schemaRef": "changes"
+          },
+          "index": {
+            "maximum": 11,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mask": {
+            "schemaRef": "mask"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "to": {
+            "maximum": 11,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_mask"
+    },
+    "koma_editor_meta": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_meta"
+      },
+      "description": "Manage library metadata and albums: update star ratings (0-5), color tags (0-7), favorites on up to 100 photos, or list/create/add/remove albums.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Catalog metadata or album operation.",
+            "enum": [
+              "update",
+              "listAlbums",
+              "createAlbum",
+              "addToAlbum",
+              "removeFromAlbum"
+            ],
+            "type": "string"
+          },
+          "albumId": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "albumName": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "colorTag": {
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "favorite": {
+            "type": "boolean"
+          },
+          "photoIds": {
+            "description": "Target photo IDs from koma_editor_photos.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "rating": {
+            "maximum": 5,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_meta"
+    },
+    "koma_editor_photos": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_editor_photos"
+      },
+      "description": "List up to 100 photos in the current editor filter.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "koma_editor_photos"
+    },
+    "koma_editor_presets": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_presets"
+      },
+      "description": "List built-in curated looks & user presets, apply one (with optional strength 0.2..1.0) in one undo step, save the active photo's look as a named user preset, or delete a user preset.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Preset library operation",
+            "enum": [
+              "list",
+              "apply",
+              "save",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "includeArchived": {
+            "type": "boolean"
+          },
+          "includeFilm": {
+            "type": "boolean"
+          },
+          "includeMasks": {
+            "type": "boolean"
+          },
+          "includeMount": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Preset name (or curated look id/name for apply).",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "strength": {
+            "maximum": 1,
+            "minimum": 0.2,
+            "type": "number"
+          }
+        },
+        "required": [
+          "revision",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_presets"
+    },
+    "koma_editor_preview": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_editor_preview"
+      },
+      "description": "Return quantitative telemetry (toneCurve, rgbCurves, wide-gamut P3/sRGB, channelClipPct, sharpness, OkLab casts, anomalies). Inline images disabled. Render the current photo before framing. Optional edit tries a patch without saving or changing history. Each trial starts from the same revision. Omit masks to keep existing layers. Optional output saves a JPEG.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "schemaRef": "trial"
+          },
+          "includeDelta": {
+            "type": "boolean"
+          },
+          "maxEdge": {
+            "description": "Optional visual proof max edge in pixels (320..2400).",
+            "maximum": 2400,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "resetGrading": {
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "roi": {
+            "description": "[x,y,w,h] top-left normalized crop box for visualMode='crop'. Default center [0.25,0.25,0.5,0.5].",
+            "items": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "visualMode": {
+            "description": "Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.",
+            "enum": [
+              "current",
+              "compare",
+              "crop",
+              "scopes"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_preview"
+    },
+    "koma_editor_preview_vision": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_editor_preview"
+      },
+      "description": "Dual-Track inspection: return BOTH real-time visual proof JPEG (current/compare/crop/scopes) AND quantitative telemetry (toneCurve, rgbCurves, wide-gamut P3/sRGB, channelClipPct, sharpness, OkLab casts, anomalies). Render the current photo before framing. Optional edit tries a patch without saving or changing history. Each trial starts from the same revision. Omit masks to keep existing layers. Optional output saves a JPEG.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "schemaRef": "trial"
+          },
+          "includeDelta": {
+            "type": "boolean"
+          },
+          "maxEdge": {
+            "description": "Optional visual proof max edge in pixels (320..2400).",
+            "maximum": 2400,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "resetGrading": {
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "roi": {
+            "description": "[x,y,w,h] top-left normalized crop box for visualMode='crop'. Default center [0.25,0.25,0.5,0.5].",
+            "items": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "samples": {
+            "description": "Circles on the final preview, top-left origin, x/y 0..1. Radius is a fraction of the short side (default .02). Returns medianSRGB (0..255 before JPEG) and sourceXY for masks, in request order.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "radius": {
+                  "maximum": 0.1,
+                  "minimum": 0.001,
+                  "type": "number"
+                },
+                "x": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "y": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          },
+          "visualMode": {
+            "description": "Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.",
+            "enum": [
+              "current",
+              "compare",
+              "crop",
+              "scopes"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_preview"
+    },
+    "koma_editor_select": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_select"
+      },
+      "description": "Open a listed photo by ID. Poll state until loaded.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "photoId": {
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "photoId",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_select"
+    },
+    "koma_editor_state": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_editor_state"
+      },
+      "description": "Read active photo, edit, masks, revision, undo/redo status, plus any pendingProposal awaiting user review and lastProposalDecision (accepted/saved_as_variant/rejected).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "koma_editor_state"
+    },
+    "koma_editor_sync": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_sync"
+      },
+      "description": "Batch-sync the active photo's film, grading, and/or mount recipe onto up to 100 online library photos in one atomic save while preserving each target photo's crop, straightening, repairs and RAW 18% gray card.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "includeFilm": {
+            "type": "boolean"
+          },
+          "includeGrading": {
+            "type": "boolean"
+          },
+          "includeMasks": {
+            "type": "boolean"
+          },
+          "includeMount": {
+            "type": "boolean"
+          },
+          "photoIds": {
+            "description": "Target online photo IDs from koma_editor_photos.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "photoIds"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_sync"
+    },
+    "koma_editor_variant": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_variant"
+      },
+      "description": "Manage non-destructive Virtual Copies (Variants) on the active photo: list, create (with optional edit patch), select, rename, delete, or trigger live A/B split compare between two looks.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "Virtual copy operation.",
+            "enum": [
+              "list",
+              "create",
+              "select",
+              "rename",
+              "delete",
+              "compare",
+              "clearCompare"
+            ],
+            "type": "string"
+          },
+          "edit": {
+            "schemaRef": "patch"
+          },
+          "name": {
+            "maxLength": 48,
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "variantId": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_variant"
+    },
+    "koma_editor_view": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_editor_view"
+      },
+      "description": "Show a panel, mask overlay or split comparison in the current window without editing pixels. Use panel=local with a layer index to inspect a mask.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "compare": {
+            "type": "boolean"
+          },
+          "index": {
+            "maximum": 11,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "overlay": {
+            "type": "boolean"
+          },
+          "panel": {
+            "description": "Inspector",
+            "enum": [
+              "film",
+              "global",
+              "local",
+              "presets",
+              "mount",
+              "crop",
+              "optics",
+              "repair"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "description": "Latest revision from koma_editor_state. Read again after conflicts.",
+            "type": "string"
+          },
+          "split": {
+            "maximum": 0.98,
+            "minimum": 0.02,
+            "type": "number"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "koma_editor_view"
+    },
+    "koma_export": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_export"
+      },
+      "description": "Stateless export from the original with the complete edit. IMPORTANT: ALWAYS pass the complete 'edit' object (e.g. from koma_auto_grade or koma_preview) — omitting 'edit' exports an UNGRADED original! JPEG/PNG, 10-bit HEIC, or 16-bit TIFF. Preserves EXIF by default (GPS stripped). Omit sizing for full resolution. Choose at most one of longEdge, shortEdge, percent or width/height (fit). Returns outputPath, appliedRecipe, usedDefaultEdit, final dimensions, bit depth and color space.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "schemaRef": "edit"
+          },
+          "exportOptions": {
+            "schemaRef": "exportOptions"
+          },
+          "input": {
+            "description": "One image filename in the configured input folder.",
+            "type": "string"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "type": "object"
+      },
+      "name": "koma_export"
+    },
+    "koma_export_lut": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "koma_export_lut"
+      },
+      "description": "Bake a Koma physical film darkroom + global grading recipe into a standards-compliant Adobe 3D .cube LUT (17^3, 33^3, or 65^3) for DaVinci Resolve, Final Cut Pro, or real-time camera LUTs.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "colorSpace": {
+            "description": "Target color space (default sRGB).",
+            "enum": [
+              "sRGB",
+              "displayP3"
+            ],
+            "type": "string"
+          },
+          "edit": {
+            "schemaRef": "edit"
+          },
+          "output": {
+            "description": "New .cube filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "size": {
+            "description": "3D LUT grid size (default 33).",
+            "enum": [
+              17,
+              33,
+              65
+            ],
+            "type": "number"
+          },
+          "title": {
+            "description": "Optional LUT title header.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "type": "object"
+      },
+      "name": "koma_export_lut"
+    },
+    "koma_list_photos": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_list_photos"
+      },
+      "description": "List up to 100 input image filenames. Continue with nextOffset if present.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "offset": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "koma_list_photos"
+    },
+    "koma_preview": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_preview"
+      },
+      "description": "Return quantitative telemetry (toneCurve, rgbCurves, wide-gamut P3/sRGB, channelClipPct, sharpness, OkLab casts, anomalies). Inline images disabled. Start from the original each call. Omit edit to inspect a reference in the input folder. Optional output saves a JPEG.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "schemaRef": "edit"
+          },
+          "includeDelta": {
+            "type": "boolean"
+          },
+          "input": {
+            "description": "One image filename in the configured input folder.",
+            "type": "string"
+          },
+          "maxEdge": {
+            "description": "Optional visual proof max edge in pixels (320..2400).",
+            "maximum": 2400,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "roi": {
+            "description": "[x,y,w,h] top-left normalized crop box for visualMode='crop'. Default center [0.25,0.25,0.5,0.5].",
+            "items": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "visualMode": {
+            "description": "Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.",
+            "enum": [
+              "current",
+              "compare",
+              "crop",
+              "scopes"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "type": "object"
+      },
+      "name": "koma_preview"
+    },
+    "koma_preview_vision": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "koma_preview"
+      },
+      "description": "Dual-Track inspection: return BOTH real-time visual proof JPEG (current/compare/crop/scopes) AND quantitative telemetry (toneCurve, rgbCurves, wide-gamut P3/sRGB, channelClipPct, sharpness, OkLab casts, anomalies). Start from the original each call. Omit edit to inspect a reference in the input folder. Optional output saves a JPEG.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "schemaRef": "edit"
+          },
+          "includeDelta": {
+            "type": "boolean"
+          },
+          "input": {
+            "description": "One image filename in the configured input folder.",
+            "type": "string"
+          },
+          "maxEdge": {
+            "description": "Optional visual proof max edge in pixels (320..2400).",
+            "maximum": 2400,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "output": {
+            "description": "New filename in the output folder. Collisions are numbered.",
+            "type": "string"
+          },
+          "roi": {
+            "description": "[x,y,w,h] top-left normalized crop box for visualMode='crop'. Default center [0.25,0.25,0.5,0.5].",
+            "items": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "samples": {
+            "description": "Circles on the final preview, top-left origin, x/y 0..1. Radius is a fraction of the short side (default .02). Returns medianSRGB (0..255 before JPEG) and sourceXY for masks, in request order.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "radius": {
+                  "maximum": 0.1,
+                  "minimum": 0.001,
+                  "type": "number"
+                },
+                "x": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "y": {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          },
+          "visualMode": {
+            "description": "Real-time visual proof mode (Track B): current=rendered photo, compare=side-by-side ORIGINAL|GRADED, crop=1:1 detail ROI, scopes=rendered photo + RGB curve/parade/gamut HUD.",
+            "enum": [
+              "current",
+              "compare",
+              "crop",
+              "scopes"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "type": "object"
+      },
+      "name": "koma_preview"
+    }
+  },
+  "visionGuidance": {
+    "data": "Data-Only Fallback Mode (limited): inline visuals are disabled, so text-only models can only analyze numerical curves/histograms/color metrics without seeing the image itself. Connect a vision-capable model with --include-images for ideal visual grading results.",
+    "vision": "Dual-Track Vision Mode (recommended): model receives BOTH Track A numerical telemetry (curves/histograms/gamut/OkLab casts) AND Track B rendered visuals (current/compare/crop/scopes) for highest aesthetic accuracy."
+  }
+}

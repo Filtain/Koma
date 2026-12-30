@@ -35,6 +35,7 @@ public:
     const std::string& current() const { return active_; }
     void stop();
     void trimCaches();
+    Json agentResult(const Json& request,Json reply);
 private:
     HWND owner_;
     Path home_,catalogPath_;

@@ -222,10 +222,10 @@ geometry::Corrections corrections(const Json& v) {
     return c;
 }
 
-Json lensInfo(const optics::ResolveContext& context,const catalog::Photo& row) {
+Json lensInfo(const optics::ResolveContext& context,const catalog::Photo& row,double distance) {
     using optics::fallback::round1;
     optics::OpticalProfile p;
-    if (!optics::resolveOpticalProfile(context,row.path,row.camera,row.lens,row.focalMm,row.aperture,1000,p)
+    if (!optics::resolveOpticalProfile(context,row.path,row.camera,row.lens,row.focalMm,row.aperture,distance,p)
         || !p.hasPrecisionModel()) {
         auto f=optics::fallback::match(row.camera,row.lens,row.focalMm,row.aperture);
         return {{"matched",f.matched},{"source",f.source},{"hasPrecisionModel",false},{"name",f.name},

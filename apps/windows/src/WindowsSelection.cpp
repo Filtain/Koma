@@ -100,6 +100,15 @@ std::string selectionMask(const catalog::Photo& photo,bool sky,const std::functi
 #endif
 } // namespace
 
+std::string agentSelection(const catalog::Photo& photo,bool sky) {
+#ifdef KOMA_WINDOWS_SELECTION
+    return selectionMask(photo,sky,[]{return true;});
+#else
+    (void)photo; (void)sky;
+    return {};
+#endif
+}
+
 void Session::selection(const Json& body) {
     auto ticket=tasks_.selection.issue();
     auto id=text(body,"photoId");

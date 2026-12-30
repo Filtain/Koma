@@ -68,6 +68,8 @@ jobs:
         run: |
           cmake --install build-core --config Debug --prefix build-staged
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/windows/agent.py build-staged
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\tests\windows\Smoke.ps1 -Stage .\build-staged -RunDir .\build-io -IoOnly `
             -IoTest .\build-core\apps\windows\Debug\test_windows_io.exe
 
@@ -124,6 +126,8 @@ jobs:
           .ci-venv/bin/python -B tests/macos/color_management.py "$APP"
           .ci-venv/bin/python -B tests/macos/catalog_replay.py "$APP"
           .ci-venv/bin/python -B tests/macos/catalog_recovery.py "$APP"
+          .ci-venv/bin/python -B scripts/export_agent_contract.py "$APP" --check
+          .ci-venv/bin/python -B tests/windows/agent.py
           .ci-venv/bin/python -B tests/macos/agent.py "$APP"
           .ci-venv/bin/python -B tests/macos/agent_multiclient.py "$APP"
 
@@ -131,6 +135,7 @@ jobs:
         run: |
           APP="$PWD/build/release/Koma.app"
           .ci-venv/bin/python -B tests/macos/agent_mcp.py "$APP"
+          .ci-venv/bin/python -B tests/windows/agent.py "$APP" --parity
           .ci-venv/bin/python -B - "$APP" <<'PY'
           import sys
           from pathlib import Path

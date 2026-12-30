@@ -48,5 +48,7 @@ Image decodeMemory(const Bytes& data,unsigned edge);
 Blob thumbnail(const Path& path,unsigned edge=300);
 Blob preview(const Image& image,float baseEv);
 Blob jpeg(const float* srgb,unsigned w,unsigned h,float quality=.93f);
-Bytes encode(const uint8_t* rgba,unsigned w,unsigned h,const std::string& format,int bits,float quality=.95f);
+Bytes exportProfile(int space);
+struct MissingIccEncoder : std::runtime_error { using std::runtime_error::runtime_error; };
+Bytes encode(const uint8_t* rgba,unsigned w,unsigned h,const std::string& format,int bits,float quality=.95f,int space=0);
 } // namespace koma::windows

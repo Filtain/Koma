@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Koma CLI — Terminal control for Koma Physical Film Darkroom (macOS Metal).
+"""Koma CLI — Terminal control for Koma Physical Film Darkroom (macOS Metal / Windows OpenCL).
 
 Zero third-party dependencies. Works both as a standalone `koma` command on PATH
 (installed via `koma install-cli` or Koma.app's File menu) and via `Koma --cli ...`.
@@ -30,17 +30,28 @@ IMAGE_EXTS = {
 }
 
 
+def executable(app: Path) -> Path:
+    return app / ("Koma.exe" if os.name == "nt" else "Contents/MacOS/Koma")
+
+
 def find_koma_app(explicit: str | None = None) -> Path:
     env_app = os.environ.get("KOMA_APP")
     for raw in (explicit, env_app):
         if raw:
             p = Path(raw).expanduser().resolve()
-            if (p / "Contents/MacOS/Koma").is_file():
+            if os.name == "nt" and p.name.lower() == "koma.exe":
+                p = p.parent
+            if executable(p).is_file():
                 return p
             raise FileNotFoundError(f"Koma binary not found inside: {p}")
 
     here = Path(__file__).resolve()
     candidates: list[Path] = []
+    if os.name == "nt":
+        local = here.parents[1]
+        if executable(local).is_file():
+            return local
+        raise FileNotFoundError("Pass --app with the Koma installation directory.")
     # Self-contained bundle path: Koma.app/Contents/Resources/cli/koma
     if len(here.parents) >= 4 and here.parents[3].suffix == ".app":
         candidates.append(here.parents[3])
@@ -65,6 +76,7 @@ def find_koma_app(explicit: str | None = None) -> Path:
 def find_installer_script(app: Path) -> Path:
     here = Path(__file__).resolve()
     candidates = [
+        app / "agent/install_agent_integration.py",
         app / "Contents/Resources/agent/install_agent_integration.py",
         here.parent / "install_agent_integration.py",
         here.parents[1] / "scripts/install_agent_integration.py" if len(here.parents) >= 2 else here,
@@ -76,7 +88,7 @@ def find_installer_script(app: Path) -> Path:
 
 
 class AgentSession:
-    """Persistent Koma --agent subprocess reusing one warm Metal GPU context with leak-free cleanup."""
+    """Persistent Koma --agent subprocess reusing one warm GPU context with leak-free cleanup."""
 
     def __init__(self, app: Path, input_dir: Path, output_dir: Path, *, editor: bool = False):
         self.app = app
@@ -86,7 +98,7 @@ class AgentSession:
         self.proc: subprocess.Popen[str] | None = None
 
     def __enter__(self) -> "AgentSession":
-        exe = self.app / "Contents/MacOS/Koma"
+        exe = executable(self.app)
         cmd = [str(exe), "--agent", str(self.input_dir), str(self.output_dir)]
         if self.editor:
             cmd.append("--editor")
@@ -95,7 +107,7 @@ class AgentSession:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, encoding="utf-8",
         )
         return self
 
@@ -503,7 +515,7 @@ def cmd_batch(app: Path, args: argparse.Namespace) -> int:
     exp_opts = build_export_options(args)
     ext = {"jpg": "jpg", "png": "png", "heic": "heic", "tif": "tif"}[args.format]
     items = []
-    # Reuse a single warm Metal GPU subprocess across the entire batch!
+    # Reuse a single warm GPU subprocess across the entire batch!
     with AgentSession(app, in_dir, out_dir) as sess:
         listed = fail_if_error(sess.call("koma_list_photos", {}), args.json)
         photos = listed.get("photos") or []
@@ -673,8 +685,16 @@ def cmd_editor(app: Path, args: argparse.Namespace) -> int:
     return emit(resp, args.json, lambda d: print(json.dumps(d, indent=2, ensure_ascii=False)))
 
 
+def run_cli_child(cmd: list[str]) -> int:
+    # A Windows GUI executable does not automatically pass its redirected
+    # handles to grandchildren. Duplicate just the three standard streams.
+    if os.name == "nt":
+        return subprocess.call(cmd, stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr)
+    return subprocess.call(cmd)
+
+
 def cmd_mcp(app: Path, args: argparse.Namespace) -> int:
-    exe = str(app / "Contents/MacOS/Koma")
+    exe = str(executable(app))
     in_dir = Path(args.input).expanduser()
     out_dir = Path(args.output).expanduser()
     in_dir.mkdir(parents=True, exist_ok=True)
@@ -693,18 +713,30 @@ def cmd_mcp(app: Path, args: argparse.Namespace) -> int:
         cmd.extend(["--port", str(args.port)])
     if args.mcp_cmd in ("http", "config") and args.token:
         cmd.extend(["--token", args.token])
+    if os.name == "nt":
+        # In Koma.exe, keep the server in the process the client owns so that
+        # closing it also closes the HTTP listener. Py_Main sets sys.executable
+        # to the bundled python.exe, so check the actual Windows process image.
+        import ctypes
+        import runpy
+        image = ctypes.create_unicode_buffer(32768)
+        if (ctypes.windll.kernel32.GetModuleFileNameW(None, image, len(image))
+                and Path(image.value) == Path(exe)):
+            return runpy.run_path(str(app / "agent/server.py"))["main"](cmd[1:])
+        return run_cli_child(cmd)
     os.execv(exe, cmd)
     return 0
 
 
 def cmd_agents(app: Path, args: argparse.Namespace) -> int:
     installer = find_installer_script(app)
-    cmd = [sys.executable, "-B", str(installer)]
+    python = str(app / "runtime/python.exe") if os.name == "nt" else sys.executable
+    cmd = [python, "-B", "-X", "utf8", str(installer)]
     if args.agents_cmd == "status":
         cmd.append("--list-detected")
         if args.home:
             cmd.extend(["--home", args.home])
-        return subprocess.run(cmd).returncode
+        return run_cli_child(cmd)
     cmd.extend(["--app", str(app), "--input", args.input, "--output", args.output, "--client", args.client, "--toolset", args.toolset])
     cmd.append("--include-images" if args.include_images else "--no-images")
     cmd.append("--editor" if args.editor else "--no-editor")
@@ -714,12 +746,18 @@ def cmd_agents(app: Path, args: argparse.Namespace) -> int:
         cmd.append("--dry-run")
     if args.agents_cmd == "uninstall":
         cmd.append("--uninstall")
-    return subprocess.run(cmd).returncode
+    return run_cli_child(cmd)
 
 
 def cmd_install_cli(app: Path, args: argparse.Namespace) -> int:
     bin_dir = Path(args.bin_dir).expanduser().resolve()
     bin_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        dst = bin_dir / "koma.cmd"
+        with dst.open("x", encoding="utf-8") as f:
+            f.write('@echo off\nchcp 65001 >nul\n"' + str(executable(app)).replace("%", "%%") + '" --cli %*\n')
+        return emit(dict(ok=True, installed=str(dst), target=str(executable(app)), app=str(app),
+                         inPath=str(bin_dir) in os.get_exec_path()), args.json, lambda d: print(d["installed"]))
     bundled_cli = app / "Contents/Resources/cli/koma"
     src_cli = bundled_cli if bundled_cli.is_file() else Path(__file__).resolve()
     dst = bin_dir / "koma"
@@ -756,7 +794,7 @@ def _check_client_registration(home: Path) -> dict[str, dict]:
             return False
 
     status["claude_code"] = {"present": (home / ".claude.json").exists(), "komaConfigured": json_has_koma(home / ".claude.json")}
-    cd_cfg = home / "Library/Application Support/Claude/claude_desktop_config.json"
+    cd_cfg = home / ("AppData/Roaming/Claude" if os.name == "nt" else "Library/Application Support/Claude") / "claude_desktop_config.json"
     status["claude_desktop"] = {"present": cd_cfg.parent.exists(), "komaConfigured": json_has_koma(cd_cfg)}
     codex_cfg = home / ".codex/config.toml"
     status["codex"] = {"present": codex_cfg.parent.exists(), "komaConfigured": codex_cfg.is_file() and "[mcp_servers.koma]" in codex_cfg.read_text(encoding="utf-8", errors="ignore")}
@@ -774,7 +812,7 @@ def _check_client_registration(home: Path) -> dict[str, dict]:
 
 
 def cmd_doctor(app: Path, args: argparse.Namespace) -> int:
-    sig_ok = subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], capture_output=True).returncode == 0
+    sig_ok = None if os.name == "nt" else subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], capture_output=True).returncode == 0
     with tempfile.TemporaryDirectory(prefix="koma-doctor-") as td:
         tmp = Path(td)
         in_d, out_d = tmp / "in", tmp / "out"
@@ -783,7 +821,11 @@ def cmd_doctor(app: Path, args: argparse.Namespace) -> int:
         ppm = tmp / "probe.ppm"
         ppm.write_bytes(b"P6\n64 64\n255\n" + bytes([150, 128, 110]) * (64 * 64))
         probe_png = in_d / "probe.png"
-        subprocess.run(["sips", "-s", "format", "png", str(ppm), "--out", str(probe_png)], capture_output=True, check=True)
+        if os.name == "nt":
+            from PIL import Image
+            Image.open(ppm).save(probe_png)
+        else:
+            subprocess.run(["sips", "-s", "format", "png", str(ppm), "--out", str(probe_png)], capture_output=True, check=True)
         res = call_agent(app, in_d, out_d, [
             ("koma_describe", {}),
             ("koma_preview", {"input": "probe.png"}),
@@ -802,14 +844,14 @@ def cmd_doctor(app: Path, args: argparse.Namespace) -> int:
     clients = _check_client_registration(home)
     cli_on_path = shutil.which("koma")
     payload = {
-        "ok": sig_ok and bool(desc.get("ok")) and grading_effective,
+        "ok": sig_ok is not False and bool(desc.get("ok")) and grading_effective,
         "app": str(app),
         "version": desc.get("appVersion"),
         "build": desc.get("build"),
         "renderVersion": desc.get("renderVersion"),
         "signed": sig_ok,
         "stockCount": len(desc.get("profiles") or {}),
-        "metalGradingSmoke": {
+        ("openclGradingSmoke" if os.name == "nt" else "metalGradingSmoke"): {
             "effective": grading_effective,
             "baseMeanLuma": base_p.get("meanLuma"),
             "gradedMeanLuma": graded_p.get("meanLuma"),
@@ -821,9 +863,9 @@ def cmd_doctor(app: Path, args: argparse.Namespace) -> int:
     def show(d: dict) -> None:
         print(f"Koma Doctor — {'PASS' if d['ok'] else 'ISSUES FOUND'}")
         print(f"  App:        {d['app']} (v{d['version']} build {d['build']}, render v{d['renderVersion']})")
-        print(f"  Signed:     {'OK' if d['signed'] else 'FAIL'} | Film Stocks: {d['stockCount']}")
-        sm = d["metalGradingSmoke"]
-        print(f"  Metal GPU:  {'OK' if sm['effective'] else 'FAIL'} (meanLuma {sm['baseMeanLuma']} -> {sm['gradedMeanLuma']} via {sm['appliedRecipe']})")
+        print(f"  Signed:     {'N/A' if d['signed'] is None else 'OK' if d['signed'] else 'FAIL'} | Film Stocks: {d['stockCount']}")
+        sm = d["openclGradingSmoke" if os.name == "nt" else "metalGradingSmoke"]
+        print(f"  GPU:  {'OK' if sm['effective'] else 'FAIL'} (meanLuma {sm['baseMeanLuma']} -> {sm['gradedMeanLuma']} via {sm['appliedRecipe']})")
         print(f"  CLI PATH:   {d['cliOnPath'] or 'not installed (run `koma install-cli`)'}")
         print("  AI Clients:")
         for name, info in d["clients"].items():
@@ -833,7 +875,7 @@ def cmd_doctor(app: Path, args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="koma", description="Koma Physical Film Darkroom CLI (macOS Metal)")
+    p = argparse.ArgumentParser(prog="koma", description="Koma Physical Film Darkroom CLI (macOS Metal / Windows OpenCL)")
     p.add_argument("--app", help="Path to Koma.app (auto-detected if omitted).")
     p.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
     p.add_argument("--version", action="store_true", help="Print Koma version and exit.")
@@ -964,7 +1006,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ic = sub.add_parser("install-cli", help="Install `koma` command symlink into ~/.local/bin (or --bin-dir).")
     sp_ic.add_argument("--bin-dir", default="~/.local/bin")
 
-    sp_doc = sub.add_parser("doctor", help="Verify Koma signature, Metal GPU grading effect, CLI PATH & all AI clients.")
+    sp_doc = sub.add_parser("doctor", help="Verify Koma signature, GPU grading effect, CLI PATH & all AI clients.")
     sp_doc.add_argument("--home")
 
     return p

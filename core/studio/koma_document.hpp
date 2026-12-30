@@ -17,7 +17,7 @@ Json defaultEdit(bool original=false);
 edit::Film film(const Json& document);
 edit::Grade grade(const Json& controls);
 geometry::Corrections corrections(const Json& value);
-Json lensInfo(const optics::ResolveContext& context,const catalog::Photo& photo);
+Json lensInfo(const optics::ResolveContext& context,const catalog::Photo& photo,double distance=1000);
 catalog::Filter filter(const Json& value);
 Json photo(const catalog::Photo& photo,bool available);
 Json snapshot(const catalog::Library& library,const std::function<bool(const std::string&)>& available,bool missing);

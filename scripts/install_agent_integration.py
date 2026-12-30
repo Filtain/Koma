@@ -50,6 +50,13 @@ def find_skill_source(script_path: Path) -> Path:
 
 
 def find_app_bundle(explicit: str | None, script_path: Path | None = None) -> Path:
+    if os.name == "nt":
+        root = Path(explicit).expanduser().resolve() if explicit else Path(script_path or __file__).resolve().parents[1]
+        if root.name.lower() == "koma.exe":
+            root = root.parent
+        if (root / "Koma.exe").is_file():
+            return root
+        raise FileNotFoundError("Pass --app with the Koma installation directory.")
     if explicit:
         p = Path(explicit).expanduser().resolve()
         if (p / "Contents/MacOS/Koma").is_file():
@@ -80,10 +87,11 @@ def backup_once(path: Path, dry_run: bool) -> None:
         return
     bak = path.with_name(path.name + ".bak-koma")
     if not bak.exists():
-        try:
+        if os.name == "nt":
+            with path.open("rb") as src, bak.open("xb") as dest:
+                shutil.copyfileobj(src, dest)
+        else:
             shutil.copy2(path, bak)
-        except OSError:
-            pass
 
 
 def stdio_args(input_dir: Path, output_dir: Path, include_images: bool, editor: bool, toolset: str) -> list[str]:
@@ -102,12 +110,15 @@ def merge_json_mcp(cfg_path: Path, entry: dict | None, dry_run: bool, root_key: 
     if cfg_path.is_file():
         try:
             loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                data = loaded
+            if not isinstance(loaded, dict):
+                raise ValueError("Expected a JSON object")
+            data = loaded
         except Exception as exc:
             raise RuntimeError(f"Refusing to overwrite invalid JSON in {cfg_path}: {exc}") from exc
 
     servers = data.get(root_key)
+    if root_key in data and not isinstance(servers, dict):
+        raise ValueError(f"Expected an object in {cfg_path} under {root_key}")
     if not isinstance(servers, dict):
         servers = {}
         data[root_key] = servers
@@ -151,7 +162,7 @@ def merge_codex_toml(toml_path: Path, exe: str | None, args: list[str] | None, d
             f"tool_timeout_sec = 180\n"
         )
         if section_re.search(existing):
-            updated = section_re.sub(block + "\n", existing, count=1)
+            updated = section_re.sub(lambda _: block + "\n", existing, count=1)
         else:
             sep = "" if (not existing or existing.endswith("\n\n")) else ("\n" if existing.endswith("\n") else "\n\n")
             updated = existing + sep + block
@@ -210,7 +221,7 @@ def setup_doubao(
 ) -> list[str]:
     koma_dir = home / ".koma"
     cfg_path = koma_dir / "doubao-http-mcp.json"
-    launcher = koma_dir / "Start-Koma-Doubao-MCP.command"
+    launcher = koma_dir / ("Start-Koma-Doubao-MCP.cmd" if os.name == "nt" else "Start-Koma-Doubao-MCP.command")
     skill_dst = koma_dir / "skills/koma-darkroom/SKILL.md"
     notes: list[str] = []
 
@@ -269,6 +280,10 @@ def setup_doubao(
         f"exec {quoted_cmd}\n"
     )
 
+    if os.name == "nt":
+        # The token stays in the user configuration, never in a cmd file or process arguments.
+        meta["args"] = [*http_args[:-2], "--token-file", str(cfg_path)]
+        launcher_sh = '@echo off\nchcp 65001 >nul\n"' + exe.replace("%", "%%") + '" --agent-doubao\n'
     if not dry_run:
         koma_dir.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -278,7 +293,7 @@ def setup_doubao(
     notes.append(f"wrote Doubao HTTP MCP config -> {cfg_path}")
     notes.append(f"wrote Doubao launcher -> {launcher}")
     notes.append(install_skill(src_skill, skill_dst, False, False, dry_run))
-    notes.append(f"Doubao Connector -> URL: {url} | Header: Authorization: Bearer {tok} (toolset={db_toolset})")
+    notes.append(f"Doubao Connector -> URL: {url} | Authorization header saved in {cfg_path} (toolset={db_toolset})")
     return notes
 
 
@@ -321,7 +336,7 @@ def merge_dsh_cordis_patch(
             f"{end_marker}\n"
         )
         if marker_re.search(existing):
-            updated = marker_re.sub(block, existing, count=1)
+            updated = marker_re.sub(lambda _: block, existing, count=1)
         else:
             sep = "" if (not existing or existing.endswith("\n\n")) else ("\n" if existing.endswith("\n") else "\n\n")
             updated = existing + sep + block
@@ -337,9 +352,16 @@ def merge_dsh_cordis_patch(
     return action
 
 
+def claude_dir(home: Path) -> Path:
+    if os.name == "nt":
+        roaming = os.environ.get("APPDATA") if home == Path.home() else None
+        return (Path(roaming) if roaming else home / "AppData/Roaming") / "Claude"
+    return home / "Library/Application Support/Claude"
+
+
 def detect_clients(home: Path, fallback_all: bool = True, check_system_apps: bool = True) -> list[str]:
     found = []
-    claude_desktop_dir = home / "Library/Application Support/Claude"
+    claude_desktop_dir = claude_dir(home)
     if (home / ".claude").exists() or (home / ".claude.json").exists() or claude_desktop_dir.exists() or (check_system_apps and Path("/Applications/Claude.app").exists()):
         found.append("claude")
     if (home / ".codex").exists():
@@ -399,13 +421,13 @@ def main(argv: list[str] | None = None) -> int:
     src_skill = find_skill_source(Path(__file__))
     if not args.uninstall:
         app_path = find_app_bundle(args.app, Path(__file__))
-        exe = str(app_path / "Contents/MacOS/Koma")
+        exe = str(app_path / ("Koma.exe" if os.name == "nt" else "Contents/MacOS/Koma"))
 
     raw_clients = [CLIENT_ALIASES.get(c.strip().lower(), c.strip().lower()) for c in args.client.split(",") if c.strip()]
     if "all" in raw_clients:
         targets = list(ALL_CLIENTS)
     elif "auto" in raw_clients:
-        targets = detect_clients(home, fallback_all=True, check_system_apps=check_sys)
+        targets = detect_clients(home, fallback_all=os.name != "nt", check_system_apps=check_sys)
     else:
         unknown = [c for c in raw_clients if c not in ALL_CLIENTS]
         if unknown:
@@ -421,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
         if client == "claude":
             entry = None if args.uninstall else {"command": exe, "args": s_args}
             actions.append(merge_json_mcp(home / ".claude.json", entry, args.dry_run))
-            claude_desktop_cfg = home / "Library/Application Support/Claude/claude_desktop_config.json"
+            claude_desktop_cfg = claude_dir(home) / "claude_desktop_config.json"
             if claude_desktop_cfg.parent.exists() or (check_sys and Path("/Applications/Claude.app").exists()):
                 actions.append(merge_json_mcp(claude_desktop_cfg, entry, args.dry_run))
             actions.append(install_skill(src_skill, home / ".claude/skills/koma-darkroom/SKILL.md", False, args.uninstall, args.dry_run))

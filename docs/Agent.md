@@ -1,6 +1,8 @@
 # 用自己的 Agent 调用 Koma
 
-使用 [Koma 1.3.2](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机 Apple Vision 连拍相似聚类挑片、**33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、Vision 连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
+> 本页命令以 macOS 为例。Windows x64 源码测试包提供同样的 9 个后台工具和 19 个窗口工具，可通过 `Koma.exe`、`koma.cmd` 和 Python SDK 调用。已发布的 Windows 1.3.2 不含此功能。参见 [Windows 安装步骤、测试方法和平台差异](../apps/windows/README.md#Windows-x64-Agent-测试版)。
+
+使用 [Koma 1.3.2](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机连拍相似聚类挑片、**17³/33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
 
 已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.2`、`build = 120`。本分支源码构建的 `renderVersion` 为 `9`，已发布的 1.3.1 为 `8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
@@ -117,8 +119,8 @@ KOMA="./build/release/Koma.app/Contents/MacOS/Koma"
 | `koma_editor_variant` | 非破坏虚拟副本管理：`action` 支持 `list`、`create`（首次自动保留原编辑为主方案，可附带新 `edit`）、`select`、`rename`、`delete`、`compare`（拉起画布实时 A/B 分屏对比）与 `clearCompare` |
 | `koma_editor_batch_export` | 批量全分辨率导出 1–100 张在线图库照片，支持 `format`（`jpg`/`png`/`tiff16`/`heic`）、文件名前缀/后缀 `prefix`/`suffix`、`includeAllVariants` / `variantIds`（按 `<原名>_<副本名>` 批量导出同一原片的全部或指定虚拟副本）与 `exportOptions`（含 EXIF/GPS 开关） |
 | `koma_editor_cull` | 对 1–50 张在线图库照片进行 AI 技术选片打分（锐度/对焦、曝光、裁切与动态范围），支持 `applyRatings: true` 与 `minStarToFavorite` 自动写回星标与收藏 |
-| `koma_editor_auto_grade` | 主动闭环基线自动调色：按目标风格意图（`natural` / `editorial_film` / `airy_jp` / `cinematic_night` / `vivid_slide` / `silver_bw`，可选限定 `recipeId`）在本地 Metal GPU 上执行最多 3 轮试渲-诊断-收敛，`apply: true` 时以单步可撤销记录应用，并返回前后定量诊断与前后对比实图 |
-| `koma_editor_cluster` | 本机离线 Apple Vision 连拍相似聚类与最佳挑片（`photoIds` 1–60 张，`distanceThreshold` 默认 `0.55`）：自动按视觉特征距离将连拍归堆并选出每组最锐利、曝光最佳的 `bestPick`，支持 `applyBestPickRatings: true`、`bestPickRating` 与 `favoriteBestPicks` 一键写回图库 |
+| `koma_editor_auto_grade` | 主动闭环基线自动调色：按目标风格意图（`natural` / `editorial_film` / `airy_jp` / `cinematic_night` / `vivid_slide` / `silver_bw`，可选限定 `recipeId`）执行最多 3 轮本地 GPU 试渲，返回前后诊断。开启图像权限时可看实图。`apply: false` 只试调，`propose: true` 请求窗口审阅，直接应用后可单步撤销 |
+| `koma_editor_cluster` | 本机离线连拍相似聚类与最佳挑片（`photoIds` 1–60 张，`distanceThreshold` 默认 `0.55`）：自动按视觉特征距离将连拍归堆并选出每组最锐利、曝光最佳的 `bestPick`，支持 `applyBestPickRatings: true`、`bestPickRating` 与 `favoriteBestPicks` 一键写回图库 |
 | `koma_editor_export_lut` | 将当前窗口照片的物理胶片暗房与全局调色配方烘焙为标准 Adobe 3D `.cube` LUT（`size`: `17` / `33` / `65`，`colorSpace`: `sRGB` / `displayP3`），可用于达芬奇 Resolve、Final Cut Pro 及支持实时 LUT 的相机机身 |
 
 ## 显影版本与 RAW 灰卡
@@ -159,13 +161,14 @@ KOMA="./build/release/Koma.app/Contents/MacOS/Koma"
 | `caRed`、`caBlue` | 红、蓝通道相对绿色的径向采样偏移，−10 至 10，单位为千分之一 |
 | `spots` | 传入时完整替换，最多 100 个，空数组清除。原片坐标 `x,y` 为目标，`sx,sy` 为取样，范围 0–1。`radius` 为原片短边的 0.001–0.15。`mode` 默认 `heal`，可选 `clone`。`feather` 和 `opacity` 取 0–1，默认 0.4 和 1 |
 
-仅 `koma_export` 和 `koma_editor_export` 接受顶层 `exportOptions`，与 `output` 同级。这些选项不写入照片或撤销记录。省略时使用原尺寸、sRGB 和 JPEG 质量 95。
+`koma_export`、`koma_editor_export` 和 `koma_editor_batch_export` 接受顶层 `exportOptions`。这些选项不写入照片或撤销记录。省略时使用原尺寸、sRGB 和 JPEG 质量 95。
 
 成功时读取 `width`、`height`、`bitsPerChannel` 和 `colorSpace` 核对成片。导出从原片渲染。保持输入像素尺寸时，留意裁剪、旋转和装裱是否改变了画幅，省略缩放参数。预览尺寸与参考图尺寸都不决定成片尺寸。
 
 - `colorSpace` 可选 `sRGB`、`displayP3`、`adobeRGB`、`proPhotoRGB`、`rec2020`。v8 及以上版本从 Rec.2020 广色域工作空间经单次感知色域映射输出目标色彩空间，并写入标准 ICC 配置或色彩标记（不再经过 sRGB 中转）。
 - `longEdge`、`shortEdge`、`percent` 和宽高限制四组只能选一组。`width` 与 `height` 可单独使用，同时给出时按矩形范围等比缩放，含装裱。像素为 1–32768 的整数，百分比为 1–400 的整数。
-- `allowUpscale` 默认为 false。`jpegQuality` 为 1–100 的整数，只影响 JPEG。文件重名时实际名称见响应中的 `output`。
+- `allowUpscale` 默认为 false。`jpegQuality` 为 1–100 的整数。文件重名时实际名称见响应中的 `output`。
+- 默认保留拍摄信息并去除 GPS。可设置 `keepMetadata: false` 关闭保留，或显式设置 `stripGPS: false` 保留 GPS。Windows 保留能解析的常用 EXIF 拍摄字段，不复制专有 MakerNote。
 
 ## 从源码调用
 
@@ -190,6 +193,8 @@ with TemporaryDirectory() as work, Koma(app, work, work, editor=True) as k:
 
 命令行启动图形界面可用 `"$koma" --editor "/完整路径/街景.jpg"` 临时启用窗口控制，不改动已保存的授权。在 `--mcp-config`、`--mcp` 或 `--agent` 两个目录参数后添加 `--editor` 才会公开窗口工具。例子为 `echo '{"name":"koma_editor_state"}' | "$koma" --agent "$src" "$dst" --editor`。
 
+Python SDK 使用 `k.editor_auto_grade(revision, apply=False, propose=True)` 将自动调色结果交给窗口审阅。客户端开启窗口工具后，仍需在 Koma 中确认访问权限。Windows 的菜单授权可在同一账户和安装位置记住，命令行打开窗口的临时授权随该窗口关闭而结束。
+
 ## 七类蒙版
 
 后台 `edit.grading.masks` 和窗口工具使用相同的参数。坐标相对解码后、尚未修整和装裱的原片，左上角为 [0,0]，右下角为 [1,1]。每张图最多 12 层、合计 16000 个笔触点。局部曝光 `ev` 范围 −4 至 +4，另有 `contrast`、`highlights`、`shadows`、`temp`、`tint`、`saturation`，范围 −1 至 +1。支持 `enabled`、`inverse`、`opacity`、`feather` 和名称。微调总开关关闭时需显式设置 `grading.enabled` 为 true。
@@ -201,8 +206,8 @@ with TemporaryDirectory() as work, Koma(app, work, work, editor=True) as k:
 | 2 | 径向 | 圆心 `x,y`，横纵半径 `u,v` |
 | 3 | 亮度 | `low` 至 `high`，取 0 至 1 |
 | 4 | 颜色 | `red,green,blue` 为 0 至 1 的 sRGB，`tolerance` 为 0.01 至 0.5 |
-| 5 | 主体 | 本机 Vision 识别 |
-| 6 | 天空 | 包内 Core ML 模型识别 |
+| 5 | 主体 | Mac 使用 Vision，Windows 使用本地 ONNX |
+| 6 | 天空 | Mac 使用 Core ML，Windows 使用本地 ONNX |
 
 任意选区均可叠加笔触。主体和天空根据当前照片生成，不接受外部 `raster`。识别失败返回 `mask_failed`，不提交这次修改。可以改用画笔或渐变。
 
@@ -233,15 +238,19 @@ JSON
 
 ## 后台文件接口 v1
 
-`--mcp` 使用 [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)，通过 `tools/list` 获取 JSON Schema，再用 `tools/call` 调用。`--agent` 直接使用同样的 `name` 和 `arguments`，每行一条 UTF-8 JSON 请求和响应。两种模式都依次接收输入与输出目录，可在末尾添加 `--include-images`。一次连接可连续处理多张照片，共用 Metal 引擎。重复调整同一张照片的 `grading` 时复用暗房结果。
+`--mcp` 使用 [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)，通过 `tools/list` 获取 JSON Schema，再用 `tools/call` 调用。`--agent` 直接使用同样的 `name` 和 `arguments`，每行一条 UTF-8 JSON 请求和响应。两种模式都依次接收输入与输出目录，可在末尾添加 `--include-images`。一次连接可连续处理多张照片，复用本机渲染引擎。Mac 使用 Metal，Windows 使用 OpenCL。
 
 | 工具 | 参数 | 结果 |
 | --- | --- | --- |
 | `koma_describe` | 空对象 | 应用名、应用版本、构建号、接口与渲染版本、图像开关、`capabilities`（`diagnostics`/`referenceMatch`/`presets`/`batchSync`）以及 35 款胶片。以 `profiles` 的键作为 `recipeId`。命令行另附完整工具定义 |
 | `koma_list_photos` | 可选整数 `offset` | 按文件名排序，每页最多 100 个。若有 `nextOffset`，作为下页偏移。按扩展名筛选，不保证解码成功 |
 | `koma_analyze` | `input`，可选 `reference`（参考图文件名）和 `edit` | 返回完整定量画面诊断 `diagnostics`（影调分位、16 档直方图、三分区 OkLab 色偏、彩度、肤色、暗角/亮部占比与 5 色卡）；传入 `reference` 时额外返回 `referenceDiagnostics`、定量差值 `delta` 和 3 套可直接传给 `koma_preview`/`koma_editor_apply` 的仿色候选方案 `proposals` |
+| `koma_auto_grade` | `input`，可选 `intent`、`recipeId`、`visualMode`、`maxEdge`、`output` | 返回收敛后的 `edit`、逐轮 `trace`、前后诊断、评分和异常变化。将 `edit` 传给导出工具可生成成片 |
+| `koma_cull` | 可选 `inputs`，最多 50 张 | 按技术质量排序，返回各项评分、异常和建议星级 |
+| `koma_cluster` | 可选 `inputs`，最多 60 张，`distanceThreshold` 默认 0.55 | 返回分组、相似距离与各组最佳照片。Mac 使用 Apple Vision，Windows 使用 HOG 和 OkLab。两端距离的数值分布不同，改变阈值可能改变分组与入选照片 |
+| `koma_export_lut` | `output`，可选 `edit`、`size`、`colorSpace`、`title` | 导出 17³、33³ 或 65³ 的 sRGB 或 Display P3 三维 LUT。局部蒙版会被排除并返回 `warnings` |
 | `koma_preview` | `input`，可选 `edit`、`samples` 和 JPEG 文件名 `output` | 返回预览宽高、归一化平均亮度 `meanLuma`、暗部和高光截断百分比 `shadowClipPct`、`highlightClipPct` 与完整定量诊断 `diagnostics`。省略输出名不写文件。开启图像返回时，MCP 附带 JPEG 内容块，命令行附带 `jpegBase64` |
-| `koma_export` | `input`、`output`，可选 `edit` 和 `exportOptions` | 复用编辑器导出设置。扩展名可用 jpg、jpeg、png、tif、tiff，TIFF 为 16 位。返回实际文件名和编码格式 |
+| `koma_export` | `input`、`output`，可选 `edit` 和 `exportOptions` | 复用编辑器导出设置。支持 JPEG、PNG、16 位 TIFF 和 HEIC。返回实际文件名和编码格式 |
 
 - 仅接受目录直接下属的单个文件名。拒绝隐藏文件、子目录、绝对路径、输入符号链接和未知字段。输出只新建，不能覆盖或删除。预览长边约 1600 像素，颗粒与锐化效果应以全尺寸为准。
 - 省略 `recipeId` 时可直接使用 `edit.grading` 与 `edit.corrections`。启用胶片时，可用 `userExposureEv` 调整显影曝光，`enableGrain` 默认为 true，`formatMm` 默认为 36。`outputMode` 为 0 时按胶卷扫描或透射，1 至 3 分别选择光面、绒面、哑光。只有彩色负片扫描支持额外扫描头，`portraScan1` 仅适用于 `portra400_documentary`。

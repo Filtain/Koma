@@ -34,7 +34,9 @@ allowed-tools:
 
 # Koma Physical Darkroom & User-First Color Grading Skill
 
-Koma is a macOS Metal **optical film darkroom** (query `koma_describe.renderVersion` for the current renderer, Rec.2020 D65 working space, 81-band spectral scanning & Williams–Clapper Endura RA-4 paper printing, 81-band dichroic enlarger head, 7 mask types including on-device Vision Subject & Core ML Sky).
+Koma is an **optical film darkroom** for macOS Metal and Windows x64 OpenCL (query `koma_describe.renderVersion` for the current renderer, Rec.2020 D65 working space, 81-band spectral scanning & Williams–Clapper Endura RA-4 paper printing, 81-band dichroic enlarger head, 7 mask types including on-device subject and sky selection).
+
+On Windows use the local OpenCL and ONNX backends. Check `koma_describe.capabilities` before delivery. If `hdrGainMap` is false, explain that HDR gain maps are unavailable and obtain approval before delivering an SDR substitute. Burst similarity and metadata coverage vary by platform.
 
 Works seamlessly across **Claude (Code / Desktop)**, **Codex**, **Cursor**, **WorkBuddy (腾讯)**, **DeepSeek Harness (`@deepseek-ai/dsh`)**, and **Doubao Workbench (豆包工作台)** via both `stdio` and local `Streamable HTTP` (`--mcp-http`), in full (`all`: 9 headless tools / 28 with `--editor`) or compact (`essential`: 6 headless / 10 with `--editor`) toolset mode.
 
@@ -86,8 +88,8 @@ Always decompose the user's target style first, then inspect **BOTH tracks simul
    - `visualMode="crop"` + `roi=[x, y, w, h]`: inspect 1:1 focus sharpness, physical grain, skin texture, and mask edges
    - `visualMode="scopes"`: inspect the rendered image + live RGB histogram, tone/RGB curves, and gamut HUD strip together
 4. **Optional AI-Assisted Exploration & Utility Tools (Use When Requested)**:
-   - **Auto-Grade Baseline (on user request / exploratory brief)**: Call `koma_auto_grade(input, intent="editorial_film")` or `koma_editor_auto_grade(revision, intent="natural"|"editorial_film"|"airy_jp"|"cinematic_night"|"vivid_slide"|"silver_bw", apply=false)` to propose a GPU-converged baseline for the user to review before applying.
-   - **Burst Similarity Clustering & Best-Pick**: When requested, call `koma_cluster(inputs=[...])` or `koma_editor_cluster(revision, photoIds=[...], applyBestPickRatings=false)` to group near-duplicate bursts offline via Apple Vision feature prints and present the sharpest candidates.
+   - **Auto-Grade Baseline (on user request / exploratory brief)**: Call `koma_auto_grade(input, intent="editorial_film")` or `koma_editor_auto_grade(revision, intent="natural"|"editorial_film"|"airy_jp"|"cinematic_night"|"vivid_slide"|"silver_bw", apply=false)` for a GPU-converged trial. Add `propose=true` to the editor call to open the proposal review in Koma.
+   - **Burst Similarity Clustering & Best-Pick**: When requested, call `koma_cluster(inputs=[...])` or `koma_editor_cluster(revision, photoIds=[...], applyBestPickRatings=false)` to group near-duplicate bursts offline and present the sharpest candidates. macOS uses Apple Vision feature prints. Windows uses HOG and OkLab, so compare the actual picks before transferring a custom threshold.
    - **Independent Grain & Halation + XDR HDR Export + 3D LUT Baking**: Fine-tune `grainAmount` (`0..2`, default `1`) and `halationAmount` (`0..2`, default `1`), embed true scene-referred ISO/Apple HDR Gain Maps in HEIC/JPEG exports via `exportOptions={"colorSpace": "displayP3", "hdrGainMap": true}`, and bake global film+grading looks into a 33³/65³ Adobe `.cube` 3D LUT via `koma_export_lut` / `koma_editor_export_lut` (note: 3D LUTs represent global color transforms only and omit spatial local masks).
 5. **Reference Matching**: Call `koma_analyze(input=target, reference=ref, maxEdge=1024)` — returns BOTH side-by-side **TARGET | REFERENCE** visual proof AND exact tonal/color deltas + **3 closed-loop refined proposals across all 35 physical stocks** for the user to inspect and choose from.
 
@@ -123,8 +125,8 @@ Make small, complementary refinements guided by `diagnostics`:
 
 ### Stage 4 — Local Light Sculpting (`koma_editor_mask`)
 Use masks to shape depth rather than over-processing globally:
-- `kind: 5` (**AI Subject**, on-device Vision): lift dark subjects gently (`ev: +0.15..+0.40`, `shadows: +0.10`) or separate background (`inverse: true`, `ev: -0.20..-0.45`).
-- `kind: 6` (**AI Sky**, on-device Core ML, macOS 15+): recover bright skies (`ev: -0.25..-0.55`, `highlights: -0.20`, subtle cool `temp: -0.05`).
+- `kind: 5` (**AI Subject**, Vision on macOS, ONNX on Windows): lift dark subjects gently (`ev: +0.15..+0.40`, `shadows: +0.10`) or separate background (`inverse: true`, `ev: -0.20..-0.45`).
+- `kind: 6` (**AI Sky**, Core ML on macOS 15+, ONNX on Windows): recover bright skies (`ev: -0.25..-0.55`, `highlights: -0.20`, subtle cool `temp: -0.05`).
 - `kind: 2` (**Radial**) / `kind: 1` (**Linear**): subtle vignette/light-falloff sculpting when AI masks aren't needed.
 
 ### Stage 5 — Dual-Track Verify, Commit, Variants, Cull, Harmonize & Batch Deliver

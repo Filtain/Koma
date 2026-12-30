@@ -15,7 +15,11 @@ class Koma:
     """Start one local renderer. Use a context manager to close it on exit."""
 
     def __init__(self, app, source, output, *, editor=False, images=False):
-        cmd = [Path(app).resolve() / "Contents/MacOS/Koma", "--agent",
+        root = Path(app).resolve()
+        exe = root if root.name.lower() == "koma.exe" else root / "Koma.exe"
+        if not exe.is_file():
+            exe = root / "Contents/MacOS/Koma"
+        cmd = [exe, "--agent",
                Path(source).resolve(), Path(output).resolve()]
         if editor:
             cmd.append("--editor")
@@ -182,8 +186,10 @@ class Koma:
         return self.call("koma_editor_cull", **args)
 
     def editor_auto_grade(self, revision, *, intent="editorial_film", recipe_id=None, apply=True,
-                          output=None, visual_mode=None, max_edge=None):
+                          propose=False, output=None, visual_mode=None, max_edge=None):
         args = {"revision": revision, "intent": intent, "apply": bool(apply)}
+        if propose:
+            args["propose"] = True
         if recipe_id is not None:
             args["recipeId"] = recipe_id
         if output is not None:

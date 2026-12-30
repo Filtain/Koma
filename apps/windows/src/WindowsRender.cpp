@@ -75,6 +75,15 @@ Renderer::~Renderer() { cf_engine_destroy(engine_); }
 void Renderer::invalidate() { negativeKey_.clear(); printKey_.clear(); }
 float Renderer::metering(int version) const { return version==1?legacyEv_:version<9?oldEv_:baseEv_; }
 
+Json Renderer::lensProfile(const catalog::Photo& photo,double distance) {
+    static const auto lenses=[] {
+        optics::LensfunDatabase database;
+        database.loadDirectory((installPath()/L"lensdb").u8string());
+        return database;
+    }();
+    return lensInfo({&lenses,(dataPath()/L"LensProfiles").u8string()},photo,distance);
+}
+
 std::shared_ptr<Prepared> Renderer::prepare(const catalog::Photo& photo,unsigned edge) {
     auto start=Clock::now();
     auto next=std::make_shared<Prepared>();
@@ -85,13 +94,8 @@ std::shared_ptr<Prepared> Renderer::prepare(const catalog::Photo& photo,unsigned
     next->old=exposure(image,8);
     next->legacy=image.raw?exposure(image,1):next->old;
     next->strength=image.jpeg?cf_measure_jpeg_strength(photo.path.c_str(),image.pixels.data(),image.width,image.height):0;
-    static const auto lenses=[] {
-        optics::LensfunDatabase database;
-        database.loadDirectory((installPath()/L"lensdb").u8string());
-        return database;
-    }();
     auto info=metadata(photo);
-    info["lensProfile"]=lensInfo({&lenses,(dataPath()/L"LensProfiles").u8string()},photo);
+    info["lensProfile"]=lensProfile(photo);
     next->info={{"photoId",photo.id},{"fileName",photo.filename},{"isRaw",image.raw},{"isJpeg",image.jpeg},
                {"origWidth",image.width},{"origHeight",image.height},{"sourceWidth",photo.width?unsigned(photo.width):image.width},
                {"sourceHeight",photo.height?unsigned(photo.height):image.height},{"autoEv",next->base},
@@ -133,7 +137,7 @@ void Renderer::select(const edit::Film& film,float jpegStrength) {
     }
 }
 
-Rendered Renderer::render(const Json& doc,int view,const Json& overrideGrade,CFSoftProofMode proof) {
+Rendered Renderer::render(const Json& doc,int view,const Json& overrideGrade,CFSoftProofMode proof,Image* pixels,Statistics* stats) {
     if (!current_) throw std::runtime_error("请先选择照片");
     const auto film=studio::film(doc);
     auto dev=film.develop(metering(film.version()));
@@ -188,6 +192,30 @@ Rendered Renderer::render(const Json& doc,int view,const Json& overrideGrade,CFS
             else if ((view&2) && std::max({p[0],p[1],p[2]})>.997f) {p[0]=1;p[1]=.08f;p[2]=0;}
         }
     }
+    if (pixels) {
+        if(stats) {
+            *stats=KomaReferenceMatch::analyze_float_rgba(result.data(),dw_,dh_);
+            if(dev.version>=8) {
+                std::vector<float> wide(size_t(w)*h*4);
+                if(!cf_engine_output_transform(engine_,g.enabled,CF_COLOR_SPACE_EXTENDED_LINEAR_P3,
+                                               CF_SOFT_PROOF_NONE,wide.data(),nullptr)) {
+                    if(!plane.identity()) {
+                        std::vector<float> projected(result.size());
+                        for(int y=0;y<plane.height;++y) for(int x=0;x<plane.width;++x) {
+                            auto p=plane.sample(x,y);
+                            for(int c=0;c<3;++c)
+                                projected[(size_t(y)*dw_+x)*4+c]=geometry::bicubicChannel(
+                                    wide.data(),w,h,p.x,p.y,c);
+                        }
+                        wide.swap(projected);
+                    }
+                    KomaReferenceMatch::enrich_wide_gamut_from_ext_p3(wide.data(),dw_,dh_,*stats);
+                }
+            }
+        }
+        *pixels={dw_,dh_,std::move(result)};
+        return {nullptr,studio::histogram(histogram)};
+    }
     Print<float> print(plane.width,plane.height,std::move(result));
     auto inset=view==64?Inset{}:decorate(print,photo_,doc);
     auto data=jpeg(print.data.data(),print.w,print.h);
@@ -212,7 +240,7 @@ Bytes serialize(const Print<T>& image,const std::string& format) {
 } // namespace
 
 template<class T>
-Print<T> Renderer::print(const catalog::Photo& photo,const Json& doc,unsigned edge,bool onlyDate) {
+Print<T> Renderer::print(const catalog::Photo& photo,const Json& doc,unsigned edge,bool onlyDate,CFColorSpace space,GainMap* gain) {
     auto film=studio::film(doc);
     auto full=decode(fs::u8path(photo.path),edge);
     const auto w=full.width,h=full.height;
@@ -232,15 +260,17 @@ Print<T> Renderer::print(const catalog::Photo& photo,const Json& doc,unsigned ed
     select(film,strength);
     std::vector<T> packed(size_t(w)*h*4);
     const auto capacity=packed.size()*sizeof(T);
-    const auto rc=direct?cf_engine_render_original_packed(engine_,full.pixels.data(),w,h,1024,full.raw,
-                                                         light,&g,packed.data(),bits,capacity)
-                        :cf_engine_render_packed(engine_,full.pixels.data(),w,h,1024,&dev,&dark,&g,
+    const auto rc=direct?cf_engine_render_original_packed_ex(engine_,full.pixels.data(),w,h,1024,full.raw,
+                                                         light,&g,space,packed.data(),bits,capacity)
+                        :cf_engine_render_packed_ex(engine_,full.pixels.data(),w,h,1024,&dev,&dark,&g,space,
                                                  packed.data(),bits,capacity);
     completed(rc,engine_,"成片渲染失败");
-    full.pixels={};
+    if(!gain) full.pixels={};
     project(packed,plane);
     Print<T> result(plane.width,plane.height,std::move(packed));
-    decorate(result,photo,doc,onlyDate);
+    auto inset=decorate(result,photo,doc,onlyDate);
+    if(gain) gain->build(full,plane,light+dev.user_exposure_ev+(g.enabled?g.exposure_ev:0.f),
+                         result,inset,static_cast<ColorSpace>(space));
     return result;
 }
 
@@ -284,19 +314,19 @@ Blob Renderer::compose(const std::vector<Source>& sources,const Json& options,bo
     return std::make_shared<const Bytes>(std::move(bytes));
 }
 
-void Renderer::exportLut(const Json& doc,const Path& destination) {
+void Renderer::exportLut(const Json& doc,const Path& destination,int size,bool p3,std::string title) {
     auto film=studio::film(doc);
     invalidate();
     select(film,0);
     edit::GradeOptions grade{};
     displayGrade(doc,nullptr,0,grade);
     std::vector<float> rgb;
-    constexpr int size=33;
-    completed(edit::bakeLut(engine_,size,film.profile()==edit::originalProfile,CF_COLOR_SPACE_SRGB,
+    for (char& c:title) if (c=='"' || (unsigned char)c<32 || (unsigned char)c>126) c='_';
+    completed(edit::bakeLut(engine_,size,film.profile()==edit::originalProfile,p3?CF_COLOR_SPACE_DISPLAY_P3:CF_COLOR_SPACE_SRGB,
                             film.develop(0),film.darkroom(),grade,rgb),engine_,"生成 3D LUT 失败");
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out<<"# Koma sRGB\nTITLE \"Koma\"\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\nLUT_3D_SIZE "<<size<<'\n';
+    out<<"# Koma "<<(p3?"Display P3":"sRGB")<<"\nTITLE \""<<title<<"\"\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\nLUT_3D_SIZE "<<size<<'\n';
     out<<std::fixed<<std::setprecision(7);
     for (size_t i=0;i<rgb.size();i+=4)
         out<<unit_sample(rgb[i])<<' '<<unit_sample(rgb[i+1])<<' '<<unit_sample(rgb[i+2])<<'\n';
@@ -332,3 +362,51 @@ Json Renderer::sample(const Json& request,const Json& doc) {
     return {{"x",x},{"y",y},{"rgb",*rgb}};
 }
 } // namespace koma::windows
+
+namespace koma::windows {
+Json Renderer::agentExport(const catalog::Photo& photo,const Json& doc,const Path& destination,const Json& opts) {
+    auto format=outputFormat(destination);
+    auto space=CFColorSpace(int(studio::number(opts,"space")));
+    auto gain=number(opts,"hdrGainMap")?&gainMap_:nullptr;
+    auto write=[&](auto pixel) -> Json {
+        using T=decltype(pixel);
+        auto image=print<T>(photo,doc,0,false,space,gain);
+        double ratio=1;
+        if (opts.contains("percent")) ratio=number(opts,"percent")/100;
+        if (opts.contains("longEdge")) ratio=number(opts,"longEdge")/std::max(image.w,image.h);
+        if (opts.contains("shortEdge")) ratio=number(opts,"shortEdge")/std::min(image.w,image.h);
+        if (opts.contains("width")) ratio=number(opts,"width")/image.w;
+        if (opts.contains("height")) ratio=std::min(opts.contains("width")?ratio:1e9,number(opts,"height")/image.h);
+        if (!number(opts,"allowUpscale")) ratio=std::min(1.,ratio);
+        if (ratio!=1) {
+            auto dim=[&](int n){return int(std::clamp(std::round(n*ratio),1.,200000.));};
+            Print<T> scaled(dim(image.w),dim(image.h),studio::rgb(0));
+            scaled.scale(image,{0,0,scaled.w,scaled.h},false);
+            image=std::move(scaled);
+        }
+        const bool heic=number(opts,"heic");
+        // WIC does not reliably read eXIf or write nested TIFF metadata. Let
+        // the same Agent writer assemble the tag directories for all formats.
+        const bool tiffMetadata=sizeof(T)==2 && number(opts,"keepMetadata",1);
+        if(!heic && !tiffMetadata) {
+            try {
+                auto data=encode(reinterpret_cast<const uint8_t*>(image.data.data()),image.w,image.h,format,
+                                 8*sizeof(T),float(number(opts,"jpegQuality",95)*.01),int(space));
+                publish(destination,data);
+                return {{"width",image.w},{"height",image.h},{"bitsPerChannel",8*sizeof(T)}};
+            } catch(const MissingIccEncoder&) {
+                // Preserve colour management on WIC codecs without SetColorContexts.
+            }
+        }
+        constexpr size_t stride=3*sizeof(T);
+        Bytes rgb(size_t(image.w)*image.h*stride);
+        for(size_t i=0;i<rgb.size()/stride;++i) std::memcpy(rgb.data()+stride*i,&image.data[4*i],stride);
+        publish(destination,rgb);
+        return {{"width",image.w},{"height",image.h},{"bitsPerChannel",heic?10:int(8*sizeof(T))},
+                {"_icc",exportProfile(int(space))}};
+    };
+    Json result=(number(opts,"heic") || format=="tiff" || format=="tif")?write(uint16_t{}):write(uint8_t{});
+    if(gain) result["_gain"]={reinterpret_cast<uintptr_t>(gain->data.data()),gain->width,gain->height,gain->stops};
+    return result;
+}
+}

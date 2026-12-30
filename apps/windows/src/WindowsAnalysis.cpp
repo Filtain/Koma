@@ -12,12 +12,28 @@ Image displaySource(Image source,float ev) {
         source.pixels[i+k]=oetf_channel(ColorSpace::SRGB,tone.srgb_linear(source.pixels[i+k]));
     return source;
 }
-Image measured(Image source) {
-    auto ev=cf_compute_scene_metering_ev_for_version(source.pixels.data(),source.width,source.height,source.raw,CF_RENDER_VERSION);
-    return displaySource(std::move(source),ev);
-}
-Statistics stats(const Image& preview) {
-    return KomaReferenceMatch::analyze_float_rgba(preview.pixels.data(),preview.width,preview.height);
+// Box downsample the already decoded linear preview exactly as the Metal
+// analysis path does. A second decode can meter or demosaic differently.
+Image trialInput(const Image& source) {
+    const unsigned step=std::max(1u,std::max(source.width,source.height)/320);
+    if (step==1) return source;
+    Image small;
+    small.raw=source.raw;
+    small.width=std::max(1u,source.width/step);
+    small.height=std::max(1u,source.height/step);
+    small.pixels.resize(size_t(small.width)*small.height*4,1.f);
+    for (unsigned y=0;y<small.height;++y) for (unsigned x=0;x<small.width;++x) {
+        double sum[3]{};
+        unsigned count=0;
+        for (unsigned j=y*step;j<std::min(source.height,(y+1)*step);++j) {
+            for (unsigned i=x*step;i<std::min(source.width,(x+1)*step);++i) {
+                for (int k=0;k<3;++k) sum[k]+=source.pixels[(size_t(j)*source.width+i)*4+k];
+                ++count;
+            }
+        }
+        for (int k=0;k<3;++k) small.pixels[(size_t(y)*small.width+x)*4+k]=float(sum[k])*(1.f/count);
+    }
+    return small;
 }
 Image fromDataUrl(const std::string& data) {
     auto comma=data.find(',');
@@ -32,34 +48,55 @@ Image fromDataUrl(const std::string& data) {
     if (!CryptStringToBinaryA(start,count,CRYPT_STRING_BASE64,decoded.data(),&needed,nullptr,nullptr))
         throw std::invalid_argument("参考图格式不正确");
     decoded.resize(needed);
-    return decodeMemory(decoded,480);
+    return decodeMemory(decoded,360);
 }
 } // namespace
 
-Json Renderer::analyze(const Json& request,const Image* reference,const std::function<bool()>& current) {
+// The image analysis API uses an encoded Display P3 thumbnail. Converting
+// before quantization keeps P3 colors that are outside the sRGB triangle.
+Statistics photoStatistics(const Image& image,float ev,SceneDescriptor* scene) {
+    OriginalPreview tone(image.raw,ev,CF_RENDER_VERSION);
+    Bytes rgba(image.pixels.size(),255);
+    for (size_t i=0;i<rgba.size();i+=4) {
+        auto p=image.pixels.data()+i;
+        auto rgb=oetf(ColorSpace::DisplayP3,tone.p3_linear({p[0],p[1],p[2]}));
+        rgba[i]=uint8_t(unit_sample(rgb.x)*255+.5f);
+        rgba[i+1]=uint8_t(unit_sample(rgb.y)*255+.5f);
+        rgba[i+2]=uint8_t(unit_sample(rgb.z)*255+.5f);
+    }
+    if (scene) *scene=sceneDescriptor(rgba.data(),image.width,image.height);
+    return KomaReferenceMatch::analyze_rgba8(rgba.data(),image.width,image.height,true);
+}
+
+Json Renderer::analyze(const Json& request,const Statistics* reference,const std::function<bool()>& current,
+                       const Statistics* target) {
     if (!current_) throw std::runtime_error("请先打开一张照片");
-    auto input=decode(fs::u8path(photo_.path),420);
-    auto baseline=stats(displaySource(input,baseEv_));
+    auto input=trialInput(current_->source);
+    auto baseline=target ? *target : photoStatistics(decode(fs::u8path(photo_.path),360),baseEv_);
+    const float trim=input.raw ? KomaRawLight::trim(current_->source.pixels.data(),current_->source.pixels.size()/4,
+                                                    baseEv_,CF_RENDER_VERSION) : 0.f;
     auto trial=[&](const Json& doc) -> Statistics {
         if (!current()) return {};
         auto film=studio::film(doc);
         auto dev=film.develop(metering(film.version()));
+        dev.enable_grain=0;
         auto dark=film.darkroom();
         edit::GradeOptions gradeOptions{};
         edit::grading(grade(field(doc,"grading")),gradeOptions);
         invalidate();
         select(film,jpegStrength_);
         auto trialPixels=input.pixels;
-        if (input.raw) {
-            float trim=KomaRawLight::trim(trialPixels.data(),trialPixels.size()/4,dev.base_exposure_ev,dev.version);
-            if (dev.adjustRaw(trim)) dev.applyRaw(trialPixels.data(),trialPixels.size()/4,trim,true);
-        }
-        Bytes packed(input.pixels.size());
-        if (cf_engine_render_packed(engine_,trialPixels.data(),input.width,input.height,512,&dev,&dark,&gradeOptions,
-                                    packed.data(),8,packed.size())) throw std::runtime_error("无法评估调色结果");
-        return KomaReferenceMatch::analyze_rgba8(packed.data(),input.width,input.height);
+        if (input.raw && dev.adjustRaw(trim)) dev.applyRaw(trialPixels.data(),trialPixels.size()/4,trim,!reference);
+        std::vector<float> out(trialPixels.size());
+        if (cf_engine_develop_negative(engine_,trialPixels.data(),input.width,input.height,&dev,nullptr) ||
+            cf_engine_output_darkroom(engine_,&dark,nullptr,nullptr,nullptr) ||
+            cf_engine_apply_grading(engine_,&gradeOptions,nullptr,nullptr,nullptr) ||
+            cf_engine_output_transform(engine_,gradeOptions.enabled,CF_COLOR_SPACE_DISPLAY_P3,
+                                       CF_SOFT_PROOF_NONE,out.data(),nullptr))
+            throw std::runtime_error("无法评估调色结果");
+        return KomaReferenceMatch::analyze_float_rgba(out.data(),input.width,input.height,true);
     };
-    return reference?referenceMatch(stats(*reference),baseline,trial)
+    return reference?referenceMatch(*reference,baseline,trial)
                     :autoGrade(baseline,text(request,"intent","editorial_film"),text(request,"recipeId"),trial);
 }
 
@@ -82,8 +119,11 @@ void Session::analysis(const Json& body) {
                 for (const auto& p:items) {
                     if (stopping_ || ticket!=catalogSerial()) return;
                     try {
-                        auto image=measured(decode(fs::u8path(p.path),320));
-                        photos.push_back(describe(p,image.pixels.data(),int(image.width),int(image.height)));
+                        auto image=decode(fs::u8path(p.path),360);
+                        auto ev=cf_compute_scene_metering_ev_for_version(image.pixels.data(),image.width,image.height,image.raw,CF_RENDER_VERSION);
+                        SceneDescriptor scene;
+                        photos.push_back(describe(p,photoStatistics(image,ev,&scene)));
+                        photos.back().scene=scene;
                     } catch (const std::exception&) {}
                 }
                 result=groupBursts(photos,threshold);
@@ -118,9 +158,12 @@ void Session::analysis(const Json& body) {
             if (renderer().currentId()!=id) throw std::runtime_error("请等待照片加载完成");
             if (automatic) result=renderer().analyze(body,nullptr,current);
             else {
-                auto input=measured(reference.empty()?fromDataUrl(text(body,"base64")):decode(reference,480));
+                auto raw=reference.empty()?fromDataUrl(text(body,"base64")):decode(reference,360);
+                auto ev=cf_compute_scene_metering_ev_for_version(raw.pixels.data(),raw.width,raw.height,raw.raw,CF_RENDER_VERSION);
+                auto ref=photoStatistics(raw,ev);
+                auto input=displaySource(std::move(raw),ev);
                 thumb=jpeg(input.pixels.data(),input.width,input.height);
-                result=renderer().analyze(body,&input,current);
+                result=renderer().analyze(body,&ref,current);
                 result["name"]=reference.empty()?text(body,"name","参考图"):reference.filename().u8string();
             }
             result["photoId"]=id;

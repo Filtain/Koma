@@ -1,4 +1,5 @@
 #include "WindowsDesktop.hpp"
+#include "WindowsAgent.hpp"
 #include <shellapi.h>
 #include <algorithm>
 #include <shlwapi.h>
@@ -24,6 +25,13 @@ HMENU menuBar() {
     AppendMenuW(file,MF_STRING,Save,L"保存编辑\tCtrl+S");
     AppendMenuW(file,MF_STRING,WriteXmp,L"写入 XMP 侧车文件…");
     AppendMenuW(file,MF_STRING,Export,L"导出成片…\tCtrl+E");
+#ifdef KOMA_AGENT
+    AppendMenuW(file,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(file,MF_STRING,AgentInstall,L"连接 AI 助手（自动安装）…");
+    AppendMenuW(file,MF_STRING,AgentConfig,L"复制 Agent 连接配置…");
+    AppendMenuW(file,MF_STRING,AgentAllow,L"允许 Agent 控制编辑窗口");
+    AppendMenuW(file,MF_STRING,AgentReview,L"Agent 调色先提交提案");
+#endif
     AppendMenuW(file,MF_STRING,Exit,L"退出\tAlt+F4");
     AppendMenuW(edit,MF_STRING,Undo,L"撤销\tCtrl+Z");
     AppendMenuW(edit,MF_STRING,Redo,L"重做\tCtrl+Shift+Z");
@@ -176,6 +184,13 @@ void Desktop::bind() {
                     } else if (action=="switchCatalog" || action=="migrateCatalog") {
                         if (test_==Test::Off) command(action=="switchCatalog"?OpenCatalog:RestoreCatalog);
                     } else session_->message(body);
+#ifdef KOMA_AGENT
+                    if(action=="ready" && requestControl_) {
+                        requestControl_=false;
+                        if(!startupPhotos_.empty()) session_->importPaths(std::move(startupPhotos_));
+                        if(agentPipe_==INVALID_HANDLE_VALUE && !agentRemembered_) agentToggle(true);
+                    }
+#endif
                 });
             } catch (const std::exception& e) { problem(e.what()); }
             return S_OK;
@@ -328,6 +343,31 @@ void Desktop::closing() {
 void Desktop::command(UINT command) {
     if (command==Exit) { closing(); return; }
     if (!session_ || !ready_ || saving_ || closing_) return;
+#ifdef KOMA_AGENT
+    if (command==AgentAllow) { agentToggle(); return; }
+    if (command==AgentReview) {
+        agentPreferences(agentRemembered_,!agentReview_);
+        return;
+    }
+    if (command==AgentInstall || command==AgentConfig) {
+        auto options=agentSetup(window_,command==AgentConfig,agentRemembered_);
+        if (options.empty()) return;
+        if (number(options,"editor") && !agentRemembered_ && agentPipe_==INVALID_HANDLE_VALUE) {
+            agentToggle();
+            if (!agentRemembered_) return;
+        }
+        // Pass only fixed option names. Paths and credentials stay in the wizard.
+        std::wstring args=command==AgentInstall ? L"--agent-install" : L"--agent-copy";
+        args+=L" --client "+wide(text(options,"client"))+L" --toolset "+wide(text(options,"toolset"));
+        if (number(options,"editor")) args+=L" --editor";
+        if (number(options,"include_images")) args+=L" --include-images";
+        if (number(options,"custom")) args+=L" --custom";
+        auto exe=installPath()/L"Koma.exe";
+        if (INT_PTR(ShellExecuteW(window_,L"open",exe.c_str(),args.c_str(),nullptr,SW_NORMAL))<=32)
+            throw std::runtime_error("无法启动 Agent 配置向导");
+        return;
+    }
+#endif
     if (command==Import || command==Folder) {
         withSaved([this,command]{
             auto files=choosePhotos(window_,false,command==Folder);
@@ -414,11 +454,17 @@ LRESULT Desktop::handle(HWND window,UINT event,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_TIMER:
+#ifdef KOMA_AGENT
+        if (wp==3) agentTick();
+#endif
         if (wp==1) testTick();
         if (wp==2 && session_) session_->trimCaches();
         return 0;
     case WM_DESTROY:
         { std::lock_guard<std::mutex> guard(lock_); stopped_=true; }
+#ifdef KOMA_AGENT
+        if(agentPipe_!=INVALID_HANDLE_VALUE) {CloseHandle(agentPipe_);agentPipe_=INVALID_HANDLE_VALUE;}
+#endif
         KillTimer(window,1);
         KillTimer(window,2);
         if (session_) session_->stop();
@@ -463,6 +509,12 @@ int Desktop::run(HINSTANCE instance,int show,Test test,bool portable) {
     try {
         session_=std::make_unique<Session>(window_,home_,[this](Task fn){post(std::move(fn));},
                 [this](const auto& method,const auto& payload){notify(method,payload);},testing);
+#ifdef KOMA_AGENT
+        if (!testing) {
+            try { agentRestore(); }
+            catch (const std::exception& e) { problem(e.what()); }
+        }
+#endif
         SetTimer(window_,2,2000,nullptr);
         initialize();
 #ifdef KOMA_WINDOWS_SMOKE
@@ -493,8 +545,34 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show) {
     auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if (!argv) { OleUninitialize(); return 2; }
     const std::wstring mode=argc>1?argv[1]:L"";
+    bool portable=mode==L"--portable";
+    bool editor=false;
+    std::vector<Path> startupPhotos;
+#ifdef KOMA_AGENT
+    if (mode==L"--agent" || mode==L"--mcp" || mode==L"--mcp-config" || mode==L"--mcp-http" ||
+        mode==L"--cli" || mode==L"--version" || mode==L"--help" || mode==L"--agent-doubao" || mode==L"--agent-install" || mode==L"--agent-copy") {
+        try { result=agentMain(argc,argv); } catch (...) { result=3; }
+        LocalFree(argv);
+        OleUninitialize();
+        return result;
+    }
+    editor=mode==L"--editor";
+    if(editor) {
+        int i=2;
+        if(i<argc && std::wstring(argv[i])==L"--portable") { portable=true; ++i; }
+        for(;i<argc;++i) {
+            std::error_code ec;
+            auto path=fs::absolute(argv[i],ec);
+            if(ec || !fs::is_regular_file(path,ec) || !supported(path)) {
+                LocalFree(argv);
+                OleUninitialize();
+                return 2;
+            }
+            startupPhotos.push_back(std::move(path));
+        }
+    }
+#endif
     LocalFree(argv);
-    const bool portable=mode==L"--portable";
 #ifdef KOMA_WINDOWS_SMOKE
     const auto test=mode==L"--self-test-tools"?Test::Tools:mode==L"--self-test"?Test::First:mode==L"--self-test-reopen"?Test::Reopen:
                     mode==L"--self-test-interrupt"?Test::Interrupt:mode==L"--self-test-recover"?Test::Recover:
@@ -502,9 +580,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show) {
 #else
     const auto test=Test::Off;
 #endif
-    if (argc>1 && (argc!=2 || (test==Test::Off && !portable))) { OleUninitialize(); return 2; }
+    if (!editor && argc>1 && (argc!=2 || (test==Test::Off && !portable))) { OleUninitialize(); return 2; }
     try {
         Desktop host;
+#ifdef KOMA_AGENT
+        if(editor) host.requestEditor(std::move(startupPhotos));
+#endif
         result=host.run(instance,show,test,portable);
     } catch (const std::exception& e) {
         if (test==Test::Off) MessageBoxW(nullptr,wide(e.what()).c_str(),L"Koma",MB_ICONERROR|MB_OK);
