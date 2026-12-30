@@ -151,7 +151,13 @@ def packaged(stage, source, output):
     cli = [exe, "--cli"]
     folders = ["--input", source, "--output", output]
     cfg = subprocess.check_output([*cli, "mcp", "config", *folders], timeout=30)
-    assert json.loads(cfg)["mcpServers"]["koma"]["args"][:3] == ["--mcp", str(source), str(output)]
+    mode, configured_source, configured_output = json.loads(cfg)["mcpServers"]["koma"]["args"][:3]
+    assert mode == "--mcp"
+    # The runner may spell TEMP with an 8.3 alias. Koma resolves both paths
+    # before writing them to the client configuration.
+    for configured, expected in ((configured_source, source), (configured_output, output)):
+        directory = Path(configured)
+        assert directory.is_absolute() and directory.samefile(expected), (directory, expected)
     calls = [rpc(1, "initialize", {"protocolVersion":"2025-11-25"}), rpc(2, "tools/list")]
     reply = subprocess.check_output([*cli, "mcp", "serve", *folders], timeout=30,
                                     input="".join(json.dumps(c)+"\n" for c in calls).encode())
