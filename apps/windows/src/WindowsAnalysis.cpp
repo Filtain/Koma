@@ -17,12 +17,12 @@ Image displaySource(Image source,float ev) {
 Image trialInput(const Image& source) {
     const unsigned step=std::max(1u,std::max(source.width,source.height)/320);
     if (step==1) return source;
-    Image small;
-    small.raw=source.raw;
-    small.width=std::max(1u,source.width/step);
-    small.height=std::max(1u,source.height/step);
-    small.pixels.resize(size_t(small.width)*small.height*4,1.f);
-    for (unsigned y=0;y<small.height;++y) for (unsigned x=0;x<small.width;++x) {
+    Image preview;
+    preview.raw=source.raw;
+    preview.width=std::max(1u,source.width/step);
+    preview.height=std::max(1u,source.height/step);
+    preview.pixels.resize(size_t(preview.width)*preview.height*4,1.f);
+    for (unsigned y=0;y<preview.height;++y) for (unsigned x=0;x<preview.width;++x) {
         double sum[3]{};
         unsigned count=0;
         for (unsigned j=y*step;j<std::min(source.height,(y+1)*step);++j) {
@@ -31,9 +31,9 @@ Image trialInput(const Image& source) {
                 ++count;
             }
         }
-        for (int k=0;k<3;++k) small.pixels[(size_t(y)*small.width+x)*4+k]=float(sum[k])*(1.f/count);
+        for (int k=0;k<3;++k) preview.pixels[(size_t(y)*preview.width+x)*4+k]=float(sum[k])*(1.f/count);
     }
-    return small;
+    return preview;
 }
 Image fromDataUrl(const std::string& data) {
     auto comma=data.find(',');

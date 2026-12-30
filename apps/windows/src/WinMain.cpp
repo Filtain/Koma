@@ -166,7 +166,8 @@ void Desktop::bind() {
             catch (...) { response(a,nullptr,L"text/plain"); }
             return S_OK;
         }),&token),"Local resource handler");
-    check(web_->add_WebMessageReceived(KOMA_EVENT(ICoreWebView2WebMessageReceivedEventHandler,
+    // Keep the Agent build guard outside the event macro's arguments for MSVC.
+    const auto receiveMessage =
         [this](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* a)->HRESULT {
             WebString uri,data;
             if (FAILED(a->get_Source(&uri.value)) || std::wstring_view(uri.get())!=page ||
@@ -194,7 +195,9 @@ void Desktop::bind() {
                 });
             } catch (const std::exception& e) { problem(e.what()); }
             return S_OK;
-        }),&token),"Studio message handler");
+        };
+    check(web_->add_WebMessageReceived(KOMA_EVENT(ICoreWebView2WebMessageReceivedEventHandler,
+        receiveMessage),&token),"Studio message handler");
     check(web_->add_NavigationCompleted(KOMA_EVENT(ICoreWebView2NavigationCompletedEventHandler,
         [this](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args)->HRESULT {
             BOOL ok=FALSE;
