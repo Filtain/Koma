@@ -3,7 +3,7 @@
   if (location.protocol !== 'https:') return;
   const repo = 'https://github.com/Filtain/Koma/releases';
   const fallback = document.querySelector('[data-version]').textContent;
-  const key = 'koma:release:v1';
+  const key = 'koma:release:v2';
   const older = (version, floor) => {
     const a = version.split('.').map(Number);
     const b = floor.split('.').map(Number);
@@ -51,7 +51,7 @@
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const res = await fetch('https://api.github.com/repos/Filtain/Koma/releases/latest', {
-        signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error'
+        signal: controller.signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error'
       });
       if (!res.ok) return;
       const release = parse(await res.json());
