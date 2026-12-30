@@ -34,7 +34,7 @@
 ## 简体中文
 
 > **Koma 是一款运行在 macOS 和 Windows 上的免费胶片暗房。**
-> 两端共用显影算法、配方和图库格式，分别通过 Metal 和 OpenCL 运行。你可以调色、绘制蒙版、管理虚拟副本并导出成片。macOS 版还向 AI Agent 提供标准化的暗房工具接口。
+> 两端共用显影算法、配方和图库格式，分别通过 Metal 和 OpenCL 运行。你可以调色、绘制蒙版、管理虚拟副本并导出成片，也可以在两端连接 AI Agent。
 
 **官方版可免费用于商业修图。** 源码可供个人修改和非商业自用。发布修改版或把软件做成商业产品须另获授权。[查看使用范围](#使用许可与致谢)
 
@@ -93,9 +93,9 @@ flowchart LR
 
 ---
 
-### macOS 版的 AI Agent 与 CLI 调色接口
+### AI Agent 与 CLI 调色接口
 
-Windows x64 的 Agent 已进入源码测试阶段。已发布的 Windows 1.3.2 ZIP 不带 Agent。请参阅 [Windows 测试版的安装和验证说明](apps/windows/README.md#Windows-x64-Agent-测试版)。
+Windows x64 与 Mac 均提供 9 个后台工具，另有 19 个编辑窗口工具。Windows 1.3.2 下载包已更新至 Agent Preview 6。若旧目录中没有 `koma.cmd`，请重新下载并完整解压到新目录，在「文件 → 连接 AI 助手」中配置客户端。[Windows 连接步骤和平台差异](apps/windows/README.md#windows-x64-agent)
 
 Koma 原生面向主流桌面与命令行 AI 生态（**Claude Desktop & Code CLI、Codex Desktop & CLI、Cursor、腾讯 WorkBuddy / CodeBuddy、DeepSeek Harness 桌面 & CLI、豆包工作台、Gemini CLI、OpenCode、Antigravity** 等）开放标准化工具接口（**MCP — `stdio` 与本地 `Streamable HTTP`**、独立 **`koma` CLI** 与零依赖 Python SDK），**软件本身无需任何模型密钥**，并同时兼容多模态视觉模型（GPT / Gemini / Claude / DeepSeek 视觉 / 豆包）与纯文本推理模型（DeepSeek-V3 / R1 定量数据模式）。
 
@@ -266,7 +266,7 @@ with Koma(Path("build/release/Koma.app"), Path("in"), Path("out")) as k:
 ## English
 
 > **Koma is a free-to-use, source-available film darkroom for macOS and Windows.**
-> Both desktops share the film pipeline, recipes and catalog format. Metal powers the macOS renderer and OpenCL powers the Windows renderer. Edit color, refine masks, compare virtual copies and export finished photos. The macOS host also exposes its editing tools to AI agents.
+> Both desktops share the film pipeline, recipes and catalog format. Metal powers the macOS renderer and OpenCL powers the Windows renderer. Edit color, refine masks, compare virtual copies and export finished photos. Both desktops also expose their editing tools to AI agents.
 
 **Official releases are free for paid photo work.** You may modify the source for personal, noncommercial use. Publishing a modified release or commercializing the software requires separate permission. [See licensing details](#licensing--attribution).
 
@@ -325,9 +325,9 @@ Instead of round-tripping between a RAW converter, a film plugin, a retouching a
 
 ---
 
-### AI Agent and CLI Tools for macOS
+### AI Agent and CLI Tools
 
-Windows x64 builds from this branch include an Agent preview. The published Windows 1.3.2 ZIP predates this port. See the [Windows setup and verification guide](apps/windows/README.md#Windows-x64-Agent-测试版).
+Windows x64 and macOS provide 9 folder tools and 19 additional editor tools. The updated Windows 1.3.2 ZIP includes Agent Preview 6. If your installation lacks `koma.cmd`, download the ZIP again and extract it into a new directory. See the [Windows setup and verification guide](apps/windows/README.md#windows-x64-agent).
 
 Koma is built from day one to expose a **standardized professional tool interface** (**MCP over `stdio` & local `Streamable HTTP`**, standalone **`koma` CLI**, and zero-dependency Python SDK) directly to mainstream Desktop & CLI AI Agents (**Claude Desktop & Code CLI, Codex Desktop & CLI, Cursor, Tencent WorkBuddy / CodeBuddy, DeepSeek Harness Desktop & CLI, Doubao Workbench, Gemini CLI, OpenCode, Antigravity**, etc.) — with **zero API keys required inside Koma**, supporting both multimodal vision models and text-only reasoning models (via Track A quantitative telemetry).
 

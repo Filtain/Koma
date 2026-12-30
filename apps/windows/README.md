@@ -11,9 +11,9 @@ Windows x64 桌面版使用 Win32 和 WebView2，和 macOS 共用 [Studio 界面
 
 当前 Windows 编辑预览使用 SDR sRGB。支持带 sRGB ICC 的 JPEG、PNG、16 位 TIFF 和 `.cube` LUT 导出。HEIC、WebP 等格式依赖系统可用的解码器。默认发行包用本地 ONNX Runtime 提供主体与天空蒙版。macOS 的原生 P3/XDR 画布尚未接入 Windows。
 
-## Windows x64 Agent 测试版
+## Windows x64 Agent
 
-已发布的 1.3.2 ZIP 没有本节功能。使用从当前源码构建的独立测试包，完整解压到新目录，保留 `agent`、`runtime`、`models` 等子目录。无需另外安装 Python。建议在独立的便携图库中用样片测试。
+更新后的 [Windows 1.3.2 下载包](https://github.com/Filtain/Koma/releases/download/v1.3.2/Koma-1.3.2-Windows-x64.zip) 已包含 Agent Preview 6。若原安装目录没有 `koma.cmd`，请重新下载。完整解压到新目录，保留 `agent`、`runtime`、`models` 等子目录。无需另外安装 Python。建议先在独立的便携图库中用样片体验。
 
 1. 启动 `.\Koma.exe --portable`，在「文件 → 连接 AI 助手」选择自动检测或指定客户端。支持 Claude、Codex、Cursor、WorkBuddy、DeepSeek Harness、豆包、Gemini CLI 和 OpenCode。可选择工具集、图像预览与取色、编辑窗口工具及自定义输入输出目录。确认安装时会先备份客户端配置，再合并设置并安装暗房技能。「文件 → 复制 Agent 连接配置」只复制配置。
 2. 后台模式提供 9 个工具，仅读取授权输入目录的直接子文件。输出重名自动编号。开启编辑窗口工具后共 28 个工具。`--toolset essential` 分别开放 6 和 10 个，`--toolset catalog` 分别开放 5 和 12 个。豆包连接默认使用精简工具集。
@@ -42,9 +42,9 @@ MCP 客户端的 command 使用完整的 `Koma.exe` 路径，args 依次为 `--m
 
 **验证**
 
-- `python tests/windows/agent.py build-staged` 检查打包后的协议、隔离目录、HTTP、SDK、CLI 与安装器，不要求显卡。加 `--gpu` 后还会用 Pillow 生成测试图，复用 macOS 的诊断、仿色、自动调色、选片和聚类测试，并验证跨格式 EXIF、尺寸及 GPS 策略。可使用测试包自带的 `runtime\python.exe -I -B -X utf8`。
+- `python tests/windows/agent.py build-staged` 检查打包后的协议、隔离目录、HTTP、SDK、CLI 与安装器，不要求显卡。加 `--gpu` 后还会用 Pillow 生成测试图，复用 macOS 的诊断、仿色、自动调色、选片和聚类测试，并验证跨格式 EXIF、尺寸及 GPS 策略。可使用发行包自带的 `runtime\python.exe -I -B -X utf8`。
 - macOS 运行 `python3 scripts/export_agent_contract.py build/release/Koma.app --check` 核对工具定义。更改规范后去掉 `--check` 可更新随包 JSON。安装 Pillow 后可用 `python3 -B tests/windows/agent.py build/release/Koma.app --parity` 验证同一组跨端样片。
-- 在完整解压的测试包目录运行 `.\runtime\python.exe -I -B -X utf8 tests\agent_editor.py .`，可用独立的临时便携副本验证 19 个窗口工具。仅在新开的测试窗口中允许控制，等待提示后关闭测试窗口。测试使用两张合成图片，不读取现有图库。
+- 在完整解压的发行包目录运行 `.\runtime\python.exe -I -B -X utf8 tests\agent_editor.py .`，可用独立的临时便携副本验证 19 个窗口工具。仅在新开的测试窗口中允许控制，等待提示后关闭测试窗口。测试使用两张合成图片，不读取现有图库。
 - 交付前在 Windows 上打开隔离图库，验证禁用、连接、选择照片、提案采纳与拒绝、旧 revision 被拒绝、试调不写入、蒙版、历史、副本、相册、批同步、批导出及撤销授权。协议测试不代替这些窗口与驱动测试。
 
 ## 备份与换机

@@ -13,6 +13,8 @@ Windows 版需要 WebView2、x64 Visual C++ 运行库及支持 OpenCL 1.2 图像
 
 ## 1.3.2 更新
 
+**Windows x64 下载包已加入 Agent Preview 6。** 文件名和版本号不变。如果原安装目录没有 `koma.cmd`，请重新下载并解压到新目录。在「文件 → 连接 AI 助手」配置客户端即可使用 9 个后台工具。要使用全部 28 个工具，请选择完整工具集、开启编辑窗口工具，并在同一份 Koma 中单独授权。Windows 画布为 SDR，部分连拍分组与蒙版边缘可能与 Mac 不同。[Windows 设置与验证](../apps/windows/README.md#windows-x64-agent)
+
 Windows x64 文件版本为 1.3.2.0，macOS 构建为 120，Agent API v1。两端共用显影 v9、35 款胶片和图库格式。本版改进了快速切图时的预览缓存，修复了连续切换照片时原图对比、评分、收藏和导出可能指向上一张照片的问题。
 
 内置 Koma Spectra 0.4。Gold 200、Portra 400、Ektar 100 与 PRO 400H 使用新配方。Gold 的红墙与远雾冷暖更分明，树叶更绿。Portra 保留逆光下的暖黄绿。建议在光面相纸模式查看本次调整。

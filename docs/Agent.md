@@ -1,10 +1,10 @@
 # 用自己的 Agent 调用 Koma
 
-> 本页命令以 macOS 为例。Windows x64 源码测试包提供同样的 9 个后台工具和 19 个窗口工具，可通过 `Koma.exe`、`koma.cmd` 和 Python SDK 调用。已发布的 Windows 1.3.2 不含此功能。参见 [Windows 安装步骤、测试方法和平台差异](../apps/windows/README.md#Windows-x64-Agent-测试版)。
+> 本页命令以 macOS 为例。更新后的 Windows x64 1.3.2 包含 Agent Preview 6，提供同样的 9 个后台工具和 19 个窗口工具，可通过 `Koma.exe`、`koma.cmd` 和 Python SDK 调用。参见 [Windows 安装步骤、测试方法和平台差异](../apps/windows/README.md#windows-x64-agent)。
 
-使用 [Koma 1.3.2](../build/release/Koma.app)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机连拍相似聚类挑片、**17³/33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
+使用 [Koma 1.3.2](https://github.com/Filtain/Koma/releases/tag/v1.3.2)。后台模式提供 **9 个工具**，可在不打开窗口、不访问图库的情况下进行双路画质诊断、闭环参考图仿色、主动闭环自动基线调色、本机连拍相似聚类挑片、**17³/33³/65³ Adobe `.cube` 3D LUT 烘焙导出**、批量智能选片、试调并导出文件（含 10-bit HEIC、EXIF 保留与真场景线性 HDR Gain Map）。启用窗口控制后另有 **19 个工具**（共 **28 个工具**），完整覆盖窗口实时调色、主动闭环自动调色、连拍聚类与最佳挑片、3D LUT 导出、AI 蒙版、EXIF/镜头库读取、星标/色标/相册管理、虚拟副本与 A/B 分屏、智能选片、预设库读写、原子批同步与多副本批量交付导出。参考图解读和调色决策由你选择的 Agent 负责，Koma 无需模型密钥，并随仓附带标准暗房技能文档 [SKILL.md](../sdk/skills/koma-darkroom/SKILL.md)。
 
-已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.2`、`build = 120`。本分支源码构建的 `renderVersion` 为 `9`，已发布的 1.3.1 为 `8`。应用副本之间的连接互相独立，必须指向正在运行的同一份 `Koma.app`。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
+已接入旧包的客户端需更新应用路径。调用 `koma_describe` 应返回 `appName = Koma`、`appVersion = 1.3.2`、`renderVersion = 9`。`build` 在 macOS 上为 `120`，在 Windows 上为 `1.3.2.0`。要控制编辑窗口，请指向正在运行的同一份 `Koma.app` 或 `Koma.exe` 并单独授权。每款胶片只有一个公开 ID。打开旧照片时，省略 `recipeId` 保留原有成像，显式指定则套用当前版本。
 
 ## 连接自己的 Agent（全面适配 Claude / Codex / Cursor / 腾讯 WorkBuddy / DeepSeek Harness / 豆包工作台）
 
